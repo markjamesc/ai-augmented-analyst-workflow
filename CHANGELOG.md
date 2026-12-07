@@ -2,6 +2,10 @@
 
 All notable changes to this design draft are recorded here. Dates are America/Chicago.
 
+## 0.9.1 — 2026-12-06
+
+- **G5 rate label aligned with Stage 5 causal claims.** A claim typed `causal` that states a rate or difference passes the rate check only when its ground is a `locked-rule` citing a Stage 3 rule that declares `causal_design` (`randomized` or `intervention`, with a written basis), and `applies_when_checked` lists every `applies_when` output of that rule. Without that ground it still fails as before; descriptive and associational labeling is unchanged. The check is on shape only. G3 checks that a declared `causal_design` is well formed (the rule lists `causal` in `claim_types`, a valid kind and a written basis).
+
 ## 0.9.0 — 2026-12-06
 
 - **Stage 2:** invented test records test where a definition's boundary falls; they never ground it. A term counts as grounded only when traced to real data fields (structured or unstructured), the ultimate ground.

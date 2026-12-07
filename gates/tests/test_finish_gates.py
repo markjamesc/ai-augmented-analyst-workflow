@@ -427,6 +427,35 @@ class FinishGates(unittest.TestCase):
         rec = run_gate("G5", r)
         self.assertNotIn("Claim C1 rate labeled descriptive", failed(rec))
 
+    def test_g5_causal_rate_requires_locked_design_and_checked_outputs(self):
+        r = self.copy()
+        design = F.rj(r, SG.GROK_DESIGN)
+        design["reconciliation"]["outputs"].append({"name": "balance", "keys": ["group"]})
+        rule = dict(design["judgment_rules"][0], id="J2", claim_types=["causal"],
+                    causal_design={"kind": "randomized", "basis": "Random assignment with balance checks."},
+                    assumptions=[{"text": "Assignment was independent.", "if_wrong": "Report only the association."}],
+                    conditions=[{"id": "assignment", "condition": "Assignment was independent.",
+                                 "check": {"kind": "premise", "id": "P1"},
+                                 "if_fails": {"conclusion": "Report the association.", "claim_type": "associational"}}])
+        rule["applies_when"] = rule["applies_when"] + [{"condition": "Groups are balanced.", "output": "balance"}]
+        design["judgment_rules"].extend([rule, {k: v for k, v in dict(rule, id="J3").items() if k != "causal_design"}])
+        F.wj(r, SG.GROK_DESIGN, design)
+        claims = self.claims(r)
+        claims[0].update(type="causal", rule="J2", quote="Assignment increased the rate by 5 percentage points.")
+        F.wt(r, claims[0]["deliverable"], claims[0]["quote"] + "\n")
+        ground = {"type": "locked-rule", "ref": "J2", "applies_when_checked": ["summary", "balance"]}
+        for citation, expected in ((ground, "PASS"), (None, "FAIL"), (dict(ground, ref="J3"), "FAIL"),
+                                   (dict(ground, applies_when_checked=["summary"]), "FAIL")):
+            with self.subTest(citation=citation):
+                if citation is None:
+                    claims[0].pop("ground", None)
+                else:
+                    claims[0]["ground"] = citation
+                self.plant_claims(r, claims)
+                rec = run_gate("G5", r, record=False)
+                results = {c["check"]: c["result"] for c in rec["checks"]}
+                self.assertEqual(results["Claim C1 rate labeled descriptive"], expected)
+
     # ---------------------------------------------------------------- G5 planted defects
     def claims(self, r):
         return F.rj(r, "artifacts/stage5_claims.json")["claims"]

@@ -492,6 +492,15 @@ class GroundingFaults(unittest.TestCase):
                    lambda d: d["judgment_rules"][0]["conditions"][0]["if_fails"].update(claim_type="causal"),
                    "Judgment rule conditions resolve and state what survives")
 
+    def test_causal_design_requires_causal_type_kind_and_basis(self):
+        for types, kind, basis in ((["descriptive"], "randomized", "Random assignment."),
+                                   (["causal"], "observational", "Group comparison."),
+                                   (["causal"], "intervention", " ")):
+            with self.subTest(types=types, kind=kind, basis=basis):
+                self.fault("G3", SG.GROK_DESIGN, lambda d: d["judgment_rules"][0].update(
+                    claim_types=types, causal_design={"kind": kind, "basis": basis}),
+                    "Causal design declarations support causal claims")
+
     def test_applicability_requires_conditions_outputs_and_fallback(self):
         for edit in (lambda r: r.pop("applies_when"), lambda r: r.update(applies_when=[]),
                      lambda r: r["applies_when"][0].update(output="undeclared"), lambda r: r.pop("fallback")):
@@ -601,6 +610,7 @@ class WorkflowDocs(unittest.TestCase):
         for phrase in ("boundary falls; they never ground it", "real data fields",
                        "all other checks pass", "coverage, completeness or selection assumption",
                        "every declarative sentence", "Cut ungrounded sentences", "owner lock record as authority",
+                       "`causal_design`", "`applies_when_checked`",
                        "randomized assignment and passed balance checks", "reword the claim as associational",
                        "Exploratory subgroups must not become gates", "against the sealed Stage 4 records",
                        "A failed or uncertain condition takes the recorded fallback"):

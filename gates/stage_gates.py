@@ -987,6 +987,12 @@ def _claims_causal(rule):
     return "causal" in (rule.get("claim_types") or [])
 
 
+def _valid_causal_design(rule):
+    design = _obj(rule.get("causal_design"))
+    return (isinstance(rule.get("claim_types"), list) and _claims_causal(rule)
+            and design.get("kind") in ("randomized", "intervention") and _written(design.get("basis")))
+
+
 def judgment_rule_checks(g, d):
 
     rules = _rows(d.get("judgment_rules"))
@@ -1012,7 +1018,7 @@ def judgment_rule_checks(g, d):
     declared = bool(rules) and len(_index(rules)) == len(rules)
     bad_conditions, bad_branches, bad_grounds, bad_assumptions, bad_merges, bad_causal = [], [], [], [], [], []
     outputs = _index(_obj(d.get("reconciliation")).get("outputs"), "name")
-    bad_applicability = []
+    bad_applicability, bad_designs = [], []
     failure_fixture = False
     causal = False
     for rule in rules:
@@ -1024,6 +1030,8 @@ def judgment_rule_checks(g, d):
                          and _strings(types) and all(t in ceiling for t in types)
                          and conditions and _strings(fx) and all(f in fixtures for f in fx))
         rule_rank = max((_claim_rank(x) for x in types or []), default=-1)
+        if "causal_design" in rule and not _valid_causal_design(rule):
+            bad_designs.append(rid)
         rule_causal_fallback = False
         if not _input_grounds_ok(rule, resolves, terms):
             bad_grounds.append(rid)
@@ -1082,6 +1090,8 @@ def judgment_rule_checks(g, d):
           f"repair judgment_rules.input_grounds (completeness, coverage, Stage 2 term) for {bad_grounds}")
     g.add("Judgment rule applicability names Stage 4 outputs and a fallback", not bad_applicability,
           f"repair judgment_rules.applies_when and fallback for {bad_applicability}")
+    g.add("Causal design declarations support causal claims", not bad_designs,
+          f"include causal in claim_types and give causal_design a randomized or intervention kind and a written basis for {bad_designs}")
     g.add("Judgment rules include an applies_when failure fixture", failure_fixture,
           "mark a fixture used by a judgment rule with applies_when_fails: true")
     g.add("Judgment rules name assumptions and what if they are wrong", not bad_assumptions,
@@ -1789,6 +1799,14 @@ def claim_checks(g, root, c, dpaths):
     s3 = _plain(R_STEP["G3"][1], g) or {}
     allowed = ((s3.get("methodology") or {}).get("analytical_target") or {}).get("allowed_claim_types") if isinstance(s3.get("methodology"), dict) else None
     allowed = [a for a in allowed if a in CLAIM_TYPES] if isinstance(allowed, list) and allowed else list(CLAIM_TYPES)
+    g.use(GROK_DESIGN)
+    design = _plain(GROK_DESIGN, g) or {}
+    causal_designs = {}
+    for rid, rule in _index(design.get("judgment_rules")).items():
+        if _valid_causal_design(rule):
+            outputs = [row.get("output") for row in _rows(rule.get("applies_when"))]
+            if _strings(outputs):
+                causal_designs[rid] = outputs
     claims = c.get("claims")
     claims = claims if isinstance(claims, list) else []
     ids = [x.get("id") for x in claims if isinstance(x, dict)]
@@ -1811,8 +1829,9 @@ def claim_checks(g, root, c, dpaths):
               f"claim deliverable {dv!r} must be one of the ledger deliverables {sorted(p for p in dpaths if text(p))}; when the report "
               "path changes, update every claim's deliverable field, not only the deliverables list")
         if guards.states_rate(q):
-            g.add(f"{lab} rate labeled descriptive", guards.rate_claim_labeled(x),
-                  "a rate or difference is reported as descriptive/associational, not causal: say so in `label` or the quote")
+            g.add(f"{lab} rate labeled descriptive", guards.rate_claim_labeled(x, causal_designs),
+                  "label a rate or difference descriptive/associational in `label` or the quote, or for a causal claim use a "
+                  "locked-rule ground citing a causal_design rule and list every applies_when output in applies_when_checked")
         in_dl = text(q) and dv in texts and texts[dv] is not None and q in texts[dv]
         g.add(f"{lab} quoted verbatim from a deliverable", in_dl, "quote must appear verbatim in the named deliverable")
         if in_dl:

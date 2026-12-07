@@ -8,7 +8,7 @@
   expected; only causal wording is restricted. G3 rejects a design that bans them. A statement of what has or has not been
   computed or seen yet (exposure) is not a ban, and methodology `exposure` / `results_seen` values are not scanned.
 - nested_refs: every {path, sha256} reference inside a JSON object (used by the stale-reference check, case02 A10).
-- rate_claim_labeled: a claim that states a rate or a difference must carry a descriptive/associational (not causal) label.
+- rate_claim_labeled: a claim that states a rate or a difference needs a descriptive/associational label or a causal ground citing the locked design.
 """
 from __future__ import annotations
 
@@ -150,8 +150,14 @@ def states_rate(quote):
     return isinstance(quote, str) and RATE_FIGURE.search(quote) is not None
 
 
-def rate_claim_labeled(claim):
-    """A rate claim is labeled when its `label` (or its quote) says descriptive/associational/not causal and its type is
-    not causal (a causal rate claim also has to pass the locked claim ceiling)."""
+def rate_claim_labeled(claim, causal_designs=None):
+    """Check a rate claim's descriptive label or the shape of its locked causal ground."""
+    if claim.get("type") == "causal":
+        ground = claim.get("ground")
+        if not isinstance(ground, dict) or ground.get("type") != "locked-rule":
+            return False
+        ref, checked = ground.get("ref"), ground.get("applies_when_checked")
+        return (isinstance(ref, str) and ref in (causal_designs or {}) and isinstance(checked, list)
+                and all(output in checked for output in causal_designs[ref]))
     lab = " ".join(x for x in (claim.get("label"), claim.get("quote")) if isinstance(x, str))
     return claim.get("type") in ("descriptive", "associational", "recommendation") and DESCRIPTIVE_LABEL.search(lab) is not None
