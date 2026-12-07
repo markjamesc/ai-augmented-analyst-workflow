@@ -3,7 +3,7 @@
 1. Do not weaken a gate. No verbal waivers. Version 2 may seek an official lock; Version 1 is scored on accuracy only and cannot earn one.
 2. Never overwrite or reseal sent, reviewed, or frozen inputs. Make new versions.
 3. Keep the parent and children isolated; score blind; keep the key away from live roles. The earlier key preparer from the ChatGPT (Version 1) side holds the key and scores.
-4. All bots share one model family, so their independence is limited. Say so.
+4. Grok roles share one model family. Disclose their limited independence even when a role uses an optional tool from another family.
 5. Analysis is in R. SQL is SELECT-only and executed read-only by the Database Connector. Gates are Python, run by the Gate Runner; the Coordinator advances only on a PASS for the attempt it requested; the parent orchestrates.
 6. No writes to live systems without owner approval.
 7. Escalate only material analytical or business changes and required approvals.
@@ -14,7 +14,7 @@
 12. A child's work is done only when its reply reaches the parent and ends, after a non-blank list of produced files, with `ANSWERED <PACKET_ID>` then `END_REPLY <SEND_ID> <nonce>` as the last line. A file on disk is not a reply.
 13. Never send a template. Sent packets are new versions with no `TEMPLATE` text or `{{placeholders}}` (G0).
 14. **Check public files before stopping.** A missing input or mapping (what a field value means, which entity is which, a code list, a unit) is first checked against the public schema, brief and bundle files. If they settle it, record the derivation and continue. Only an item they do not settle may stop the work, and it goes to the owner. The parent records every check in `artifacts/derivability.json`; G0 and GD fail a stop that was not checked or that a public file already answers.
-15. **Descriptive rates are allowed and expected.** Report group rates and their differences (for example each group's rate and the gap in points) when the question calls for them, labeled descriptive or associational, not causal. Never write a blanket "no rates" rule; restrict causal wording instead. G3 fails a design that bans rates; G5 fails a rate claim without a descriptive label.
+15. **Descriptive rates are allowed and expected.** Report group rates and their differences (for example each group's rate and the gap in points) when the question calls for them, labeled descriptive or associational, not causal unless the locked design supports a causal claim, which Stage 5 states separately. Never write a blanket "no rates" rule; restrict causal wording instead. G3 fails a design that bans rates; G5 fails a rate claim without a descriptive label.
 16. **No template placeholders in the evidence.** Never attach a shape template (`*.example.json`, placeholder fixtures, all-zero or `NOT_SET` hashes) as a packet input or design reference. Adapt it with real frozen files first. G0 rejects it before the send and G3 at the design lock, because R `finalize` would fail on it at the end.
 17. **Replaced packets are marked superseded.** A packet replaced by a newer one is marked in the packet index with `superseded_by`, `superseded_reason` and `superseded_at`. It stays sealed; G0 stops checking its content and G6 no longer counts it.
 18. **Stage 3 locks every Workflow Gate field.** G3 fails a locked design that lacks any Stage 3 field the R Workflow Gate reads at G4d (including `ml_mode`, `fixture_version`, `fixture_ids`, `reconciliation_critical_fields`, and the `ranking_contract` under a hard attention budget), so the gap is found at lock and not at release.
@@ -41,10 +41,11 @@
 38. **A source check covers one snapshot.** The Database Connector reports the snapshot it actually opened and G3S fails unless it is the requested one; G3S records the frozen snapshot's id and hash; Stage 4 must run on that exact snapshot (G4a/G4b). A new snapshot needs a fresh G3S.
 39. **A precheck is a record, not a file name.** A Stage 5 review packet carries the runner-written G5P PASS record for the exact ledger in the packet, and every report it reviewed must be unchanged (G0).
 40. **One finish order:** owner approves the exact finish package -> R `complete finish` -> G5 -> R `finalize` -> G6.
-41. **Real alternatives.** Stage 1 lists keeping the current policy and waiting or deferring as options, and the question does not presuppose the hoped-for answer. Stage 5 recommends the best justified action with no change as a real option and states any causal claim separately.
+41. **Real alternatives.** Stage 1 lists keeping the current policy and waiting or deferring as options, and the question does not presuppose the hoped-for answer. Stage 5 reports the action the locked rule selects or the recorded fallback. State any causal claim separately and ground it in the design.
 42. **Decision-flip fixtures and known answers.** Stage 3 declares hand-checkable fixtures for the exact threshold, pooling, missing values and duplicate joins (G3); Stage 4 checks every implementation against them even when the implementations agree (G4a).
 43. **Tolerances only for rounding.** A tolerance is declared at the design lock for fields where rounding legitimately differs, with a reason; every other field matches exactly, and no tolerance is widened after results are seen (C39).
 44. **Reviews are checkable and first answers are kept.** Each review does a task someone could repeat; each role's first sealed answer is kept when it revises; reproduce, hold up and fits the action are judged as three separate claims; the Parent records each round in `artifacts/review_costs.jsonl`, checked at G2, G2F, G3 and G5.
+45. **Optional tools.** Any role may run Codex CLI or Claude Code on the computer for speed. Grok alone is fully valid. The role stays accountable for its output. Give the tool session only that role’s own packet, never the private key or another role’s unfrozen work, so isolation and blindness hold. Log the tool, model, effort and prompt hash in the run record. The Database Connector remains the sole database access.
 
 ## Run cap (head-to-head test)
 

@@ -337,7 +337,7 @@ def add_stage3(root, sql_overrides=None, design_extra=None):
     wt(root, "fixtures/F1_input.csv", CSV_ORDERS)
     wt(root, "fixtures/F1_expected.csv", CSV_SUMMARY)
     design = {"fixtures": [{"id": "F1", "input": ref(root, "fixtures/F1_input.csv"), "worked_answer": ref(root, "fixtures/F1_expected.csv"),
-                            "keys": ["customer_id"]}],
+                            "keys": ["customer_id"], "applies_when_fails": True}],
               "reconciliation": {"outputs": [{"name": "summary", "keys": ["customer_id"]}]},
               "early_checks": {"keys": [{"id": "orders_pk", "table": ref(root, "data/orders.csv"), "columns": ["id"]}],
                                "counts": [{"id": "orders_n", "table": ref(root, "data/orders.csv"), "expected_rows": 4}]},
@@ -361,6 +361,10 @@ def add_stage3(root, sql_overrides=None, design_extra=None):
     design["judgment_rules"] = [{"id": "J1", "kind": "comparison", "claim_types": ["descriptive"],
                                  "rule": "Compare each customer total with the threshold.",
                                  "inputs": ["orders.amount", "orders.customer_id"], "fixtures": ["F1"],
+                                 "applies_when": [{"condition": "The customer total differs from the threshold.", "output": "summary"}],
+                                 "fallback": "At equality or when uncertain, hold.",
+                                 "assumptions": [],
+                                 "assumptions_none_reason": "This comparison concerns only the recorded totals.",
                                  "input_grounds": input_grounds(
                                      ["orders.amount", "orders.customer_id"], "order amount",
                                      "The charged amount attributed to a customer, counted once per order.",
@@ -645,8 +649,8 @@ def claims_ledger(root, claims=None):
     s4 = "outputs/ra/summary.csv"
     claims = claims if claims is not None else [
         {"id": "C1", "type": "descriptive", "deliverable": "stage5-evidence.md", "quote": "Customer c1 spent 15.5 over 2 orders.",
-         "rule": "J1", "evidence": [ref(root, s4)]},
-        {"id": "C2", "type": "recommendation",
+         "ground": {"type": "record", "ref": s4}, "rule": "J1", "evidence": [ref(root, s4)]},
+        {"id": "C2", "type": "recommendation", "ground": {"type": "locked-rule", "ref": "D1"},
          "trace": {"findings": ["C1"], "objective": {"quote": "total order amount above 10"},
                    "action": "expand", "alternative": "hold", "alternative_why": "Holding would exclude a qualifying customer.",
                    "decision_rule_ref": "D1", "applied_branch": "above threshold",
@@ -655,7 +659,7 @@ def claims_ledger(root, claims=None):
          "quote": "Decision: expand for c1, whose total is above the threshold of 10.",
          "evidence": [ref(root, s4), ref(root, "artifacts/stage2_framing.json")]},
         {"id": "C3", "type": "descriptive", "deliverable": "monitoring-plan.md", "quote": "Monitor c1 and c2 each month.",
-         "evidence": [ref(root, "artifacts/gates/G4b.json")]}]
+         "ground": {"type": "record", "ref": "artifacts/gates/G4b.json"}, "evidence": [ref(root, "artifacts/gates/G4b.json")]}]
     return wj(root, "artifacts/stage5_claims.json", {"deliverables": dl, "claims": claims})
 
 

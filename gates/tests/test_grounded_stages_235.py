@@ -149,6 +149,9 @@ def rate_case(tmp, flawed):
     design["judgment_rules"].append({
         "id": "return_rate", "kind": "rate", "claim_types": ["descriptive"], "inputs": ["returned", "away", "unknown"],
         "rule": "Divide confirmed returns and possible returns by all eligible customers. Withhold an empty rate.",
+        "applies_when": [{"condition": "The eligible denominator is nonempty.", "output": "summary"}],
+        "fallback": "Report an insufficient denominator.",
+        "assumptions": [{"text": "The roster covers the eligible population.", "if_wrong": "Withhold the population rate."}],
         "input_grounds": grounds,
         "conditions": [{"id": "eligible", "condition": "The denominator is known and nonempty.",
                         "check": {"kind": "fixture", "id": "no_rate"}, "if_fails": {"conclusion": "Report an insufficient denominator."}}],
@@ -176,6 +179,9 @@ def finish_case(tmp, case, flawed):
     cost = 120 if case == "5B" else 80
     comparison = {"id": "J1", "kind": "comparison", "rule": "Compare observed return rates across offer groups.",
                   "claim_types": ["descriptive", "associational"], "inputs": ["offered_rate", "comparison_rate"],
+                  "applies_when": [{"condition": "Both group rates are present.", "output": "summary"}],
+                  "fallback": "Withhold the comparison.",
+                  "assumptions": [{"text": "Follow-up covers both groups.", "if_wrong": "Restrict to observed outcomes."}],
                   "input_grounds": F.input_grounds(
                       ["offered_rate", "comparison_rate"], "order amount",
                       "The observed return rate in each offer group under the locked meaning.",
@@ -486,6 +492,28 @@ class GroundingFaults(unittest.TestCase):
                    lambda d: d["judgment_rules"][0]["conditions"][0]["if_fails"].update(claim_type="causal"),
                    "Judgment rule conditions resolve and state what survives")
 
+    def test_applicability_requires_conditions_outputs_and_fallback(self):
+        for edit in (lambda r: r.pop("applies_when"), lambda r: r.update(applies_when=[]),
+                     lambda r: r["applies_when"][0].update(output="undeclared"), lambda r: r.pop("fallback")):
+            self.fault("G3", SG.GROK_DESIGN, lambda d: edit(d["judgment_rules"][0]),
+                       "Judgment rule applicability names Stage 4 outputs and a fallback")
+
+    def test_applicability_failure_fixture_required(self):
+        self.fault("G3", SG.GROK_DESIGN, lambda d: d["fixtures"][0].pop("applies_when_fails"),
+                   "Judgment rules include an applies_when failure fixture")
+
+    def test_noncausal_assumptions(self):
+        for edit in (lambda r: r.pop("assumptions"), lambda r: r.pop("assumptions_none_reason"),
+                     lambda r: r.update(assumptions=[{"text": "Coverage is complete."}])):
+            self.fault("G3", SG.GROK_DESIGN, lambda d: edit(d["judgment_rules"][0]),
+                       "Judgment rules name assumptions and what if they are wrong")
+
+    def test_sentence_requires_typed_ground(self):
+        for gate in ("G5P", "G5"):
+            for edit in (lambda c: c.pop("ground"), lambda c: c["ground"].update(type="unknown"),
+                         lambda c: c["ground"].update(ref=" ")):
+                self.fault(gate, SG.CLAIMS, lambda d: edit(d["claims"][0]), "Claim C1 has a typed ground")
+
     def test_kind_label_is_open_and_claims_key_extra_checks(self):
         root = self.projects.copy()
         design = F.rj(root, SG.GROK_DESIGN)
@@ -496,7 +524,7 @@ class GroundingFaults(unittest.TestCase):
         design["judgment_rules"][0]["claim_types"] = ["causal"]
         F.wj(root, SG.GROK_DESIGN, design)
         rec = run_gate("G3", root, record=False)
-        self.assertIn("Causal rules name assumptions and what if they are wrong", B.failed(rec))
+        self.assertIn("Judgment rules name assumptions and what if they are wrong", B.failed(rec))
 
     def test_merged_rule_keeps_or_drops_inherited_fixtures(self):
         root = self.projects.copy()
@@ -564,3 +592,25 @@ class GroundingFaults(unittest.TestCase):
         cost.write_text("".join(line + "\n" for line in lines if json.loads(line)["stage"] != "5"))
         rec = run_gate("G5P", root, record=False)
         self.assertEqual(rec["result"], "PASS", B.failed(rec))
+
+
+class WorkflowDocs(unittest.TestCase):
+    def test_grounding_and_locked_action_instructions(self):
+        root = Path(__file__).resolve().parents[2]
+        stages = (root / "docs/stages.md").read_text()
+        for phrase in ("boundary falls; they never ground it", "real data fields",
+                       "all other checks pass", "coverage, completeness or selection assumption",
+                       "every declarative sentence", "Cut ungrounded sentences", "owner lock record as authority",
+                       "randomized assignment and passed balance checks", "reword the claim as associational",
+                       "Exploratory subgroups must not become gates", "against the sealed Stage 4 records",
+                       "A failed or uncertain condition takes the recorded fallback"):
+            self.assertIn(phrase, stages)
+        self.assertNotIn("Costs, uncertainty and reversibility were weighed when the rule was locked.", stages)
+        for file in ("README.md", "docs/rules.md", "docs/judgment_checks.md", "docs/stages.md",
+                     "docs/roles/lead-designer.md", "docs/roles/second-designer.md"):
+            with self.subTest(file=file):
+                self.assertNotIn("best justified", (root / file).read_text().lower())
+        tools_rule = (root / "docs/rules.md").read_text().split("45. **Optional tools.**")[1].splitlines()[0]
+        for phrase in ("Codex CLI", "Claude Code", "Grok alone", "own packet", "private key", "unfrozen work",
+                       "tool, model, effort and prompt hash", "Database Connector"):
+            self.assertIn(phrase, tools_rule)

@@ -109,6 +109,7 @@ class Case02Changes(unittest.TestCase):
         led = F.rj(r, SG.CLAIMS)
         F.claims_ledger(r, led["claims"] + [{"id": "C4", "type": "descriptive", "deliverable": "monitoring-plan.md",
                                              "quote": "Customer c2 spent 7 over 1 order.",
+                                             "ground": {"type": "record", "ref": "outputs/ra/summary.csv"},
                                              "evidence": [F.ref(r, "outputs/ra/summary.csv")]}])
         rec = run_gate("G5P", r)
         self.assertEqual(self.check(rec, "Claim C4 every number traced")["result"], "PASS", failed(rec))

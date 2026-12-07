@@ -1011,6 +1011,9 @@ def judgment_rule_checks(g, d):
 
     declared = bool(rules) and len(_index(rules)) == len(rules)
     bad_conditions, bad_branches, bad_grounds, bad_assumptions, bad_merges, bad_causal = [], [], [], [], [], []
+    outputs = _index(_obj(d.get("reconciliation")).get("outputs"), "name")
+    bad_applicability = []
+    failure_fixture = False
     causal = False
     for rule in rules:
         rid, kind = rule.get("id"), rule.get("kind")
@@ -1024,11 +1027,18 @@ def judgment_rule_checks(g, d):
         rule_causal_fallback = False
         if not _input_grounds_ok(rule, resolves, terms):
             bad_grounds.append(rid)
-        assumptions = _rows(rule.get("assumptions"))
-        if _claims_causal(rule) and not all(_written(_obj(a).get("text")) and _written(_obj(a).get("if_wrong"))
-                                            for a in assumptions if assumptions):
+        applies_when = _rows(rule.get("applies_when"))
+        if not (applies_when and _written(rule.get("fallback")) and all(
+                _written(c.get("condition")) and _written(c.get("output")) and c["output"] in outputs
+                for c in applies_when)):
+            bad_applicability.append(rid)
+        if _strings(fx) and any(fixtures.get(fid, {}).get("applies_when_fails") is True for fid in fx):
+            failure_fixture = True
+        assumptions = rule.get("assumptions")
+        if not isinstance(assumptions, list) or not all(
+                _written(a.get("text")) and _written(a.get("if_wrong")) for a in _rows(assumptions)):
             bad_assumptions.append(rid)
-        if not assumptions and _claims_causal(rule):
+        elif not assumptions and (_claims_causal(rule) or not _written(rule.get("assumptions_none_reason"))):
             bad_assumptions.append(rid)
         for cond in conditions:
             fallback = _obj(cond.get("if_fails"))
@@ -1070,7 +1080,11 @@ def judgment_rule_checks(g, d):
           f"repair judgment_rules.conditions check and if_fails for {bad_conditions}")
     g.add("Judgment rule inputs are grounded", not bad_grounds,
           f"repair judgment_rules.input_grounds (completeness, coverage, Stage 2 term) for {bad_grounds}")
-    g.add("Causal rules name assumptions and what if they are wrong", not bad_assumptions,
+    g.add("Judgment rule applicability names Stage 4 outputs and a fallback", not bad_applicability,
+          f"repair judgment_rules.applies_when and fallback for {bad_applicability}")
+    g.add("Judgment rules include an applies_when failure fixture", failure_fixture,
+          "mark a fixture used by a judgment rule with applies_when_fails: true")
+    g.add("Judgment rules name assumptions and what if they are wrong", not bad_assumptions,
           f"repair judgment_rules.assumptions for {bad_assumptions}")
     g.add("Merged rules keep every inherited fixture", not bad_merges,
           f"repair judgment_rules.merges so every fixture of each merged kind still passes for {bad_merges}")
@@ -1788,6 +1802,9 @@ def claim_checks(g, root, c, dpaths):
         x = x if isinstance(x, dict) else {}
         lab = f"Claim {x.get('id')}"
         g.add(f"{lab} type within the claim ceiling", x.get("type") in allowed, f"type in {allowed} (locked design)")
+        ground = _obj(x.get("ground"))
+        g.add(f"{lab} has a typed ground", ground.get("type") in ("record", "derived", "calc", "locked-rule")
+              and _written(ground.get("ref")), "ground needs a type (record, derived, calc or locked-rule) and a reference")
         recommendation_trace_checks(g, x, ledger, _obj(s3.get("methodology")), sealed)
         q, dv = x.get("quote"), x.get("deliverable")
         g.add(f"{lab} deliverable listed in deliverables", text(dv) and dv in dpaths,

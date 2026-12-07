@@ -916,11 +916,15 @@ These checks apply unconditionally. Existing runs use their pinned code. Re-pinn
 | Partly or no terms state whether the meaning holds | G2F / feasibility_term_binding_checks |
 | Meaning unchanged by feasibility | G2F / feasibility_term_binding_checks |
 | Judgment rules declared | G3, readiness and lock precheck / judgment_rule_checks |
+| Judgment rule applicability names Stage 4 outputs and a fallback | G3, readiness and lock precheck / judgment_rule_checks |
+| Judgment rules include an applies_when failure fixture | G3, readiness and lock precheck / judgment_rule_checks |
+| Judgment rules name assumptions and what if they are wrong | G3, readiness and lock precheck / judgment_rule_checks |
 | Judgment rule conditions resolve and state what survives | G3, readiness and lock precheck / judgment_rule_checks |
 | Rate rules cover exact, bounded and no-rate results | G3, readiness and lock precheck / judgment_rule_checks |
 | Causal ceiling has a causal rule | G3, readiness and lock precheck / judgment_rule_checks |
 | Carried Stage 2 terms have a Stage 3 sensitivity rule | G3, readiness and lock precheck / carried_term_rule_checks |
 | Claim X action wording typed recommendation | G5P and G5 / recommendation_trace_checks |
+| Claim X has a typed ground | G5P and G5 / claim_checks |
 | Claim X trace uses locked options | G5P and G5 / recommendation_trace_checks |
 | Claim X findings resolve to rules and Stage 4 evidence | G5P and G5 / recommendation_trace_checks |
 | Claim X condition backed by sealed evidence | G5P and G5 / recommendation_trace_checks |

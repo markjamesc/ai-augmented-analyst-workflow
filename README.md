@@ -6,7 +6,7 @@ A later push to `main` still needs a separate, single owner approval.
 
 ## What this is, and what it is not
 
-- It is the design for **Version 2** of a head-to-head methods test: a parent Grok Bot plus child Grok Bots, compared later with a single ChatGPT chat that does the same job alone (Version 1).
+- It is the design for **Version 2** of a head-to-head methods test: a Grok parent and isolated child roles, with optional Codex CLI and Claude Code tool runs for speed, compared later with a single ChatGPT chat that does the same job alone (Version 1).
 - It incorporates the ten approved post-benchmark changes listed below.
 - It is **method only**. It contains no case data, private answer keys, evidence packets, live-file hashes, account names, emails, tokens, or private local paths.
 - It does **not** claim that the team is more accurate than a single model, or that same-family bots are independent in the way different model families can be.
@@ -14,7 +14,7 @@ A later push to `main` still needs a separate, single owner approval.
 
 ## Honest limit
 
-Every bot in this version is a Grok Bot, so they share one model family. Separate instructions, memories, and packets are real process discipline. Agreement among them still counts for less than agreement across different model families. This design must be described as a **same-family role split**, never as three-family independence.
+Grok alone is fully valid. Any role may optionally run Codex CLI or Claude Code on the computer for speed under standing rule 45. A tool run may use a different model family without making the roles independent. Separate instructions, memories, and packets are real process discipline. Agreement among them still counts for less than agreement across different model families. This design must be described as a **same-family role split**, never as three-family independence.
 
 ## Roles
 
@@ -78,10 +78,10 @@ Inside the existing roles and gates; details in [docs/stages.md](docs/stages.md)
 - **Stage 2:** the Risk Reviewer asks whether the finding could appear even if the action would do little good; the Second Designer gives one concrete example where two readings of a key term come apart.
 - **Stage 3:** hand-checkable decision-flip fixtures (exact threshold, pooling, missing values, duplicate joins), checked at G3.
 - **Stage 4:** results checked against known answers even when R-A, R-B and SQL agree; tolerances only on declared rounding fields, exact elsewhere.
-- **Stage 5:** the best justified action, with no change as a real option, and any causal claim stated separately.
+- **Stage 5:** Is the action the one the locked rule selects, or the recorded fallback? Is any causal claim stated separately and grounded in the design?
 - **Across stages:** checkable reviewer tasks; each role's first independent answer kept; reproduce, hold up and fits the action judged as three separate claims; a light review-cost log.
 
-Not adopted (kept as possible later experiments): moving the feasibility check before the Stage 2 lock, a second model family, and the 750-run benchmark.
+Not adopted (kept as possible later experiments): moving the feasibility check before the Stage 2 lock, independent roles from a second model family, and the 750-run benchmark.
 
 ## Standing rules
 
@@ -92,7 +92,7 @@ Not adopted (kept as possible later experiments): moving the feasibility check b
 - **Review coverage.** A required review counts only if that role received every current subject whole, at the same project path, with the current hash.
 - **A recorded split is not a guarantee of independent errors.**
 - **Check public files before stopping.** A missing input or mapping is checked against the public schema, brief and bundle files first; derivable items are recorded and the work continues; only non-derivable items stop and go to the owner (GD, inside G0).
-- **Descriptive rates are allowed and expected**, labeled descriptive or associational, not causal. No blanket "no rates" rule (G3, G5).
+- **Descriptive rates are allowed and expected**, labeled descriptive or associational, not causal unless the locked design supports a causal claim (Stage 5). No blanket "no rates" rule (G3, G5).
 - **Live Stakeholder (Stages 1–2).** The request is a captured back-and-forth with a Stakeholder role and the owner. Captures are exact and write-once; the framing cites them with the brief; a preference is never a fact; only the owner changes a rule or locks a stage (G1, G2; standing rules 31–36). Freeze counts restarted at zero with the first case run this way.
 - **No template placeholders in evidence** (G0 at send, G3 at the design lock), and **replaced packets are marked superseded** in the packet index (G0).
 

@@ -2,6 +2,13 @@
 
 All notable changes to this design draft are recorded here. Dates are America/Chicago.
 
+## 0.9.0 — 2026-12-06
+
+- **Stage 2:** invented test records test where a definition's boundary falls; they never ground it. A term counts as grounded only when traced to real data fields (structured or unstructured), the ultimate ground.
+- **Stage 3:** each judgment rule declares `applies_when` conditions tied to Stage 4 output records, checked before the rule is used; a failed or uncertain condition takes the recorded fallback. The Risk Reviewer writes one fixture where all else passes but `applies_when` fails. Every coverage, completeness or selection assumption the computation does not check is listed in `assumptions[]` with `if_wrong` (not only causal ones). G3 checks the shape only.
+- **Stage 5:** every declarative sentence carries a typed ground (`record`, `derived`, `calc` or `locked-rule`) and ungrounded sentences are cut (G5 and G5P check the shape on the claims ledger). The sentence saying costs and uncertainty were weighed is removed; such a sentence must cite the lock or capture record. The review question is now whether the action is the one the locked rule selects, or the recorded fallback, and whether any causal claim is stated separately and grounded in the design. Causal sentences need a supporting design (the claim is made when the locked design warrants it, for example randomized assignment with passed balance checks; otherwise it is reworded as associational; exploratory subgroups never become gates the owner did not set). Finding (warrant) and action (locked rule, branch, owner lock record) are stated separately, with no fresh argument for the action. Each `applies_when` is checked against the sealed records before the rule is applied; failed or uncertain takes the fallback.
+- **Optional tools (rule 45):** any role may run Codex CLI or Claude Code on the computer for speed; Grok alone stays fully valid. The role stays accountable; the tool gets only that role's own packet; the run record logs tool, model, effort and prompt hash; the Database Connector remains the sole database access. README framing updated.
+
 ## 0.8.3 — 2026-12-06
 
 - Final review pass: a judgment-rule term must be a locked Stage 2 term; each causal rule has its own weaker-claim fallback; a share branch’s action must match the Stage 1 result it binds; leftover Stage 5 wording no longer invites a review on the merits of the action.
