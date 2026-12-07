@@ -421,11 +421,11 @@ class FinishGates(unittest.TestCase):
         c[0]["quote"] = q
         c[0]["derived"] = [{"value": v, "basis": "recomputed from the sealed summary"} for v in ("70", "45", "25")]
         self.plant_claims(r, c)
-        self.assertFailsOn("G5", r, "Claim C1 rate labeled descriptive")
+        self.assertFailsOn("G5", r, "Claim C1 rate labeled or causal-design grounded")
         c[0]["label"] = "descriptive (associational), not causal"
         self.plant_claims(r, c)
         rec = run_gate("G5", r)
-        self.assertNotIn("Claim C1 rate labeled descriptive", failed(rec))
+        self.assertNotIn("Claim C1 rate labeled or causal-design grounded", failed(rec))
 
     def test_g5_causal_rate_requires_locked_design_and_checked_outputs(self):
         r = self.copy()
@@ -454,7 +454,7 @@ class FinishGates(unittest.TestCase):
                 self.plant_claims(r, claims)
                 rec = run_gate("G5", r, record=False)
                 results = {c["check"]: c["result"] for c in rec["checks"]}
-                self.assertEqual(results["Claim C1 rate labeled descriptive"], expected)
+                self.assertEqual(results["Claim C1 rate labeled or causal-design grounded"], expected)
 
     # ---------------------------------------------------------------- G5 planted defects
     def claims(self, r):

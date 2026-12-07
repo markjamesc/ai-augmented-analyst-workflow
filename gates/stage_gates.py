@@ -1829,7 +1829,7 @@ def claim_checks(g, root, c, dpaths):
               f"claim deliverable {dv!r} must be one of the ledger deliverables {sorted(p for p in dpaths if text(p))}; when the report "
               "path changes, update every claim's deliverable field, not only the deliverables list")
         if guards.states_rate(q):
-            g.add(f"{lab} rate labeled descriptive", guards.rate_claim_labeled(x, causal_designs),
+            g.add(f"{lab} rate labeled or causal-design grounded", guards.rate_claim_labeled(x, causal_designs),
                   "label a rate or difference descriptive/associational in `label` or the quote, or for a causal claim use a "
                   "locked-rule ground citing a causal_design rule and list every applies_when output in applies_when_checked")
         in_dl = text(q) and dv in texts and texts[dv] is not None and q in texts[dv]
