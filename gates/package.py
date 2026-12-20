@@ -16,6 +16,12 @@ hash, kind, logical name (the path without its _vNN), version and the files it d
   - dependents(): what a change touches (rules -> SQL -> fixtures -> receipts and views -> review conclusions), so a
     recheck covers exactly the changed files and their dependents.
 
+D1 ruling (2026-12-14, design owner): a missing path that the locked design's methodology declares as a Stage 4 file the
+R design contract requires (validation_components, receipt_dependencies, replay_outputs) is a declared forward reference:
+listed as FORWARD <path> (lint output "forward"; the G3/readiness lint detail), not a finding. G4d FAILs while any declared
+forward path is still missing. Every other missing path still FAILs at Stage 3. Declared forward paths are outside the
+Stage 3 package closure (manifest), so the Stage 3 lock stays valid when Stage 4 creates them.
+
 CLI: python3 -m gates.package build <root> [--stage 3]   writes artifacts/stage3/package_manifest.json (atomic) and prints it
      python3 -m gates.package lint <root> [--stage 3]    prints the lint findings (exit 1 when any)
 """
@@ -137,12 +143,15 @@ def closure(root, stage="3"):
     """{path: {"deps": [...], "bound": bool}} for every file reachable from the stage roots (JSON refs + text names)."""
     todo = [(r, True) for r in roots(root, stage)]
     seen = {}
+    # D1: declared forward references are Stage 4 files; they are never part of the Stage 3 package, so the package (and
+    # the Stage 3 technical lock built on it) does not change when Stage 4 creates them.
+    fwd = set(declared_forward(root))
     while todo:
         rel, bound = todo.pop(0)
         if rel in seen:
             seen[rel]["bound"] = seen[rel]["bound"] or bound
             continue
-        if _skip(rel):
+        if _skip(rel) or rel in fwd:
             continue
         deps, body = [], _read_text(root, rel)
         if rel.endswith(".json") and body is not None:
@@ -160,9 +169,9 @@ def closure(root, stage="3"):
                         continue
                     if safe_rel(root, p) and os.path.isfile(os.path.join(root, p)):
                         deps.append((p, False))
-        seen[rel] = {"deps": sorted({d for d, _ in deps}), "bound": bound}
+        seen[rel] = {"deps": sorted({d for d, _ in deps if d not in fwd}), "bound": bound}
         for d, b in deps:
-            if safe_rel(root, d) and os.path.isfile(os.path.join(root, d)) and not _skip(d):
+            if safe_rel(root, d) and os.path.isfile(os.path.join(root, d)) and not _skip(d) and d not in fwd:
                 todo.append((d, b))
     # receipt views are part of the package
     for r in ROOTS3[:2]:
@@ -188,11 +197,67 @@ def build_manifest(root, stage="3"):
     return {"tool": "gates.package", "stage": stage, "generated_at_utc": now_utc(), "files": files, "current": current}
 
 
+LOCKED_DESIGN = "artifacts/stage3_locked_design.json"
+FORWARD_PREFIX = "FORWARD "
+
+
+def _strings_of(v):
+    if isinstance(v, str):
+        return [v]
+    if isinstance(v, list):
+        return [x for x in v if isinstance(x, str)]
+    return []
+
+
+def declared_forward(root):
+    """D1 ruling (2026-12-14, design owner): the Stage 4 files the R design contract (dd7dc47) requires the locked design to
+    name before they exist are declared forward references. Exactly these methodology fields of
+    artifacts/stage3_locked_design.json count: operational.validation_components (R-A and R-B builder scripts, harness,
+    configuration, input extract), receipt_dependencies (every receipt role) and replay_outputs. Returns the sorted list of
+    project-relative paths (absolute or parent-escaping paths are never declared)."""
+    full = os.path.join(root, LOCKED_DESIGN)
+    if not os.path.isfile(full):
+        return []
+    obj, err = load_json_strict(full)
+    m = obj.get("methodology") if err is None and isinstance(obj, dict) else None
+    if not isinstance(m, dict):
+        return []
+    paths = []
+    op = m.get("operational") if isinstance(m.get("operational"), dict) else {}
+    vc = op.get("validation_components") if isinstance(op.get("validation_components"), dict) else {}
+    for k in ("R-A", "R-B", "harness", "configuration", "input"):
+        paths += _strings_of(vc.get(k))
+    rd = m.get("receipt_dependencies") if isinstance(m.get("receipt_dependencies"), dict) else {}
+    for v in rd.values():
+        paths += _strings_of(v)
+    paths += _strings_of(m.get("replay_outputs"))
+    out = set()
+    for p in paths:
+        p = p.strip()
+        if p and not p.startswith("/") and ".." not in p.split("/") and safe_rel(root, p) is not None:
+            out.add(p)
+    return sorted(out)
+
+
+def missing_forward(root):
+    """Declared forward references (D1) that do not exist as files now."""
+    return [p for p in declared_forward(root) if not os.path.isfile(os.path.join(root, p))]
+
+
 def lint(root, stage="3", manifest=None):
-    """List of findings {file, line, names, current, problem} over the dependency closure (no data values)."""
+    """List of findings {file, line, names, current, problem} over the dependency closure (no data values). A missing
+    path that is a declared forward reference (D1) is not a finding; lint_full also returns the FORWARD list."""
+    return lint_full(root, stage, manifest)[0]
+
+
+def lint_full(root, stage="3", manifest=None):
+    """(findings, forward): forward is the sorted list of 'FORWARD <path>' entries, one per declared forward reference
+    (D1) that the closure names and that does not exist yet. Every other missing path is still a finding."""
     man = manifest or build_manifest(root, stage)
     current = man["current"]
     out = []
+    fwd = set(declared_forward(root))
+    seen_fwd = set()
     for f in man["files"]:
         rel = f["path"]
         if f["kind"] in ("fixture",) and rel.endswith((".csv", ".tsv")):
@@ -215,6 +280,8 @@ def lint(root, stage="3", manifest=None):
                 exists = safe_rel(root, p) is not None and os.path.isfile(os.path.join(root, p))
                 if cur is not None and cur != p:
                     out.append({"file": rel, "line": i + 1, "names": p, "current": cur, "problem": "stale reference to another version"})
+                elif cur is None and not exists and "/" in p and p in fwd:
+                    seen_fwd.add(p)
                 elif cur is None and not exists and "/" in p:
                     out.append({"file": rel, "line": i + 1, "names": p, "current": None, "problem": "versioned file does not exist"})
             # rc2 review M8: every operative dependency is validated, versioned or not; a dangling path FAILs
@@ -224,8 +291,11 @@ def lint(root, stage="3", manifest=None):
                     continue
                 full = safe_rel(root, p)
                 if (full is None or not os.path.exists(full)) and not _tool_file(p):
+                    if p in fwd:
+                        seen_fwd.add(p)
+                        continue
                     out.append({"file": rel, "line": i + 1, "names": p, "current": None, "problem": "referenced file does not exist"})
-    return out
+    return out, [FORWARD_PREFIX + p for p in sorted(seen_fwd)]
 
 
 def decision_label_findings(root, d):
@@ -278,9 +348,13 @@ def package_checks(g):
     man = build_manifest(root, "3")
     for f in man["files"]:
         g.use(f["path"])
-    fl = lint(root, "3", man)
-    g.add("Reference lint: no stale or dangling operative reference in the dependency closure", not fl,
-          f"{len(man['files'])} operative files walked" + (f"; findings: {[f'{x['file']}:{x['line']} names {x['names']} ({x['problem']}; current {x['current']})' for x in fl[:5]]}" if fl else ""))
+    fl, fw = lint_full(root, "3", man)
+    det = f"{len(man['files'])} operative files walked"
+    if fl:
+        det += "; findings: " + str([f"{x['file']}:{x['line']} names {x['names']} ({x['problem']}; current {x['current']})" for x in fl[:5]])
+    if fw:
+        det += f"; declared forward references (D1, must exist by G4d): {fw}"
+    g.add("Reference lint: no stale or dangling operative reference in the dependency closure", not fl, det)
     lab = decision_label_findings(root, d)
     g.add("Decision outputs carry no display or provenance labels", not lab,
           "worked answers and decision outputs hold no versioned file names or project paths"
@@ -354,8 +428,8 @@ def main(argv=None):
         write_json_atomic(man, os.path.join(a[1], MANIFEST[stage]))
         print(json.dumps({"result": "OK", "manifest": ref_of(a[1], MANIFEST[stage]), "files": len(man["files"])}, indent=1))
         return 0
-    fl = lint(a[1], stage)
-    print(json.dumps({"result": PASS if not fl else FAIL, "findings": fl}, indent=1))
+    fl, fw = lint_full(a[1], stage)
+    print(json.dumps({"result": PASS if not fl else FAIL, "findings": fl, "forward": fw}, indent=1))
     return 0 if not fl else 1
 
 

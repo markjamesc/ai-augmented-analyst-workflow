@@ -18,8 +18,9 @@ Input: artifacts/derivability.json
               "term_hits_reviewed": [{"path", "why_not_derivable"}]}]}                  every public file that mentions a term
 
 Checks:
-- every `MISSING INPUT:` line in an answered (or captured) packet's sealed reply has an item (same packet id and text);
-  a line that says only `none` or `nothing` (with or without a full stop) is not a missing input and is skipped;
+- every `MISSING INPUT:` line in an active answered or captured packet's sealed reply has a matching item;
+  skip superseded packets and explicit statements of absence (none, nothing, n/a, not applicable,
+  none needed for the verdict, no missing inputs, etc.). Reports like "none of the files define X" still count;
 - public sources are listed, current, and none is private or an answer key;
 - a derivable item records its derivation, cites public sources it was derived from, and continues;
 - a non-derivable item is escalated to the owner with a reason and timestamp, and explains, file by file, why each
@@ -48,9 +49,19 @@ def _norm(s):
     return re.sub(r"\s+", " ", s.strip().lower())
 
 
-# A reply that has nothing missing sometimes still writes the line with "none". That is not a missing input
-# (case02 change A3): it is skipped here so it does not fail the gate. Real items are still checked.
-NONE_ITEM_RE = re.compile(r"^\s*(?:none|nothing)\s*[.!]?\s*$", re.IGNORECASE)
+# Only complete absence phrases can safely suppress a missing input.
+_ABSENCE_SCOPE = r"(?:for|at)\s+(?:the|this)\s+(?:verdict|stage|step|case|review|packet|check)"
+NONE_ITEM_RE = re.compile(
+    r"^\s*(?:"
+    r"none|nothing|n/a|not\s+applicable"
+    r"|none\s+(?:needed|required|found|remaining|identified)"
+    rf"(?:\s+(?:{_ABSENCE_SCOPE}|for\s+stage\s+\d+[a-z]?))?"
+    rf"|none\s+{_ABSENCE_SCOPE}"
+    r"|(?:nothing\s+(?:missing|needed|required)|no\s+(?:missing\s+inputs?|inputs?\s+(?:are\s+)?missing))"
+    rf"(?:\s+{_ABSENCE_SCOPE})?"
+    r")\s*[.!]?\s*$",
+    re.IGNORECASE,
+)
 
 
 def missing_lines(body):
@@ -123,10 +134,14 @@ def derivability_checks(g, root, raised=None, forbidden_prefixes=("private/",), 
 
 
 def raised_in_replies(root, packets):
-    """[(packet id, item)] from the sealed replies of answered and captured packets."""
+    """Return (packet id, item) pairs from sealed answered/captured replies, skipping superseded packets."""
+    from gates.packet import SUPERSEDE_KEYS  # packet imports this module for G0
+
     out = []
     for p in packets:
-        r = p.get("reply") if isinstance(p, dict) else None
+        if not isinstance(p, dict) or any(text(p.get(k)) for k in SUPERSEDE_KEYS):
+            continue
+        r = p.get("reply")
         if p.get("status") in ("answered", "captured") and ref_current(root, r):
             out += [(str(p.get("id")), it) for it in missing_lines(_read(safe_rel(root, r["path"])))]
     return out

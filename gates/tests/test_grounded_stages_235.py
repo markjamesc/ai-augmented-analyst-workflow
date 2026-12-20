@@ -609,11 +609,11 @@ class WorkflowDocs(unittest.TestCase):
         stages = (root / "docs/stages.md").read_text()
         for phrase in ("boundary falls; they never ground it", "real data fields",
                        "all other checks pass", "coverage, completeness or selection assumption",
-                       "every declarative sentence", "Cut ungrounded sentences", "owner lock record as authority",
+                       "every decision-bearing or numeric sentence", "Cut ungrounded sentences", "owner lock record as authority",
                        "`causal_design`", "`applies_when_checked`",
                        "randomized assignment and passed balance checks", "reword the claim as associational",
                        "Exploratory subgroups must not become gates", "against the sealed Stage 4 records",
-                       "A failed or uncertain condition takes the recorded fallback"):
+                       "A locked condition that has failed takes the recorded fallback"):
             self.assertIn(phrase, stages)
         self.assertNotIn("Costs, uncertainty and reversibility were weighed when the rule was locked.", stages)
         for file in ("README.md", "docs/rules.md", "docs/judgment_checks.md", "docs/stages.md",

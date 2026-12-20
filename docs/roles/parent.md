@@ -4,6 +4,8 @@
 
 **Active in.** All stages.
 
+**Slimmed workflow profile & start-of-run check.** At the start of every run, before any stage work, have the Gate Runner run `python3 -m gates.version_check` and continue only on PASS. Operate under the slimmed workflow profile (docs/stages.md): no per-message hash/byte/ack bookkeeping, no separate Coordinator/Gate Runner sign-off for each small step, no second Stage 1 reviewer; on a mid-run tool bug, fix, disclose and continue; the owner locks Stages 1, 2 and 5 only. Where the instructions below describe heavier steps, this profile supersedes them.
+
 ## Instructions
 - At Stage 1, pin the workflow that will govern the run; the Gate Runner checks the Lead Designer's decision document at G1.
 - At Stages 1 and 2, run the group chat with the Stakeholder and the owner: write the persona from the public brief (the Stakeholder reads only the brief and the persona), let the Stakeholder open, ask clarifying questions, and let the owner weigh in. Have the Gate Runner capture every Stakeholder and owner message you rely on with `python3 -m gates.stakeholder capture` (exact text, timestamp; never retype a message or type a hash), register the statements you cite, and record the owner's lock with `gates.stakeholder lock` only from his own captured words. Never count the Stakeholder's approval as a lock, never treat its preference as a brief fact, and never accept a rule, threshold or definition change from it without an owner capture.

@@ -21,6 +21,7 @@ from gates import package as PKG
 from gates import techlock as TL
 from gates import feasibility_ruling as FR
 from gates import decision_fit as DF
+from gates import design_inputs as DI
 from gates import methodology as M
 from gates import procedure as P
 from gates import guards, reconcile, repair, sql_select_only
@@ -1464,6 +1465,8 @@ def g4c_core_checks(g):
     review_checks(g, "artifacts/stage4/reviews/risk_reviewer_g4c.json", "risk_reviewer", files + corr, "Risk Reviewer post-reconciliation")
     # FIX_PLAN_v01 item 6: decision fit (same rule; no owner hold suppressed). Through readiness it blocks the Stage 4 lock.
     DF.stage4_checks(g, _plain(GROK_DESIGN, g) or {}, o)
+    # gates/interval-and-inputs-v01: the Stage 4 results name the designed interval method and print every decision input.
+    DI.stage4_checks(g, _plain(GROK_DESIGN, g) or {}, o)
 
 
 CORRECTIONS = "artifacts/stage4/corrections.json"
@@ -1507,6 +1510,12 @@ def g4d(root):
         if ref:
             g.inputs.append(ref)
     repair.cap_checks(g)
+    # D1 ruling (2026-12-14): every Stage 4 path the locked design declared as a forward reference must exist by G4d.
+    from gates import package as _pkg
+    fwd_missing = _pkg.missing_forward(root)
+    g.add("Declared forward references (D1) exist at Stage 4", not fwd_missing,
+          "every Stage 4 file the locked design named before it existed now exists"
+          if not fwd_missing else "still missing: " + "; ".join(_pkg.FORWARD_PREFIX + p for p in fwd_missing))
     # Change 15c: a later PASS supersedes an earlier FAIL receipt; no stale FAIL receipt is left current at close.
     from gates import stage4_receipts
     stage4_receipts.checks(g)
@@ -1729,10 +1738,22 @@ def recommendation_trace_checks(g, claim, ledger, meth, sealed):
     limits_ok = _strings(limits, empty=True) and all(v in decision.get("limits", []) for v in limits)
     locked_rule = _obj((_plain(GROK_DESIGN, g) or {}).get("decision_rule"))
     selectable = {locked_rule.get("fallback"), *(_obj(locked_rule.get("branches")).values())}
+    # D4 ruling (2026-12-14, design owner): when the action taken is the locked rule's fallback action, if_condition_fails may equal
+    # action (the fallback has no other action to fall back to), but then alternative_why must name a locked rule branch whose
+    # action differs from action, i.e. the branch that would have produced a different action. Otherwise the two must differ.
+    rule_branches = _obj(locked_rule.get("branches"))
+    fallback_taken = _written(locked_rule.get("fallback")) and action == locked_rule.get("fallback")
+    why = trace.get("alternative_why")
+    names_other_branch = _written(why) and any(
+        _written(k) and v != action and k.lower() in why.lower() for k, v in rule_branches.items())
+    icf = trace.get("if_condition_fails")
+    icf_ok = icf in options and icf in selectable and (icf != action or (fallback_taken and names_other_branch))
     g.add(f"{label} trace uses locked options", objective_ok and limits_ok and action in options
-          and all(trace.get(k) in options and trace[k] != action and trace[k] in selectable
-                  for k in ("alternative", "if_condition_fails"))
-          and _written(trace.get("alternative_why")), f"{label}.trace: repair objective.quote, action, alternative, alternative_why, if_condition_fails or limits")
+          and trace.get("alternative") in options and trace["alternative"] != action and trace["alternative"] in selectable
+          and icf_ok and _written(why),
+          f"{label}.trace: repair objective.quote, action, alternative, alternative_why, if_condition_fails or limits"
+          + ("; if_condition_fails equals the fallback action only when alternative_why names the rule branch that would have "
+             "produced a different action" if fallback_taken and icf == action else ""))
     design = _plain(GROK_DESIGN, g) or {}
     locked = _obj(design.get("decision_rule"))
     applied = trace.get("applied_branch")
