@@ -58,6 +58,40 @@ G1 and G2 check all of this (docs/gates.md). The R receipt fields `stakeholder_c
 - Also at Stage 3, the SQL Analyst writes the SQL source gates (G3S: extraction completeness, keys, joins, counts) against the design; the Gate Runner runs them through the Database Connector; the Risk Reviewer reviews them. G3K is the Python early key/count check the Gate Runner runs. G3S and G3K must PASS before G3 locks the design.
 - Stage 5 reuses the existing bots: the Lead Designer writes the interpretation, the Second Designer checks the inference, and the Risk Reviewer audits every number (and may recompute arithmetic from sealed results, but never sees the answer key). There are no dedicated finish bots.
 - Stage 4 order: R-A, R-B, and SQL build independently on the frozen, hashed snapshot (not live systems) → freeze each → fixtures (G4a) → Gate Runner reconciles R-A vs R-B vs SQL (G4b) → Risk Reviewer checks the reconciled evidence (G4c) → release gate (G4d). SQL source gates already passed in Stage 3. Stage 4 verifies each input by the checks Stage 3 locked, and when a condition fails, reports the weaker conclusion Stage 3 specified for it.
+- **Stage 4 model build and check (ml_mode A or B).** Builders follow the locked `ml_design`; they never choose the model, split or tuning.
+  - Mode A: R-A and R-B each build from the locked contract, independently. No shared fitted object, recipe or scored table. SQL delivers features and raw fields only. Each builder writes its own folder (`artifacts/stage4/ml/ra/`, `artifacts/stage4/ml/rb/`); G4c runs the 13 `ML run:` checks on each folder (26 checks) plus the shared check `ML run: Mode A builders share the locked split and features`; G4b compares the two paths' `.pred` and action fields exactly.
+  - Mode B: one builder, after the Validation Gate freeze. The decision output is `ml_design.decision_output` ({path, reconciliation_output}). G4c requires a G4b record with gate G4b and result PASS, the outputs record (`artifacts/stage4/outputs.json`) that G4b read mapping the named reconciliation output of the locked builder to exactly that path and hash, one G4b pin for the path, and the same hash after the model work.
+
+  Build in this order:
+
+  1. Split by the manifest. Assign each row to train, validation or test by `row_id`. Never resplit.
+  2. Fit preprocessing, feature selection and the model on train rows only.
+  3. Tune on train and validation rows only, by the locked method (or not at all).
+  4. Evaluate on test once: one `final_test_eval` step. Change nothing after it.
+  5. Compare with the locked baseline on the same test rows by the primary metric. Without the required lift, set `claims_beats_baseline` false and write the disclosure. Mode A then applies `fallback_when_no_lift`.
+  6. Rerun from scratch with the same seed and the same step ids, and write its metrics and predictions. The rerun is a reproduction, not a second evaluation; it informs no choice.
+  7. Bind `.pred` onto the existing frame by `row_id` with a left join. Keep the grain and every rule, membership, decision and owner-hold column unchanged.
+
+  Write to your own folder, `artifacts/stage4/ml/ra/` or `artifacts/stage4/ml/rb/` (Mode A: both builders, each in its own folder; Mode B: the locked builder only). Every file the receipt references sits in that folder; the receipt carries `builder` and `usage_helper` ({path `gates/r/ml_usage_log.R`, sha256}). Take the rows for every step through `ml_rows()` from the shared helper `gates/r/ml_usage_log.R` and write the log with `ml_usage_write()`; never write `usage_log.csv` by hand. `predictions.csv` and the rerun predictions carry `row_id,.pred,.pred_baseline`. Files: `split_manifest.csv` (`row_id,partition,time_value,group_id`), `usage_log.csv` (`step_id,seq,step_kind,row_id`: one line per step and row, `seq` the step's order, one kind and one `seq` per step id), `modeling_frame.csv` (`row_id`, target, every feature, and the design's time and group columns), `metrics.json` (test partition, model and baseline), `metrics_rerun.json`, `predictions_rerun.csv`, `predictions.csv` (`row_id,.pred,.pred_baseline`, one row per test row, no repeated `row_id`, no blank, NA or non-finite cell; required in both modes, because the gate recomputes the reported metrics from it) and `ml_receipt.json` last (design hash, `ml_mode`, seed, every file path with its sha256, feature list, `claims_beats_baseline`, disclosure, and for B the `decision_output_guard`).
+
+  G4c runs the 13 `ML run:` checks:
+
+  1. `receipt present and design current` (the design is the file the Stage 3 technical lock pinned; a design edited after lock FAILs, even with a re-hashed receipt)
+  2. `split matches design`
+  3. `time order respected`
+  4. `group disjoint`
+  5. `no test rows in fitting or tuning` (by step kind; the locked tuning method decides which rows tuning may read; `model_fit` rows are exactly the train partition; `preprocess_fit` and `feature_select`, when logged, are exactly the train partition; `validation_eval` is exactly the validation partition; no step shares an id with another kind; no step runs at or after the final test evaluation)
+  6. `test evaluated exactly once`
+  7. `features within design`
+  8. `no target leakage suspected` (the whole target column is validated first, every partition: no blank, NA or non-finite cell, a binary target has exactly two classes and is 0/1 for auc, log_loss and brier; Pearson and Spearman against the target on complete cells; a feature identical to the target; a non-constant feature equal to the target in a share of rows at or above `target_leak_abs_corr_max`; identical full rows across any two partitions)
+  9. `metrics against baseline`
+  10. `seed and rerun reproduce` (seed equals the design seed; the rerun predictions have unique, complete rows, agree row by row with the main run in `.pred` and `.pred_baseline`, and give the rerun model and baseline metrics; rerun primary, n and baseline kind match)
+  11. `predictions bound to rows`
+  12. `decision output unchanged by model` (path and reconciliation output name from the locked design, bound through the outputs record G4b read; 'before' hash from a PASS G4b record)
+  13. `reported metrics recomputed`: the gate recomputes the primary metric (rmse, mae, accuracy, auc, log_loss or brier) for the model from `predictions.csv` and the frame target on the test rows, and for every baseline from `.pred_baseline`. Reported values must match within `recompute_tolerance` (default 1e-6, at most 1e-4, or 1e-3 for rmse and mae), so write metrics at full precision. Whether the model beats the baseline is decided from the gate's recomputed scores, never the reported ones. For train_mean, majority_class and train_prevalence the gate also checks how the column was derived (exactly the majority class; one constant equal to the train mean or prevalence); for prior_period and locked_rule the score is recomputed but the row-level derivation is checked by the Risk Reviewer. Log loss clips probabilities to [1e-15, 1 - 1e-15].
+
+  On FAIL, the work goes back to the owning builder (in A, the path whose artifacts failed). The repair is a new version logged in `artifacts/stage4/corrections.json` and restarts the build from step 1. The repair cap applies. A leakage FAIL (checks 3 to 8) is never waived. If the fix needs a design change, return to Stage 3.
+  Per-builder checks: every `ML run:` check runs once per builder folder and is named with the folder, e.g. `ML run: split matches design [ra]`. In Mode A, `ML run: Mode A builders share the locked split and features` also requires the same partition for every row, the same feature list (exact names and order), seed and design hash in both receipts, and the same row-keyed feature and target values. The baseline is scored from `.pred_baseline`; for train_mean, majority_class and train_prevalence the gate also checks the column is the constant derived from the train rows (prior_period and locked_rule columns are checked by the Risk Reviewer).
 - A difference in reconciliation is traced to a cause and repaired from the design. The design itself does not change without owner change control and a new version.
 - Large artifacts are requested in parts from the start and joined with an assembly script that logs every transform.
 - After the freeze, the earlier key preparer from the ChatGPT (Version 1) side holds the private key and scores both versions blind. Live roles never see the key.
@@ -128,6 +162,54 @@ Each rule declares a nonempty `applies_when` list. Each entry gives the `conditi
 In `judgment_rules[]` give each rule an `id`, a kind label, `claim_types`, `rule`, `inputs`, `input_grounds`, `conditions` and `fixtures`. Each input ground names the input, the observation that establishes it, a completeness check, and a coverage check (required when the input can establish absence; otherwise a coverage check or a written reason it is immaterial), and cites the Stage 2 term it instantiates. Each condition has an id, condition text, a `check` with `kind` and `id`, and an `if_fails.conclusion` with an optional `if_fails.claim_type` that must not exceed the rule's own claim types. Resolve checks against a source gate, early check, fixture or locked methodology premise. A rule that promises a population share names `bound_columns` and `branches.exact`, `bounded` and `no_rate`, including the paired extreme fixtures, and binds bounded and no-rate results to Stage 1 results. A causal claim, whatever the kind label, requires a premise whose failure leaves an associational or descriptive conclusion, a nonempty `assumptions[]` with `text` and `if_wrong`, and a selection-only fixture. A rule that lists `causal` in `claim_types` may declare `causal_design` with a `kind` of `randomized` or `intervention` and a written `basis` explaining why the design supports causation. A rule may name `merges` for kinds or rules it replaces; every fixture of those kinds must still pass. Alongside the judgment rules, lock a `decision_rule` that maps each judgment branch (`exact`, `bounded`, `no_rate`, and a causal fallback where relevant) to a Stage 1 action or fallback, with thresholds stated before data.
 
 If Stage 2 carried a sensitivity pair, the design includes a `judgment_rules[].sensitivity` entry covering both readings. The Second Designer derives the claims and grounds in the blind design before comparison. The Risk Reviewer challenges the most consequential inference with a case where the computation succeeds but the conclusion fails, and challenges coverage excuses. The Risk Reviewer writes one fixture where all other checks pass but an `applies_when` condition fails, marks it `applies_when_fails: true` and shows the fallback. Like every design fixture it is hand-checkable and its `worked_answer` is the ordinary Stage 4 output record the failed condition reads (so the failure is visible in the record); Stage 5 review confirms the rule then takes the recorded fallback. Carry unresolved assumptions forward to interpretation.
+
+#### Stage 3 model, split and leakage decisions (ml_mode A or B)
+
+Decide first whether a model is needed. The default is `ml_mode` None. Before choosing A or B, write the rule-based alternative (a locked rule, threshold or lookup over the verified inputs) and say why it is not enough for the decision in the framing. If it is enough, record None and write no `ml_design`.
+
+- Mode A: the locked decision uses model scores.
+- Mode B: the judged decision stays non-ML. The model runs only after the Validation Gate freeze, as diagnostics. Its predictions never rewrite a Validation-Gate action.
+- In either mode a model never replaces a locked rule, membership test or judged decision.
+
+**Split.** Choose the split that mimics how the model will be used. Scoring later periods: temporal, train before validation before test. Several rows per entity (customer, store): grouped, so no entity spans two partitions. Both: temporal_grouped. Random only when rows are independent and time does not matter. Test is used once, for the final evaluation.
+
+**Leakage rules.** Write at least one rule for each of the five kinds. A kind that does not apply still appears, with `not applicable: <why>`.
+
+- target: no feature that encodes the target, is computed from it, or is recorded after the outcome.
+- time: no feature value later than the prediction time; no training row later than the rows it is evaluated on.
+- group: no entity in more than one partition.
+- preprocessing: scaling, imputation, encoding and feature selection are fit on train only.
+- tuning: tuning uses train and validation only, never test.
+
+**Receipt fields.** Write the `ml_design` object inside the Stage 3 design JSON; it is hash-locked with the design: the Stage 3 technical lock pins the design file's hash, and the Stage 4 checks judge the run against that pinned hash, never against a later edit. Leave it absent or null when `ml_mode` is None.
+
+- `model_decision`: `use_model` true; `mode` equal to `ml_mode`; a justification traced to the framing; the no-model alternative and why it falls short.
+- `prediction_unit`: what one row is.
+- `target`: column and kind (binary, continuous, count).
+- `features`: allowed columns, and forbidden columns each with a reason. The target is never allowed.
+- `split`: kind; `row_id_column` (always `row_id`);  `time_column` and `time_order` for temporal kinds; `group_column` for grouped kinds; proportions above 0 that sum to 1; `proportion_tolerance` (absolute, per partition, at most 0.10); `test_use` = `final_evaluation_once`.
+- `leakage_rules`: id, kind, statement. All five kinds; unique ids.
+- `preprocessing_fit`: `train_only`.
+- `tuning`: method (none, cv_on_train, validation_set); `uses` = `train_and_validation_only`.
+- `target_leak_abs_corr_max`: the absolute feature-target correlation (Pearson or Spearman) at or above which a feature is suspected target leakage; at most 0.99. The same number is the equality-share threshold: a non-constant feature equal to the target in at least this share of rows is suspected leakage (a constant feature is exempt; on an imbalanced target a near-constant legitimate feature can trip it, and the Risk Reviewer settles that case).
+- `baseline`: kind (majority_class, train_mean, train_prevalence, prior_period, locked_rule) and description; `rule_id` when the kind is locked_rule.
+- `metrics`: primary metric (one of rmse, mae, accuracy, auc, log_loss, brier: the gate recomputes it; log_loss and brier need a 0/1 target and `.pred` as the probability of class 1), `higher_is_better` (must match the metric: true for accuracy and auc, false for the others), secondary metrics, `min_improvement_over_baseline` (0 or more, absolute, in the metric's own units). The metric must fit the target (rmse and mae: continuous or count; accuracy, auc, log_loss and brier: binary) and the baseline (`train_mean` with rmse or mae; `majority_class` with accuracy or auc; `train_prevalence` with auc, log_loss or brier). Log loss clips probabilities to [1e-15, 1 - 1e-15]. The model beats the baseline when its RECOMPUTED score improves on the recomputed baseline score by more than the recompute tolerance and by at least the minimum (an exact tie never beats).
+- `reproducibility`: integer seed and `rerun_tolerance`; optional `recompute_tolerance` (default 1e-6) for the gate's own recomputation of the reported metrics. Both tolerances are capped: at most 1e-4 for accuracy, auc, log_loss and brier, at most 1e-3 for rmse and mae (rescale a target in very large units).
+- `model_class`: parsnip family or a locked selection rule. Required for A.
+- `fallback_when_no_lift`: what the decision does if the model does not beat the baseline. Required for A.
+- `fixtures.known_prediction_cases`: fixture ids with known predictions; non-empty. Required for A.
+- `builder` (`ra` or `rb`) and `decision_output`: `{path, reconciliation_output}`, the judged decision output the model must leave unchanged and the name of the reconciliation output it is. Required for B.
+
+The split's `time_column` and `group_column` name real columns that the Stage 4 modeling frame carries, so the checks can compare them with the split manifest. Mode A also locks the threshold→action map and the reconciliation-critical fields (actions and/or `.pred`), as in the Mode A lock fields.
+
+**Who does what.**
+
+- Lead Designer writes the model decision and the `ml_design`.
+- Second Designer, without seeing the Lead Designer's split or leakage rules, rebuilds both from the framing and the data description, then compares. Resolve each difference in the design, or record why it stands, before lock.
+- Risk Reviewer red-teams leakage and split realism with the model checklist (docs/roles/risk-reviewer.md).
+- Gate Runner runs G3. Every `ML design:` check must PASS. With `ml_mode` None, G3 checks only that no ML artifacts exist.
+
+Settled choices (v01d): `min_improvement_over_baseline` is absolute, in the primary metric's own units. In Mode B, `ml_design.builder` names the one builder (`ra` or `rb`) who runs the model, and `decision_output.reconciliation_output` names the reconciliation output that is the judged decision output, so G4b hashes it before any model work.
 
 ### Stage 5 — What the evidence warrants, and which action the locked rule selects
 

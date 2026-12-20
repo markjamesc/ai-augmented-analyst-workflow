@@ -72,6 +72,50 @@ Owner approval 2026-12-02, 12:27 CT (workflow role review v01).
   Re-review changed design meaning even when a flag id is unchanged. An earlier clearance does not approve edited
   work.
 
+## Model checklist (ml_mode A or B)
+
+Run at Stage 3 on the `ml_design` and at G4c on `artifacts/stage4/ml/` and the `ML run:` results. Prefix finding ids `RR-ML-` (e.g. `RR-ML-03`); class each `must fix` or `advisory`.
+
+**Decision**
+
+- [ ] Use of a model. Would the rule-based alternative serve the decision as well? Is the mode right (A: scores drive the decision; B: diagnostics after the Validation Gate freeze)?
+- [ ] No rule replaced. Does any prediction replace a locked rule, membership test or judged decision, or (Mode B) change a Validation-Gate action?
+
+**Split and leakage**
+
+- [ ] Split realism. Does the split mimic use? Future periods need temporal; repeat entities need grouped.
+- [ ] Target. Could any feature be computed from the outcome, recorded after it, or stand in for it? Check near-perfect correlations and copies of the target.
+- [ ] Time. Is every feature known at prediction time? Do train rows end before validation and test rows begin?
+- [ ] Group. Can one customer, store or account appear in two partitions? Group ids are compared ignoring case and spaces; also check how they were derived.
+- [ ] Preprocessing. Are scaling, imputation, encoding and feature selection fit on train rows only (`usage_log.csv`)?
+- [ ] Tuning. Did any tuning or model choice touch test rows? Was test evaluated exactly once?
+- [ ] What the leakage screen cannot see. A feature built from group or period means over all rows (test included), a near-duplicate row that differs in one cell, a transformed or heavily corrupted copy of the target (the gate flags a non-constant feature equal to the target in at least the leak-limit share of rows; a transform plus outliers can still evade it, and a near-constant legitimate feature on an imbalanced target can trip it), and any feature known only after the outcome. Ask for the feature definitions and read them.
+- [ ] Usage helper. Does the builder code take every step's rows through `ml_rows()` from `gates/r/ml_usage_log.R` (the receipt's `usage_helper` hash is checked by the gate; the call sites are checked here). Also check that the builder does not redefine or mask the helper's functions, reset or replace its state object, write the log by other means, or edit the log after `ml_usage_write()` (which writes once, to `usage_log.csv` or `usage_log_rerun.csv`)?
+- [ ] Baseline column. For prior_period and locked_rule baselines, is `.pred_baseline` the locked rule or prior-period value for each test row?
+- [ ] Usage log honesty. `usage_log.csv` is written by the builder, so the gate cannot see a step that was left out. Open the builder code and confirm every scaling, imputation, selection, fit and tuning call reads only the rows the log shows, and that every such step appears in the log.
+
+**Evaluation**
+
+- [ ] Baseline fairness. Is it the locked baseline, on the same test rows, without test information, and a real competitor (the locked rule where one exists)? The gate scores every baseline from `.pred_baseline` and checks the derivation of `train_mean`, `majority_class` and `train_prevalence` columns; check the row-level values of a `prior_period` or `locked_rule` baseline by hand.
+- [ ] Metric fit. Does the primary metric measure what the decision needs (ranking, error size, cost of a wrong action)?
+- [ ] Threshold sensitivity. With a threshold→action map, are scores calibrated near the threshold? Would a small shift flip many actions?
+- [ ] Subgroups and coverage. Which subgroups or periods are thin or absent in train? Does test cover the rows the decision acts on?
+- [ ] Reproducibility. Does the rerun with the locked seed match the primary metric within `rerun_tolerance`?
+- [ ] Wording. Results say "predicts" or "is associated with", never "causes" or "drives". Importance is not effect.
+
+**Finding classes**
+
+These are always `must fix`:
+
+- any leakage finding, of any of the five kinds;
+- test rows used in fitting or tuning, or test evaluated more than once;
+- a split that does not mimic use;
+- a model replacing a locked rule, or a Mode B prediction changing an action;
+- causal wording drawn from predictions;
+- a claim to beat the baseline that the recomputed metrics do not support.
+
+Other items are `must fix` when they could change the decision (for example threshold sensitivity under Mode A), otherwise `advisory`. Never accept a waiver of a leakage FAIL.
+
 ## Grounded stage reviews
 
 Open each source at its locator. Confirm whose attribute or statement it records and when. A tag establishes that a ticket was tagged. A customer message establishes what the customer said.
