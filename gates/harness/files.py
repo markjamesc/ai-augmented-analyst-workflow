@@ -1,0 +1,124 @@
+"""Run-relative evidence and numbered artifact families."""
+import json
+import re
+import subprocess
+import time
+from datetime import datetime
+from glob import escape
+from pathlib import Path
+
+from gates.common import load_json_strict, sha256_file, write_once
+
+REPO = Path(__file__).resolve().parents[2]
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def read(path):
+    value, error = load_json_strict(path)
+    require(not error, f"{path}: {error}")
+    return value
+
+
+def save(path, value):
+    data = value if isinstance(value, bytes) else (json.dumps(value, indent=2, allow_nan=False) + "\n").encode()
+    write_once(path, data)
+    path.chmod(0o444)
+    return path
+
+
+def stamp(ns):
+    return datetime.fromtimestamp(ns // 10**9).astimezone().isoformat()
+
+
+def timing(root, event):
+    require(not re.search(r"[\r\n]", event), "invalid timing event")
+    require(not (root / "timings.log").is_symlink(), "invalid timing log")
+    now = time.time_ns()
+    with (root / "timings.log").open("a") as log:
+        log.write(f"{event} {stamp(now)} ({now // 10**9})\n")
+
+
+def workflow():
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=REPO, text=True).strip()
+
+    check = subprocess.run(["python3", "-m", "gates.version_check"], cwd=REPO,
+                           capture_output=True, text=True)
+    passed = check.returncode == 0 and check.stdout.startswith("Combined workflow PASS\n")
+    return dict(workflow_commit=git("rev-parse", "HEAD"), workflow_branch=git("branch", "--show-current"),
+                version_check="PASS" if passed else "FAIL",
+                version_output=check.stdout + check.stderr)
+
+
+def ref(root, path):
+    return dict(path=str(path.relative_to(root)), sha256=sha256_file(path))
+
+
+def runner_files():
+    paths = list(Path(__file__).parent.glob("*.py"))
+    paths.extend(REPO / "gates" / name for name in ("attempt.py", "common.py", "version_check.py"))
+    return [ref(REPO, p) for p in sorted(paths)]
+
+
+def version(path):
+    match = re.search(r"_v([1-9]\d*)$", path.stem)
+    return int(match[1]) if match else 1
+
+
+def base(path):
+    return path.with_name(re.sub(r"_v[1-9]\d*$", "", path.stem) + path.suffix)
+
+
+def versions(path):
+    return sorted((p for p in path.parent.glob(escape(path.stem) + "*" + escape(path.suffix))
+                   if base(p) == path), key=version)
+
+
+def numbered(path, n):
+    return path if n == 1 else path.with_stem(f"{path.stem}_v{n}")
+
+
+def next_path(path):
+    prior = versions(path)
+    return numbered(path, version(prior[-1]) + 1 if prior else 1)
+
+
+def latest(directory, *names):
+    paths = [p for name in names for p in versions(directory / name)]
+    require(paths, f"missing {directory.name}/{names[0]}")
+    return newest(paths)
+
+
+def newest(paths):
+    paths = sorted(paths, key=version)
+    require(len(paths) < 2 or version(paths[-1]) != version(paths[-2]), f"ambiguous versions: {paths}")
+    p = paths[-1]
+    require(p.is_file() and p.stat().st_size, f"empty artifact {p}")
+    return p
+
+
+def files(directory):
+    for p in sorted(directory.rglob("*")):
+        require(not p.is_symlink(), f"symlink in run: {p}")
+        if p.is_file():
+            yield p
+
+
+def capture_files(meta, tools):
+    """Check the frozen siblings of one version of a captured command."""
+    for suffix in (".json", ".stdout", ".stderr", ".prompt"):
+        path = meta.with_suffix(suffix)
+        require(path.is_file() and not path.is_symlink() and path.stat().st_mode & 0o7777 == 0o444,
+                f"missing or writable capture: {path.name}")
+    data = read(meta)
+    stdout = meta.with_suffix(".stdout")
+    require(data["tool"] in tools and type(data["exit_code"]) is int and data["exit_code"] == 0
+            and all(isinstance(data.get(k), str) and data[k].strip() for k in ("model", "effort"))
+            and data["prompt_sha256"] == sha256_file(meta.with_suffix(".prompt"))
+            and data["stdout"] == stdout.name and data["stderr"] == meta.with_suffix(".stderr").name
+            and stdout.stat().st_size and data["stdout_sha256"] == sha256_file(stdout), f"invalid capture: {meta.name}")
+    return data, stdout

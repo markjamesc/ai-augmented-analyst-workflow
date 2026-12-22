@@ -1,5 +1,7 @@
 # Grok Bot analyst workflow (design draft)
 
+For slimmed five-stage case runs, see the [hardened harness commands and evidence requirements](docs/hardened_harness.md). It replays current passes, scans Stage 2 text and stakeholder rounds for disclosures, checks captured reviews and runs both delivered tracks on fixtures and live inputs. Access control and reviewer independence still require supervision.
+
 This folder is the design of a Grok Bot team version of a five-stage analyst workflow. A parent orchestrates; three operational roles (Coordinator, Gate Runner, Database Connector) run the process tools; seven child roles do the analytical work (the Stakeholder only in Stages 1–2). It is published as a **public method repository**, a portable workflow design, not a case archive.
 
 A later push to `main` still needs a separate, single owner approval.

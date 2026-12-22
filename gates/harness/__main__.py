@@ -1,0 +1,188 @@
+"""Command line for the slim workflow harness."""
+import argparse
+import fcntl
+import json
+import os
+import re
+import shutil
+import sqlite3
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from gates.common import sha256_bytes, sha256_file
+from . import catalog, evidence
+from .files import latest, next_path, require, save, stamp, timing, workflow
+
+
+def init(root, args):
+    report = workflow()
+    require(report["version_check"] == "PASS", report["version_output"])
+    require(not root.exists() or not any(root.iterdir()), "init needs an empty directory")
+    for name in ["input", "gates/attempts", "logs/reviews", "logs/stakeholder",
+                 *(f"stage{i}" for i in range(1, 6))]:
+        (root / name).mkdir(parents=True)
+    timing(root, "run_start")
+    timing(root, "version_check")
+    hashes = {}
+    for name, source in (("brief.md", args.brief), ("data.sqlite", args.db)):
+        dest = root / "input" / name
+        with source.open("rb") as src, dest.open("xb") as out:
+            shutil.copyfileobj(src, out)
+        dest.chmod(0o444)
+        hashes[name] = sha256_file(dest)
+    now = time.time_ns()
+    return save(root / "run_start.json", dict(**report, inputs=hashes, case_id=args.case_id,
+                                              started_at=stamp(now), started_at_epoch_ns=now))
+
+
+def capture(root, args, cmd):
+    require(cmd, "supply a command after --")
+    directory = root / "logs"
+    if args.action == "review":
+        directory /= "reviews"
+        name = f"stage{args.stage}_{args.tool}"
+    else:
+        name = args.name
+        require(re.fullmatch(r"[a-zA-Z0-9_-]+", name) and not re.search(r"_v\d+$", name), "invalid name")
+    meta = next_path(directory / (name + ".json"))
+    require(not any(directory.glob(meta.stem + ".*")), "incomplete transcript already exists")
+    prompt = args.prompt.read_bytes() if args.prompt else None
+    if prompt is not None:
+        save(meta.with_suffix(".prompt"), prompt)
+    trace = meta.with_suffix(".strace")
+    if args.strace:
+        require(not trace.exists(), "trace already exists")
+        cmd = ["strace", "-f", "-tt", "-e", "trace=%file,%process,%network", "-o", str(trace), *cmd]
+    start = time.time_ns()
+    try:
+        proc = subprocess.run(cmd, cwd=root, input=prompt, capture_output=True)
+    except OSError as exc:
+        proc = subprocess.CompletedProcess(cmd, 127, b"", str(exc).encode())
+    end = time.time_ns()
+    if trace.exists():
+        trace.chmod(0o444)
+    save(meta.with_suffix(".stdout"), proc.stdout)
+    save(meta.with_suffix(".stderr"), proc.stderr)
+    save(meta, dict(tool=args.tool or name, model=args.model, effort=args.effort,
+                    prompt_sha256=sha256_bytes(prompt) if prompt is not None else None,
+                    start=stamp(start), start_epoch_ns=start, end=stamp(end), exit_code=proc.returncode, cmd=cmd,
+                    stdout_sha256=sha256_bytes(proc.stdout),
+                    stdout=meta.with_suffix(".stdout").name, stderr=meta.with_suffix(".stderr").name,
+                    strace=trace.name if trace.exists() else None))
+    print(meta)
+    return proc.returncode
+
+
+def status(root):
+    missing = []
+    for name in ["run_start.json", "timings.log", "input/brief.md", "input/data.sqlite",
+                 "logs/stakeholder/stage1.md", "logs/stakeholder/stage2.md",
+                 *(f"stage{i}/lock.json" for i in range(1, 6)),
+                 *(f"gates/stage{i}_gate.json" for i in range(1, 6))]:
+        if not (root / name).is_file():
+            missing.append(name)
+    for stage in (3, 5):
+        for suffix in ("json", "stdout", "stderr", "prompt"):
+            pattern = f"logs/reviews/stage{stage}_*.{suffix}"
+            if not any(root.glob(pattern)):
+                missing.append(pattern)
+    try:
+        evidence.validate_run(root, 6)
+    except Exception as exc:
+        missing.append(str(exc))
+    print(json.dumps(dict(missing=missing)))
+    return int(bool(missing))
+
+
+def parser():
+    cli = argparse.ArgumentParser(prog="python3 -m gates.harness")
+    commands = cli.add_subparsers(dest="action", required=True)
+    for name in ("init", "catalog", "gate", "verify", "lock", "stakeholder", "review", "tool-run", "timing", "status"):
+        p = commands.add_parser(name)
+        p.add_argument("root", type=Path)
+        if name == "init":
+            p.add_argument("--case-id", required=True)
+            for option in ("--brief", "--db"):
+                p.add_argument(option, type=Path, required=True)
+        if name in ("gate", "verify", "lock", "stakeholder"):
+            p.add_argument("stage", type=int, choices=(1, 2) if name == "stakeholder" else range(1, 6))
+        if name in ("gate", "verify"):
+            p.add_argument("--attempt")
+        if name == "lock":
+            p.add_argument("--by", required=True)
+            p.add_argument("--approval")
+        if name == "stakeholder":
+            p.add_argument("--file", type=Path, required=True)
+        if name in ("review", "tool-run"):
+            if name == "review":
+                p.add_argument("--stage", required=True, type=int, choices=(3, 5))
+            else:
+                p.add_argument("--name", required=True)
+            p.add_argument("--tool", choices=("claude", "codex"), required=name == "review")
+            p.add_argument("--prompt", type=Path, required=name == "review")
+            p.add_argument("--model")
+            p.add_argument("--effort")
+            p.add_argument("--strace", action="store_true")
+        if name == "timing":
+            p.add_argument("event")
+    return cli
+
+
+def dispatch(root, a, cmd):
+    if a.action == "catalog":
+        print(catalog.generate(root))
+    elif a.action == "stakeholder":
+        data = a.file.read_bytes()
+        require(data.strip(), "empty stakeholder record")
+        print(save(next_path(root / f"logs/stakeholder/stage{a.stage}.md"), data))
+    elif a.action in ("review", "tool-run"):
+        return capture(root, a, cmd)
+    elif a.action == "gate":
+        rec = evidence.gate(root, a.stage, a.attempt)
+        print(json.dumps(rec))
+        return {"PASS": 0, "FAIL": 1, "TOOL_ERROR": 2}[rec["verdict"]]
+    elif a.action == "verify":
+        rec = evidence.verify(root, latest(root / "gates", f"stage{a.stage}_gate.json"))
+        require(a.attempt is None or rec["attempt_id"] == a.attempt, "wrong latest attempt")
+        print(rec["verdict"], rec["attempt_id"])
+        return int(rec["verdict"] != "PASS")
+    elif a.action == "lock":
+        print(evidence.lock(root, a.stage, a.by, a.approval))
+    elif a.action == "status":
+        return status(root)
+    return 0
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    split = argv.index("--") if "--" in argv else len(argv)
+    a = parser().parse_args(argv[:split])
+    root = a.root.resolve()
+    try:
+        if a.action == "init":
+            print(init(root, a))
+            return 0
+        require(root.is_dir(), "missing run directory")
+        for name in ("input", "logs", "logs/reviews", "logs/stakeholder", "gates", "gates/attempts",
+                     *(f"stage{i}" for i in range(1, 6))):
+            require(not (root / name).is_symlink(), f"symlink in run: {name}")
+        event = getattr(a, "event", a.action + (f"_{a.stage}" if hasattr(a, "stage") else ""))
+        handle = os.open(root, os.O_RDONLY)
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            try:
+                return dispatch(root, a, argv[split+1:])
+            finally:
+                if a.action not in ("verify", "status"):
+                    timing(root, event)
+        finally:
+            os.close(handle)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, sqlite3.Error, subprocess.SubprocessError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

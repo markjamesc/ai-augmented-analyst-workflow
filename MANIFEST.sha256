@@ -1,10 +1,11 @@
 86c366e23150f64ace914bd014914428bf9fb6ff95995da86c4e40f589a77814  ./.gitignore
-f01c7703c5b33f52abde506a42db5c69ce023937a4f3bcd3409673c725658833  ./CHANGELOG.md
-62d9237d1a754856717aa17d9dd8609dfcb9f81562d4bad4858d88a604fe0a69  ./README.md
+ec7e9341dc14c0f433c4fbf4d17ff6261a035c2029446f1654a9c0aea057fab7  ./CHANGELOG.md
+f0b30d274401f2723f5a82764065ad17452f6d372a7604633835348f825e293a  ./README.md
 03dfc05fc38fd8bd3240a7d184bb58eb964590dd626371f417d1799fc0e0cd8e  ./docs/comparison.md
 f71ad65baaa31ed503dd75a837fec15230071507324cde21062169b924618a04  ./docs/explainer.md
 9345fe654ab82e992efe387664caef9ab86928993a61bc27909a220ab7ce67ef  ./docs/gates.md
 1107a6db14649e75dad50bf51f3122199ba4cbf4ec3510371de357b69a02ad49  ./docs/handoff.md
+2f033d37bd5ab60e0021329f1eebda218fe2c4ba8e15acba7d7c4d3d8006ca34  ./docs/hardened_harness.md
 54d382bfbda0477fea7dfa30f9739903ec8fad4d4b83e2a333431e8ff2a2ae51  ./docs/judgment_checks.md
 08bffe22e8b881547d10a78ec0c45e3612cc6e9bb301845ed3e4bba3b1909a06  ./docs/lessons.md
 3cafa4db77deb72eac02d86bfbdf75996703d2854e463a111387dc2f9cb6c2be  ./docs/public-scope.md
@@ -20,7 +21,7 @@ ce976c6ece90c1e54ce50c4e87a098b3dcead0fef0c6d7318fb01c524b5ab668  ./docs/roles/l
 20fd049d16e9bf5f8babff1f3691886ea08292341c565805925c782b63c377e1  ./docs/roles/risk-reviewer.md
 56d651cdadb514be1d4249f519fe7a65bd0e0c598221423bb48700455ae52447  ./docs/roles/second-designer.md
 98df9a91beba241daeb2f356c2db259eb8e65dd6f5384da9085139426f1200c7  ./docs/roles/sql-analyst.md
-f9c33f00037b03e9a4b8b07aaa17df8f3e3bfff865114ceca62d0530d9cc4aec  ./docs/roles/stakeholder.md
+53df0e6f9948b38a843b355a15f772cae09774bdee9be15f1659775eb65ea3b7  ./docs/roles/stakeholder.md
 82b9cfecd89b90e36e0bd1edc37f9dfbfab9e6091e1b669c7347a49502632e27  ./docs/rules.md
 3e951b611790864f725cff9fda212b1aadc17ed452b6e38bdf9594c9f5bb8b01  ./docs/stages.md
 bbd5e955b4cbf656a45cb15187b128d532587f4253b289ca7383739ab9f84ee9  ./gates/README.md
@@ -38,6 +39,13 @@ f47b5d5c5286f426956e1b84e398a9583d4dd7b0d7e691474830deba693a4484  ./gates/decisi
 3225ce79d0d5288263b2eea2cb5fcaa6f71e082bcf917449436890a35bdbb205  ./gates/gp_assembly.py
 93769b5429fc8ffcd0fc67fbcacbf2d48f525bc0f932d2f01a8544b5464c224e  ./gates/guards.py
 086d1a8ff480b279b27b60ca8a54a6b4b6c6b9562231f957747b53d89297cb69  ./gates/handoff.py
+45d68133b994efc789670e5eb46f48e49423cfbc82ed22caa0452f756aa0604a  ./gates/harness/__init__.py
+841498b50d65346e610961ecb2f83e25e72c4a22882470250492d343d77d3926  ./gates/harness/__main__.py
+6481c96130eb46238214e0e0bfa6dea9e8675df99e949d179c2f37813cc4997e  ./gates/harness/catalog.py
+d9160dbe3c670e4fc84200afff103714cddb24113726281b6d09cb7cb13bf1cc  ./gates/harness/checks.py
+aca2f1d004b2b0390c0c1397ee766be0825ddee470afe2795e92eda07716566b  ./gates/harness/evidence.py
+af353eccdd306d377d9417ddc44242014e5c1c8aba3066d8c32b02e6d4bf97de  ./gates/harness/files.py
+07ec4ffea75e4efe503f39f1b52389f43e8fb6deda29a41634bba265746cb099  ./gates/harness/tracks.py
 9b7e1d520f3625cd33a2751e00f7a93038537b0592fcf6ca296bd9954cbe40c9  ./gates/lockprecheck.py
 073b7b27dde71c9cc5d41eb108dcd23dc357101748b93bb83f8fd8280439cede  ./gates/methodology.py
 ea37119317282dd6d8141e2c5dae90d85a740b9cf144843d33eb870bdd7c8221  ./gates/package.py
@@ -196,6 +204,7 @@ c5761eb2d1497f02ddda59c757ef514cb7f3e8fc44f01a0527ae97c0eb9e5169  ./gates/tests/
 8db6151781fbbdf243b97f67f0b00f4825b8acd261d650315c775f883b703e98  ./gates/tests/test_fix_v01_rc9_m6_declared_or_refused.py
 2b70eddd10947392318d3fc655f2fd8f533852a9233313295ea49f4a6c38fedd  ./gates/tests/test_fix_v01_rc9_sql_probe_exactness.py
 b13403ec3ebdecbdd866713f867965fdbbc31a97ac20a1b648b67edc723505f9  ./gates/tests/test_grounded_stages_235.py
+8d5e6c84a59a6677689398c21f5e39a8d9e6773608c67fdd265585d5f204e9dc  ./gates/tests/test_hardened_harness.py
 24ec0f0ac4ad33f04b1c7f3e441ae5335a0b58e5f3ea828ca33cce96199332ad  ./gates/tests/test_interval_and_inputs.py
 5093bf4db806accea0da5013ea928c7560af7b8fa355393b1a1a8bdc4170d77a  ./gates/tests/test_live_stakeholder.py
 7c6ae00bf6834cb25cb5c8d8e5141715229c8564ba4d8b1501efca0d9cf64ca7  ./gates/tests/test_parity.py

@@ -1,0 +1,86 @@
+# Hardened harness for the slimmed workflow
+
+Use this adapter for the five-stage case layout. It keeps the roles, grounding judgments and single review rounds in [stages.md](stages.md). It checks evidence and file contracts. The heavy project gates under `artifacts/` have a separate contract.
+
+Run from the workflow checkout on Linux with Python 3.10+, Rscript and (for provenance capture) strace. Use one run directory per case. The Gate Runner operates the gate commands. Keep the database with the Database Connector and share only authorized packets.
+
+```sh
+export PATH="/path/to/R/bin:$PATH"
+harness() { python3 -m gates.harness "$@"; }
+run="$PWD/run-c01"
+harness init "$run" --case-id c01 --brief /path/brief.md --db /path/data.sqlite
+harness timing "$run" framing_started
+# Write stage1/stage1_decision.md, then save the single confirm-or-correct exchange.
+harness stakeholder "$run" 1 --file /path/round.md
+harness gate "$run" 1 --attempt c01-s1-001
+harness verify "$run" 1 --attempt c01-s1-001
+harness lock "$run" 1 --by owner --approval "Approved as written"
+harness catalog "$run"
+# Add stage2/stage2_question.md and capture the Stage 2 round.
+harness stakeholder "$run" 2 --file /path/round2.md
+harness gate "$run" 2
+harness lock "$run" 2 --by owner --approval "Approved including declared parameters"
+```
+
+Init requires an empty or new directory and a passing `python3 -m gates.version_check`. It records the report, branch, commit, clock and input hashes in `run_start.json`. It byte-copies `input/brief.md` and `input/data.sqlite` read-only. It creates `stage1/` through `stage5/`, `gates/attempts/`, `logs/reviews/`, `logs/stakeholder/` and an append-only-by-convention `timings.log` with local timestamps and epoch seconds. Commands other than read-only verify and status log an event. The gate checks that the two initial timing events survive. Supply a consistent, closed snapshot. Sidecars, symlinks and leftover .tmp files fail the gate.
+
+## Evidence and repairs
+
+Repeat gate, verify and lock for each stage. Stop on any nonzero exit. Gate returns 0 for PASS, 1 for FAIL, 2 for TOOL_ERROR or a refused invocation. Verify optionally checks the requested attempt ID. Verify, lock, downstream gates and status rerun the workflow check and validate the evidence chain. They replay each required stage’s latest PASS against its recorded paths, hashes and mtimes, including the Stage 4 executions. Changed inputs, failed checks or exceptions prevent advancement. Superseded attempts retain structural, digest and chain checks without replay. Replay writes no receipts, locks or timing events. Use `--by bot` for 3 and 4. Stages 1, 2 and 5 require `--by owner` and nonblank `--approval`. Role names are case-insensitive. Never infer approval from Stakeholder feedback. After locking Stage 5 run `harness status "$run"` for missing housekeeping and chain errors.
+
+Each gate reruns the workflow check and writes a 0444 `gates/stageN_gate.json` with case, stage, version, attempt id, emitter, runner digests, workflow identity, version report, local and nanosecond times, checks, verdict and input paths, hashes and mtimes. The 0444 `gates/attempts/ID.json` binds the result, time and receipt digest. Subsequent receipts use `_v2`, `_v3`, etc. and reference the previous receipt by path and hash. IDs are unique across stages. The latest attempt controls advancement, including failed retries. Each `stageN/lock.json` records the locker, kind, approval, time, artifacts and receipt reference. Prior stages need verified current passes and subsequent locks.
+
+Keep every gated file, including failed versions. Repair by adding a sibling such as `stage3_design_v2.md`. Use the highest numeric suffix for each family and avoid ties across aliases. Reissue the review for changed subjects, rerun the gate and lock the new evidence as `lock_v2.json`. Recheck downstream stages. History checks include all earlier attempts. Deleting or overwriting recorded evidence breaks the chain. Keep transient files outside the run.
+
+If gate 1 flags an owner correction, keep the original prose. Add a new Stage 1 round or decision version with a whole line such as `PARAM threshold 90%`. Rerun gate 1 and obtain the owner’s lock before proceeding. If Stage 1 was already locked, this creates `lock_v2.json`. Rerun gate 2 and renew any downstream locks.
+
+## Stage 2 catalog and disclosure checks
+
+The Connector runs catalog. Share only `stage2/stage2_catalog.json` and the authorized brief or framing packet. The SQLite connection uses immutable read-only mode and query_only. It reads sqlite_master names, types, owning tables and CREATE text, table_xinfo, foreign keys, index lists and index_info, with byte hashes before and after. Virtual tables are unsupported. A profile named `stage2_profile.json` must have the same structure and content as the generated catalog. No other profile fields or statistics are allowed. The question may also be named `stage2_framing.md`.
+
+Leave coverage, counts, ranges, samples and outcome distributions until Stage 4. Gate 1 scans every version of the Stage 1 decision, framing and stakeholder rounds before the owner locks. Gate 2 scans every version of non-catalog text under stage2/ and every logs/stakeholder/stage1*.md and stage2*.md round. Harness lock files are excluded. Other JSON files must be exact catalog copies under a supported name.
+
+The scan rejects digit-bearing tokens and common English number words unless they appear in the brief, the regenerated catalog or a current Stage 1 parameter value. It treats percentages, grouped numbers, dates, month-year pairs and ranges as units. It also flags count-table headings and row counts, including incidental schema numbers. Avoid numbered headings and lists. For a proposed rule parameter use a whole line such as `PARAM minimum_rate 88%` with an identifier and one whitespace-free value. Only the latest version of each Stage 1 family (round, decision and framing) contributes declared values to both gates. Carry forward any declarations still needed by earlier prose. Stage 2 declarations are skipped as whole lines and never authorize values in prose. The owner should check every declaration before approving.
+
+This lexical rule can reject harmless text and miss paraphrases or reuse of allowed values. It cannot prevent database access. Check schema defaults and CREATE text before sharing. After a live disclosure, start a clean run with fresh blinded participants.
+
+## Independent review and tool capture
+
+```sh
+harness review "$run" --stage 3 --tool claude --prompt /path/design-prompt --model MODEL --effort high -- claude -p
+harness tool-run "$run" --name track_b_codex --tool codex --prompt /path/b-prompt --model MODEL --effort high --strace -- codex exec -
+harness review "$run" --stage 5 --tool codex --prompt /path/critique-prompt --model MODEL --effort high -- codex exec -
+```
+
+Run each example at its stage before gating. The command after -- runs with the run directory as cwd. A supplied prompt goes to stdin. Review requires a prompt and either claude or codex. Both commands accept --strace. Versioned .json metadata, .prompt, .stdout, .stderr and optional raw .strace files live under logs/reviews for review and logs for tool-run. For each required capture the latest metadata and its prompt, stdout and stderr siblings must be 0444. The gate checks tool, zero exit status, nonblank model and effort, matching prompt and stdout digests, sibling names and nonempty stdout. Capture Track B with `--name track_b_codex --strace` under logs/. Its matching 0444 trace must be nonempty. Capture uses `strace -f -tt -e trace=%file,%process,%network`. Use a separate exporter and inspect the trace for access to Track A or the snapshot.
+
+Copy the captured stdout to `stage3/stage3_claude_review.md` or `stage5/stage5_claude_critique.md`, substituting codex for claude when appropriate. The gate compares bytes after removing at most one final LF from each file. It checks the latest capture and document for each participating tool. At least one tool is required and every latest review must pass. The first nonblank line must be `VERDICT: PASS`. Waivers and parent rulings fail. “No waivers” and “without waiver” are allowed.
+
+Include the full SHA-256 of each current subject. Both capture start and document mtime must follow every subject mtime and precede gate start. Stage 3 covers the latest version of every file under stage3/ except reviews and locks, including stage3_design.md, fixtures.json (or stage3_fixtures_expected.json), stage3_fixtures.py and any SQL. Re-review repairs. Stage 5 covers stage5_conclusion.md and the submission object stage5_submission.json (also stage5_answer.json, submission.json or cNN.json). Submit those exact bytes.
+
+## Stage 4 runner contract
+
+Include Track A SQL, both entry points and live JSON results named track_a_result.json and track_b_result.json (plural results or track_a/results.json and track_b/results.json also work). Stage 3 and 4 numeric SQL date parts require `CAST(strftime('%Y', date_column) AS INTEGER)`. Text round trips such as '%Y-%m-%d' are allowed.
+
+Name both delivered entry paths in the reviewed Stage 3 design, for example `stage4/run_track_a.py` and `stage4/track_b.R`. Declare them in the latest stage4/runners.json. The gate requires current versions and records the manifest digest with other inputs. Changing a path requires a design update and re-review.
+
+Execute the entry directly or supply one interpreter, optional allowed flags, the entry and optional script arguments. Allowed flags are Python (python or python3) `-B -I -u -E -s -S`, Rscript `--vanilla --no-save --no-restore --quiet`, sqlite3 `-batch -readonly`, bash `-u --noprofile --norc` and sh `-u`. Wrappers and inline evaluation are refused. Reserve `--fixtures` and `--fixture-out` for the gate.
+
+```json
+{
+  "track_a": {"cmd": ["python3", "stage4/run_track_a.py"], "results": "fixtures_results_a.json"},
+  "track_b": {"cmd": ["Rscript", "stage4/track_b.R"], "results": "fixtures_results_b.json"}
+}
+```
+
+A fixture file can be `{"fixtures":[{"id":"boundary","inputs":[1],"expected":{"answer":1}}]}`. Use distinct string ids and nonempty records. Each invocation runs from a fresh scratch root containing only input/ and stage4/ with saved live results and Stage 4 locks removed. Stage 3 stays outside scratch. The gate keeps expected answers and writes a temporary fixture packet containing only ids and inputs, removing nested expected fields. Legacy expected-only maps supply ids alone.
+
+Each fixture or live invocation, including replays, must exit zero within 120 seconds by default. Set `HARNESS_TRACK_TIMEOUT` in the harness environment to change the limit per invocation (for example, `export HARNESS_TRACK_TIMEOUT=300`). It must be a positive finite number of seconds. Invalid settings fail the check. The harness removes this setting from the runner environment.
+
+Fixture mode runs with `--fixtures ABS_JSON --fixture-out ABS_DIR` appended and HARNESS_FIXTURES and HARNESS_FIXTURE_OUT pointing to those same locations. Write the declared JSON basename into that empty directory. Return `{"boundary":{"answer":1}}` or `[{"id":"boundary","answer":1}]`. Select fixture mode before live-only checks. The gate compares each track with expected results and compares the tracks.
+
+Live mode runs the same declared command without appended fixture flags or fixture environment variables. Write fresh JSON to `HARNESS_LIVE_OUT`, the absolute path of scratch `stage4/track_a_result.json` or `stage4/track_b_result.json`. Each output must match its saved JSON exactly in value, with no numeric tolerance. The gate also compares the two saved live results. Keys and list order must match. Numbers compare exactly unless the reviewed design declares an absolute field tolerance on its own line, e.g. `TOLERANCE accuracy_pct 1e-12 rounding of percentages`. The gate hashes the original tree before and after execution.
+
+## Limits
+
+Read-only files, timestamps and local digests provide consistency checks. Anyone with full filesystem access can rewrite all evidence. Keep independent archives for stronger assurance. Locker identities, model labels, independence and review substance need human verification. The harness cannot prove that a runner generalizes, that a session stayed blind or that an exporter was independent. SQL scanning is lexical. Scratch copies isolate ordinary relative writes but do not sandbox untrusted commands, prevent absolute writes or roll back damage. Run trusted scripts under appropriate OS isolation and restrict access to prompts, traces and transcripts.
