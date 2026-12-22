@@ -3,8 +3,9 @@ import time
 
 from gates.attempt import attempt_id_problem, attempt_id_shape_problem, new_attempt_id
 from gates.common import sha256_file
+from . import catalog
 from .checks import stage_checks
-from .files import (base, files, latest, next_path, numbered, read, ref, require, runner_files,
+from .files import (base, complexity_mode, files, latest, next_path, numbered, read, ref, require, runner_files,
                     save, stamp, version, versions, workflow)
 
 
@@ -134,8 +135,41 @@ def prerequisites(root, stage):
                 f"stage {n} has no current post-gate lock")
 
 
+def validate_locks(root):
+    for stage in range(1, 6):
+        first = root / f"stage{stage}/lock.json"
+        registry = root / f"gates/stage{stage}_lock.json"
+        locks = versions(first)
+        require(len(locks) == len(versions(registry)), f"invalid or unregistered lock: stage{stage}/lock.json")
+        seen = set()
+        for index, path in enumerate(locks, 1):
+            lock = frozen(path)
+            message = f"invalid or unregistered lock: {path.relative_to(root)}"
+            require(path == numbered(first, index) and isinstance(lock, dict) and set(lock) == {
+                "stage", "by", "approval", "lock_kind", "locked_at", "locked_at_epoch_ns",
+                "receipt", "artifacts"}, message)
+            require(frozen(numbered(registry, index)) == ref(root, path), message)
+            locker(stage, lock["by"], lock["approval"])
+            aid = lock["receipt"]["attempt_id"]
+            require(aid not in seen, message)
+            seen.add(aid)
+            target = root / frozen(attempt(root, aid))["receipt_path"]
+            require(target in versions(receipt(root, stage)), message)
+            rec = structural(root, target)
+            ns = lock["locked_at_epoch_ns"]
+            require(lock["stage"] == stage and lock["lock_kind"] == kind(stage)
+                    and rec["verdict"] == "PASS" and rec["attempt_id"] == aid
+                    and lock["receipt"] == dict(**ref(root, target), attempt_id=aid)
+                    and lock["artifacts"] == rec["inputs"]
+                    and type(ns) is int and rec["checked_at_epoch_ns"] <= ns <= time.time_ns()
+                    and lock["locked_at"] == stamp(ns)
+                    and path.stat().st_mtime_ns >= target.stat().st_mtime_ns, message)
+
+
 def integrity(root):
     start = frozen(root / "run_start.json")
+    complexity_mode(start.get("complexity_mode", "standard"))
+    validate_locks(root)
     with (root / "timings.log").open() as log:
         require(log.readline().startswith("run_start ") and log.readline().startswith("version_check "),
                 "missing run_start or version_check in timings.log")
@@ -158,14 +192,18 @@ def lock(root, stage, by, approval):
     locker(stage, by, approval)
     validate_run(root, stage)
     gate, rec = current(root, stage)
+    if stage <= 3 and approval is not None:
+        catalog.validate(root, stage, approval=approval)
     first = root / f"stage{stage}/lock.json"
     if first.exists():
         old = frozen(versions(first)[-1])
         require(old["receipt"] != gate and old["artifacts"] != rec["inputs"], "already locked")
     now = time.time_ns()
-    return save(next_path(first), dict(stage=stage, by=by, approval=approval, lock_kind=kind(stage),
+    path = save(next_path(first), dict(stage=stage, by=by, approval=approval, lock_kind=kind(stage),
                                       locked_at=stamp(now), locked_at_epoch_ns=now,
                                       receipt=gate, artifacts=rec["inputs"]))
+    save(numbered(root / f"gates/stage{stage}_lock.json", version(path)), ref(root, path))
+    return path
 
 
 def gate(root, stage, aid=None):
@@ -201,7 +239,9 @@ def gate(root, stage, aid=None):
 
     def snapshot():
         rec["inputs"] = inputs(root, stage)
-        rec["case_id"] = read(root / "run_start.json")["case_id"]
+        config = read(root / "run_start.json")
+        rec["case_id"] = config["case_id"]
+        rec["complexity_mode"] = complexity_mode(config.get("complexity_mode", "standard"))
         integrity(root)
 
     check("workflow version", start)

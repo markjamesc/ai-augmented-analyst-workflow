@@ -62,7 +62,7 @@ def stage_checks(root, stage, gate_time):
         latest(directory, "stage1_decision.md", "stage1_framing.md")
     if stage == 2:
         latest(root / "logs/stakeholder", "stage2.md")
-    if stage in (1, 2):
+    if stage <= 4:
         catalog.validate(root, stage)
     if stage in (3, 4):
         date_rule(directory)

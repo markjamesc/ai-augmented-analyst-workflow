@@ -8,7 +8,7 @@ import tempfile
 from pathlib import Path
 
 from gates.common import sha256_file
-from .files import base, capture_files, files, latest, newest, read, require, save, versions
+from .files import base, capture_files, complexity_mode, files, latest, newest, read, require, save, versions
 
 
 def records(data, field):
@@ -51,7 +51,7 @@ def compare(left, right, tolerances, location, field=None):
 def provenance(root):
     meta = latest(root / "logs", "track_b_codex.json")
     try:
-        data, _ = capture_files(meta, ("track_b_codex", "codex"))
+        data, _ = capture_files(meta, ("codex",))
     except ValueError as exc:
         raise ValueError(f"Track B Codex transcript: {exc}") from exc
     trace = meta.with_suffix(".strace")
@@ -80,6 +80,10 @@ FLAGS = {"python": {"-B", "-I", "-u", "-E", "-s", "-S"},
 FLAGS["python3"] = FLAGS["python"]
 
 
+def reviewed(name, design):
+    return re.search(r"(?<![\w./-])" + re.escape(name) + r"(?![\w/-]|\.\w)", design)
+
+
 def command(root, spec, design, track):
     cmd, result = spec["cmd"], spec["results"]
     require(isinstance(cmd, list) and cmd and all(isinstance(x, str) and x for x in cmd)
@@ -96,9 +100,32 @@ def command(root, spec, design, track):
     path = root / entry
     require(".." not in Path(entry).parts and path.is_file() and path == versions(base(path))[-1],
             f"missing or stale {track} entry point")
-    require(re.search(r"(?<![\w./-])" + re.escape(entry) + r"(?![\w/-]|\.\w)", design),
-            f"{entry} absent from reviewed design")
-    return cmd
+    require(reviewed(entry, design), f"{entry} absent from reviewed design")
+    require(path.suffix.lower() != ".json", f"invalid {track} entry point")
+    return cmd, path
+
+
+def runner_sources(root, design, commands):
+    directory = root / "stage4"
+    sources = {entry for _, entry in commands.values()}
+    for path in files(directory):
+        family = base(path)
+        if family in (directory / "runners.json", directory / "lock.json"):
+            continue
+        relative = str(family.relative_to(directory))
+        if re.fullmatch(r"track_[ab](?:_|/)(?:results?|live)\.json", relative):
+            continue
+        if path in sources:
+            continue
+        name = str(path.relative_to(root))
+        require(path.suffix.lower() in (".sql", ".py", ".r", ".sh"), f"undeclared Stage 4 file: {name}")
+        # Preserve superseded code on disk for the evidence chain. Only the
+        # current version can be staged, and it must have its own design entry.
+        if path != versions(family)[-1]:
+            continue
+        require(reviewed(name, design), f"undeclared Stage 4 file: {name}")
+        sources.add(path)
+    return sources
 
 
 def fixture_inputs(fixtures, truth):
@@ -119,25 +146,25 @@ def fixture_inputs(fixtures, truth):
     return {"fixtures": [{"id": key} for key in truth]}
 
 
-def invoke(root, cmd, track, result, fixtures=None):
-    message = "HARNESS_TRACK_TIMEOUT must be a positive finite number of seconds"
+def invoke(root, cmd, track, result, sources, fixtures=None):
+    message = "HARNESS_TRACK_TIMEOUT must be a positive finite number of seconds up to 86400"
+    mode = complexity_mode(read(root / "run_start.json").get("complexity_mode", "standard"))
     try:
-        timeout = float(os.environ.get("HARNESS_TRACK_TIMEOUT", "120"))
+        timeout = float(os.environ.get("HARNESS_TRACK_TIMEOUT", "300" if mode == "complex" else "120"))
     except ValueError as exc:
         raise ValueError(message) from exc
-    require(math.isfinite(timeout) and timeout > 0, message)
+    require(math.isfinite(timeout) and 0 < timeout <= 86400, message)
 
     with tempfile.TemporaryDirectory() as tmp:
         scratch = Path(tmp) / "run"
-        for name in ("input", "stage4"):
-            shutil.copytree(root / name, scratch / name)
-        for lock in versions(scratch / "stage4/lock.json"):
-            lock.unlink()
-        for name in ("track_a", "track_b"):
-            for path in live_paths(scratch / "stage4", name):
-                path.unlink()
+        shutil.copytree(root / "input", scratch / "input")
+        for source in sources:
+            target = scratch / source.relative_to(root)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, target)
         env = dict(os.environ, PWD=str(scratch))
-        for key in ("HARNESS_TRACK_TIMEOUT", "HARNESS_FIXTURES", "HARNESS_FIXTURE_OUT", "HARNESS_LIVE_OUT"):
+        for key in ("HARNESS_COMPLEXITY_MODE", "HARNESS_TRACK_TIMEOUT",
+                    "HARNESS_FIXTURES", "HARNESS_FIXTURE_OUT", "HARNESS_LIVE_OUT"):
             env.pop(key, None)
         if fixtures is None:
             output = scratch / "stage4" / f"{track}_result.json"
@@ -161,7 +188,6 @@ def invoke(root, cmd, track, result, fixtures=None):
 def run_tracks(root):
     directory = root / "stage4"
     specs = read(latest(directory, "runners.json"))
-    require(any(p.stat().st_size for p in directory.rglob("*.sql")), "missing Track A SQL")
     provenance(root)
     fixtures = latest(root / "stage3", "fixtures.json", "stage3_fixtures_expected.json")
     truth = expected(fixtures)
@@ -175,6 +201,9 @@ def run_tracks(root):
     def snapshot():
         return {str(p): sha256_file(p) for p in files(root)}
 
+    commands = {track: command(root, specs[track], design, track) for track in ("track_a", "track_b")}
+    sources = runner_sources(root, design, commands)
+    require(any(p.suffix.lower() == ".sql" and p.stat().st_size for p in sources), "missing Track A SQL")
     saved = {track: live(directory, track) for track in ("track_a", "track_b")}
     compare(saved["track_a"], saved["track_b"], tolerances, "live parity")
     before = snapshot()
@@ -183,11 +212,11 @@ def run_tracks(root):
     try:
         for track in ("track_a", "track_b"):
             try:
-                cmd = command(root, specs[track], design, track)
+                cmd, _ = commands[track]
                 result = specs[track]["results"]
-                outputs[track] = records(invoke(root, cmd, track, result, packet), "output")
+                outputs[track] = records(invoke(root, cmd, track, result, sources, packet), "output")
                 compare(truth, outputs[track], tolerances, track)
-                compare(saved[track], invoke(root, cmd, track, result), {}, f"{track} live replay")
+                compare(saved[track], invoke(root, cmd, track, result, sources), {}, f"{track} live replay")
             except (ValueError, OSError, KeyError) as exc:
                 failures.append(f"{track}: {exc}")
     finally:

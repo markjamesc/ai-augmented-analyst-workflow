@@ -30,13 +30,15 @@ This profile governs every run on this combined version. Where any later section
 - A second Stage 1 reviewer.
 - Stopping the run for mid-run tool bugs: fix, disclose, and continue instead.
 
+**Stage 4 complexity mode.** At harness init, use `--complexity-mode standard` (default, 120 seconds per invocation) or choose `complex` for larger or multi-module pipelines (300 seconds). Organize each independent script as `Config -> Load -> Derive -> Group`. Set paths and rules, read typed inputs, derive record-level fields, then aggregate at the locked grain. Keep the same blindness, fixtures, parity and grounding checks.
+
 ## Stage 1 and Stage 2 conversation (live Stakeholder, owner-approved 2026-11-16)
 
 Stages 1 and 2 assume the work is requested by a real person, back and forth. The Stakeholder (a child role, docs/roles/stakeholder.md) plays the business person in a group chat with the owner and the parent. Child-bot packets and reviews stay one to one; only the Stakeholder conversation happens in the group chat.
 
 1. **Persona.** The parent writes a one-paragraph persona from the public brief (job title, the decision owned, what matters). The Stakeholder reads only the brief and the persona.
 2. **Stakeholder opens.** The Stakeholder opens the case in its own words: the decision, any deadline, the data it hands over.
-3. **Clarifying questions.** The parent asks clarifying questions. The Stakeholder answers from the brief, says "the brief doesn't say" when it is silent, and labels any business preference as a preference.
+3. **Stage 1 collaborative decision framing.** The Lead Designer and Stakeholder work through the parent with the owner to co-design concrete options, tradeoffs and action triggers before seeing results. Compare acting now, keeping current policy and waiting. Say what evidence would end the wait. In the single confirm-or-correct round, invite the owner to guide, revise and approve the proposal. Record owner parameter changes as whole `PARAM <name> <value>` lines in the latest Stage 1 round or decision for Stage 2. The parent asks clarifying questions. The Stakeholder answers from the brief, says "the brief doesn't say" when it is silent, and labels any business preference as a preference.
 4. **The owner weighs in.** The owner may comment, decide a point, or add a twist (a changed deadline, a new question, a changed rule). Only the owner can change the brief's decision rule, thresholds or definitions.
 5. **Capture.** Every Stakeholder and owner message the stage relies on is captured exactly by the Gate Runner, with its timestamp, by `python3 -m gates.stakeholder capture` into `captures/stage1_chat/` (Stage 2: `captures/stage2_chat/`): one write-once file per message, chmod a-w, its sha256 computed from the file and `SHA256SUMS` regenerated from the files. No hash is typed by hand. The parent registers each statement it relies on (`gates.stakeholder statement`: capture id, exact quote, kind `brief_fact`, `preference`, `clarification`, `twist` or `rule_change`).
 6. **Write-up.** The Lead Designer writes the Stage 1 decision document: the agreed decision and the agreed question in plain words (`agreed_question`), with `sources` that cite brief quotes and the registered statements. The Second Designer and Risk Reviewer review it with the captures as inputs.

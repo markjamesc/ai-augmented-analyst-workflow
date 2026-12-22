@@ -13,10 +13,12 @@ from pathlib import Path
 
 from gates.common import sha256_bytes, sha256_file
 from . import catalog, evidence
-from .files import latest, next_path, require, save, stamp, timing, workflow
+from .files import (capture_metadata, complexity_mode, latest, next_path, read, require,
+                    save, stamp, timing, validate_command, workflow)
 
 
 def init(root, args):
+    mode = complexity_mode(args.complexity_mode)
     report = workflow()
     require(report["version_check"] == "PASS", report["version_output"])
     require(not root.exists() or not any(root.iterdir()), "init needs an empty directory")
@@ -33,7 +35,7 @@ def init(root, args):
         dest.chmod(0o444)
         hashes[name] = sha256_file(dest)
     now = time.time_ns()
-    return save(root / "run_start.json", dict(**report, inputs=hashes, case_id=args.case_id,
+    return save(root / "run_start.json", dict(**report, complexity_mode=mode, inputs=hashes, case_id=args.case_id,
                                               started_at=stamp(now), started_at_epoch_ns=now))
 
 
@@ -46,18 +48,25 @@ def capture(root, args, cmd):
     else:
         name = args.name
         require(re.fullmatch(r"[a-zA-Z0-9_-]+", name) and not re.search(r"_v\d+$", name), "invalid name")
+    tool = args.tool
+    if name == "track_b_codex":
+        require(tool in (None, "codex"), "Track B requires codex")
+        tool = "codex"
+    if tool or name in ("claude", "codex"):
+        validate_command(tool or name, cmd)
     meta = next_path(directory / (name + ".json"))
     require(not any(directory.glob(meta.stem + ".*")), "incomplete transcript already exists")
     prompt = args.prompt.read_bytes() if args.prompt else None
     if prompt is not None:
         save(meta.with_suffix(".prompt"), prompt)
     trace = meta.with_suffix(".strace")
+    invocation = cmd
     if args.strace:
         require(not trace.exists(), "trace already exists")
-        cmd = ["strace", "-f", "-tt", "-e", "trace=%file,%process,%network", "-o", str(trace), *cmd]
+        invocation = ["strace", "-f", "-tt", "-e", "trace=%file,%process,%network", "-o", str(trace), *cmd]
     start = time.time_ns()
     try:
-        proc = subprocess.run(cmd, cwd=root, input=prompt, capture_output=True)
+        proc = subprocess.run(invocation, cwd=root, input=prompt, capture_output=True)
     except OSError as exc:
         proc = subprocess.CompletedProcess(cmd, 127, b"", str(exc).encode())
     end = time.time_ns()
@@ -65,7 +74,7 @@ def capture(root, args, cmd):
         trace.chmod(0o444)
     save(meta.with_suffix(".stdout"), proc.stdout)
     save(meta.with_suffix(".stderr"), proc.stderr)
-    save(meta, dict(tool=args.tool or name, model=args.model, effort=args.effort,
+    save(meta, dict(tool=tool or name, model=args.model, effort=args.effort,
                     prompt_sha256=sha256_bytes(prompt) if prompt is not None else None,
                     start=stamp(start), start_epoch_ns=start, end=stamp(end), exit_code=proc.returncode, cmd=cmd,
                     stdout_sha256=sha256_bytes(proc.stdout),
@@ -92,7 +101,21 @@ def status(root):
         evidence.validate_run(root, 6)
     except Exception as exc:
         missing.append(str(exc))
-    print(json.dumps(dict(missing=missing)))
+    captures = []
+    logs = root / "logs"
+    for path in sorted(logs.rglob("*.json")):
+        try:
+            data = read(path)
+            if capture_metadata(logs, path, data):
+                captures.append(dict(path=str(path.relative_to(root)), tool=data["tool"], cmd=data["cmd"]))
+        except (OSError, ValueError) as exc:
+            missing.append(str(exc))
+    mode = None
+    try:
+        mode = complexity_mode(read(root / "run_start.json").get("complexity_mode", "standard"))
+    except (OSError, ValueError, AttributeError) as exc:
+        missing.append(str(exc))
+    print(json.dumps(dict(missing=missing, complexity_mode=mode, captures=captures)))
     return int(bool(missing))
 
 
@@ -103,6 +126,7 @@ def parser():
         p = commands.add_parser(name)
         p.add_argument("root", type=Path)
         if name == "init":
+            p.add_argument("--complexity-mode", choices=("standard", "complex"), default="standard")
             p.add_argument("--case-id", required=True)
             for option in ("--brief", "--db"):
                 p.add_argument(option, type=Path, required=True)

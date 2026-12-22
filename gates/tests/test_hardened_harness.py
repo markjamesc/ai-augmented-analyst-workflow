@@ -52,6 +52,10 @@ class Harness(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.home = Path(tmp.name)
+        for tool in ("claude", "codex"):
+            shim = self.home / tool
+            shim.write_text('#!/bin/sh\nif [ "$#" -eq 0 ]; then cat; else printf "%s\\n" "$1"; fi\n')
+            shim.chmod(0o755)
         self.root = self.home / "case"
         self.note = self.home / "brief"
         self.note.write_text("Require 95% in June 2026.")
@@ -95,7 +99,7 @@ class Harness(unittest.TestCase):
     def design(self):
         self.framing()
         self.close(2)
-        return [self.put("stage3/stage3_design.md", "Threshold stage4/run_track_a.py stage4/track_b.R"),
+        return [self.put("stage3/stage3_design.md", "Threshold stage4/track_a.sql stage4/run_track_a.py stage4/track_b.R"),
                 self.put("stage3/fixtures.json", {"fixtures": [{"id": "edge", "inputs": [1], "expected": {"answer": 1}}]}),
                 self.put("stage3/stage3_fixtures.py", "# synthetic")]
 
@@ -106,7 +110,7 @@ class Harness(unittest.TestCase):
         time.sleep(.005)
         if capture:
             self.cli("review", "--stage", stage, "--tool", tool, "--prompt", self.note,
-                     "--model", "fake", "--effort", "high", "--", "printf", "%s\\n", body)
+                     "--model", "fake", "--effort", "high", "--", self.home / tool, body)
         return self.put(f"stage{stage}/stage{stage}_{tool}_{label}{suffix}.md", body)
 
     def tracks(self, python=PYTHON, r=R, manifest=True):
@@ -118,8 +122,16 @@ class Harness(unittest.TestCase):
         self.put("stage4/track_b.R", r)
         for t in "ab":
             self.put(f"stage4/track_{t}_result.json", {"answer": 1})
-        self.cli("tool-run", "--name", "track_b_codex", "--prompt", self.note, "--model", "fake",
-                 "--effort", "high", "--strace", "--", "echo", "synthetic Codex CLI")
+        # Some test containers deny ptrace. Exercise the same argv and real CLI
+        # shim there, substituting only the tracer in this temporary test PATH.
+        probe = subprocess.run(["strace", "true"], capture_output=True)
+        if probe.returncode and b"Operation not permitted" in probe.stderr:
+            tracer = self.home / "strace"
+            tracer.write_text('#!/bin/sh\necho "synthetic trace" > "$6"\nshift 6\nexec "$@"\n')
+            tracer.chmod(0o755)
+        with patch.dict(os.environ, PATH=str(self.home) + os.pathsep + os.environ["PATH"]):
+            self.cli("tool-run", "--name", "track_b_codex", "--prompt", self.note, "--model", "fake",
+                     "--effort", "high", "--strace", "--", self.home / "codex", "synthetic Codex CLI")
         if manifest:
             self.put("stage4/runners.json", {
                 "track_a": {"cmd": ["python3", "stage4/run_track_a.py"], "results": "a.json"},
@@ -274,7 +286,7 @@ class Harness(unittest.TestCase):
 
     def test_transcripts(self):
         for i in ("", "_v2"):
-            self.cli("review", "--stage", 3, "--tool", "codex", "--prompt", self.note, "--", "cat")
+            self.cli("review", "--stage", 3, "--tool", "codex", "--prompt", self.note, "--", self.home / "codex")
             p = self.root / f"logs/reviews/stage3_codex{i}.json"
             self.assertEqual(read(p)["prompt_sha256"], sha256_file(self.note))
             self.assertEqual(p.with_suffix(".stdout").read_bytes(), self.note.read_bytes())
@@ -453,7 +465,7 @@ class Harness(unittest.TestCase):
 
     def test_invalid_track_timeout(self):
         self.tracks()
-        for value in ("", "oops", "0", "-1", "nan", "inf", "-inf"):
+        for value in ("", "oops", "0", "-1", "nan", "inf", "-inf", "1e308", "86401"):
             with self.subTest(value=value), patch.dict(os.environ, HARNESS_TRACK_TIMEOUT=value):
                 self.assertIn("HARNESS_TRACK_TIMEOUT must be a positive finite number",
                               str(self.gate(4, 1)))
@@ -550,3 +562,134 @@ res = {f['id']: f['expected'] for f in data['fixtures']}
         self.put("stage4/track_b_codex.md", "x")
         self.put("stage4/track_b_strace.txt", "x")
         self.assertIn("track_b_codex.json", str(self.gate(4, 1)))
+
+    def test_command_binding(self):
+        for tool in ("claude", "codex"):
+            for exe in ("printf", "echo", "bash", "sh", "python3", "codex" if tool == "claude" else "claude"):
+                with self.subTest(tool=tool, exe=exe):
+                    error = self.cli("review", "--stage", 3, "--tool", tool, "--prompt", self.note,
+                                     "--", exe, "PASS", code=2)
+                    self.assertIn(f"expected {tool} executable", error)
+        self.cli("tool-run", "--name", "track_b_codex", "--tool", "codex", "--", "echo", "PASS", code=2)
+        self.tracks()
+        captures = json.loads(self.cli("status", code=1))["captures"]
+        self.assertEqual({c["tool"]: c["cmd"][0] for c in captures},
+                         {tool: str(self.home / tool) for tool in ("claude", "codex")})
+        for path, stage in (("logs/reviews/stage3_claude.json", 3), ("logs/track_b_codex.json", 4)):
+            with self.fork_run():
+                meta = self.root / path
+                data = read(meta)
+                data["cmd"][0] = "printf"
+                meta.chmod(0o644)
+                self.put(meta, data).chmod(0o444)
+                self.assertIn("executable", str(self.gate(stage, 1)))
+
+    def test_lock_schema_and_side_notes(self):
+        self.framing()
+        for name in ("lock.json", "lock_v2.json"):
+            with self.fork_run():
+                self.put("stage2/" + name, {"observed": "54.3%"}).chmod(0o444)
+                self.assertIn("unregistered lock", str(self.gate(2, 1)))
+        for path in ("logs/stage2_notes.md", "logs/reviews/aside.json", "logs/stakeholder/extra.txt"):
+            with self.fork_run():
+                self.put(path, {"wins": "54.3%"})
+                self.assertIn("54.3%", str(self.gate(2, 1)))
+        self.gate(2)
+        self.assertIn("54.3%", self.cli("lock", 2, "--by", "owner", "--approval", "Win rate 54.3%", code=2))
+        self.cli("lock", 2, "--by", "owner", "--approval", "Approved")
+        with self.fork_run():
+            (self.root / "gates/stage2_lock.json").unlink()
+            self.assertIn("unregistered lock", str(self.gate(2, 1)))
+        for field in ("extra", "approval"):
+            with self.fork_run():
+                lock = self.root / "stage2/lock.json"
+                data = read(lock)
+                data[field] = "54.3%"
+                lock.chmod(0o644)
+                self.put(lock, data).chmod(0o444)
+                self.gate(2, 1)
+
+    def test_fractional_and_ordinal_disclosures(self):
+        self.stakeholder(1)
+        self.put("stage1/notes.md", "First stage, stage one, second designer, third-party, Stage 1 and Stage 2.")
+        self.gate(1)
+        for body in ("about a third", "two thirds", "a quarter", "three quarters", "half of",
+                     "one half", "the fifth", "fifth column", "the fifth column", "54.3%"):
+            with self.subTest(body=body), self.fork_run():
+                self.put("stage1/other.md", body)
+                self.assertIn("possible live statistic", str(self.gate(1, 1)))
+        for word in ("observed", "actual", "live", "measured", "result", "computed", "calculated"):
+            with self.subTest(word=word), self.fork_run():
+                self.put("logs/stakeholder/stage1_v2.md", f"PARAM {word}_win_rate 54.3%")
+                self.assertIn("result PARAM", str(self.gate(1, 1)))
+
+    def test_stage_three_disclosures(self):
+        subjects = self.design()
+        for prose in ("PARAM limit 54.3%\nWins 54.3%", "PARAM observed_win_rate 54.3%", "about a third"):
+            with self.fork_run():
+                notes = self.put("stage3/extra.md", prose)
+                self.review([self.root / "stage3" / p.name for p in subjects] + [notes])
+                self.assertIn("extra.md", str(self.gate(3, 1)))
+
+    def test_scratch_allowlist(self):
+        self.tracks()
+        for name in ("answers.json", "cached_live.json", "lookup.csv", "undeclared.py"):
+            with self.subTest(name=name), self.fork_run():
+                self.put("stage4/" + name, {"answer": 1})
+                with patch("gates.harness.tracks.invoke") as invoke:
+                    self.assertIn("undeclared Stage 4 file", str(self.gate(4, 1)))
+                    invoke.assert_not_called()
+        with self.fork_run():
+            self.put("logs/stage2_notes.md", "Observed 54.3%")
+            with patch("gates.harness.tracks.invoke") as invoke:
+                self.assertIn("54.3%", str(self.gate(4, 1)))
+                invoke.assert_not_called()
+        copied = []
+        copy = shutil.copy2
+
+        def record(src, dest):
+            copied.append(Path(src).name)
+            return copy(src, dest)
+
+        with patch("gates.harness.tracks.shutil.copy2", record):
+            self.gate(4)
+        self.assertCountEqual(copied, ["track_a.sql", "run_track_a.py", "track_b.R"] * 4)
+
+    def test_complexity_modes(self):
+        self.assertEqual(read(self.root / "run_start.json")["complexity_mode"], "standard")
+        self.root = self.home / "large"
+        self.cli("init", "--brief", self.note, "--db", self.home / "db", "--case-id", "large",
+                 "--complexity-mode", "complex")
+        self.assertEqual(read(self.root / "run_start.json")["complexity_mode"], "complex")
+        self.put("stage1/stage1_decision.md", "Consider waiting.")
+        self.tracks()
+        self.assertEqual(json.loads(self.cli("status", code=1))["complexity_mode"], "complex")
+        for overrides, mode, seconds in (({}, "complex", 300), ({"HARNESS_COMPLEXITY_MODE": "standard"},
+                                         "standard", 120), ({"HARNESS_TRACK_TIMEOUT": "86400"}, "complex", 86400)):
+            with patch.dict(os.environ, overrides), patch("subprocess.run", wraps=subprocess.run) as run:
+                self.assertEqual(self.gate(4)["complexity_mode"], mode)
+                calls = [c.kwargs for c in run.call_args_list if c.kwargs.get("timeout") is not None]
+                self.assertEqual([c["timeout"] for c in calls], [seconds] * 4)
+                for call in calls:
+                    self.assertNotIn("HARNESS_COMPLEXITY_MODE", call["env"])
+                    self.assertNotIn("HARNESS_TRACK_TIMEOUT", call["env"])
+        for invalid in ("", "Complex", "other"):
+            with patch.dict(os.environ, HARNESS_COMPLEXITY_MODE=invalid):
+                self.assertIn("standard or complex", str(self.gate(4, 1)))
+
+    def test_workflow_guidance(self):
+        docs = Path(__file__).resolve().parents[2] / "docs"
+        for name in ("roles/stakeholder", "roles/lead-designer", "roles/parent", "stages"):
+            body = (docs / (name + ".md")).read_text().lower()
+            for phrase in ("collaborative decision framing", "tradeoffs", "action triggers", "owner"):
+                self.assertIn(phrase, body)
+        self.assertIn("PARAM <name> <value>", (docs / "roles/stakeholder.md").read_text())
+        for name in ("hardened_harness", "stages", "roles/lead-designer", "roles/parent",
+                     "roles/analyst-r-b", "roles/sql-analyst"):
+            body = (docs / (name + ".md")).read_text()
+            for phrase in ("Config -> Load -> Derive -> Group", "standard", "complex", "multi-module"):
+                self.assertIn(phrase, body)
+        body = (docs / "roles/analyst-r-b.md").read_text()
+        for phrase in ("CONFIG", "tidyverse", "janitor::clean_names()", "col_types", "pivot_longer()",
+                       "pivot_wider()", "purrr", "group_by()", "summarize()", "base R", "blindness"):
+            self.assertIn(phrase, body)

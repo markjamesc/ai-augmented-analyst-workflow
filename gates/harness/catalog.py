@@ -5,7 +5,7 @@ import sqlite3
 from contextlib import closing
 
 from gates.common import sha256_file
-from .files import base, files, latest, newest, next_path, read, require, save, versions
+from .files import base, capture_metadata, files, latest, newest, next_path, read, require, save, versions
 
 
 def catalog(root):
@@ -49,8 +49,10 @@ TOKEN = re.compile(
     r"|[+-]?(?:\.\d+|\w+)(?:[.,/–—-]\d+\w*)*%?", re.I)
 WORDS = set("""zero one two three four five six seven eight nine ten eleven twelve thirteen
 fourteen fifteen sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty
-seventy eighty ninety hundred thousand million billion trillion dozen half quarter""".split())
-PARAM = re.compile(r"PARAM\s+[A-Za-z_]\w*\s+(\S+)")
+seventy eighty ninety hundred thousand million billion trillion dozen half halves quarter
+third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth
+thirteenth fourteenth fifteenth sixteenth seventeenth eighteenth nineteenth twentieth hundredth""".split())
+PARAM = re.compile(r"PARAM\s+([A-Za-z_]\w*)\s+(\S+)")
 # Also catch count tables and row counts using incidental schema numbers (e.g. 0).
 STAT = re.compile(r"\b[\d,]+\s+(?:\w+\s+)?(?:rows?|picks?|records?|duplicates?|nulls?|observations?)\b"
                   r"|(?:^|[|,])\s*(?:count|frequency|n)\s*(?:[|,]|$)", re.I)
@@ -63,27 +65,58 @@ def quantities(text):
             yield token
 
 
-def validate(root, stage=2):
+RESULT_NAME = re.compile("observed|actual|live|measured|result|computed|calculated", re.I)
+WORKFLOW = re.compile(r"\bstage\s+(?:[1-5]|one|two|three|four|five)\b|\bthird-party\b", re.I)
+DESIGN_TOKEN = re.compile(r"\b[0-9a-f]{64}\b|\bstage4/[\w./-]+\.(?:py|sql|r|sh)\b", re.I)
+
+
+def prose(root, stage, expected):
+    for n in range(1, min(stage, 3) + 1):
+        directory = root / f"stage{n}"
+        for path in files(directory):
+            family = base(path)
+            if family == directory / "lock.json":
+                # integrity() binds every lock version to a PASS. Only approval is free text.
+                yield path, read(path)["approval"] or ""
+            elif n == 2 and path.suffix == ".json":
+                require(family.name in ("stage2_catalog.json", "stage2_profile.json")
+                        and json.dumps(read(path), sort_keys=True) == expected,
+                        f"{path.name} differs from schema-only catalog")
+            elif n == 3 and (family in (directory / "fixtures.json", directory / "stage3_fixtures_expected.json")
+                             or path.suffix.lower() in (".py", ".r", ".sql", ".sh")):
+                continue
+            else:
+                yield path, str(read(path)) if path.suffix.lower() == ".json" else path.read_text()
+    logs = root / "logs"
+    evidence = set()
+    for path in files(logs):
+        if path.suffix.lower() != ".json":
+            continue
+        data = read(path)
+        if capture_metadata(logs, path, data):
+            evidence.update(path.with_suffix(ext) for ext in (".stdout", ".stderr", ".prompt", ".strace"))
+        else:
+            yield path, str(data)
+    for path in files(logs):
+        if path.suffix.lower() != ".json" and path not in evidence:
+            yield path, path.read_text()
+
+
+def validate(root, stage=2, approval=None):
     rounds = root / "logs/stakeholder"
     first = root / "stage1"
     families = ("stage1_decision.md", "stage1_framing.md")
     sources = [latest(rounds, "stage1.md")]
-    paths = list(rounds.glob("stage1*.md"))
     for name in families:
         family = versions(first / name)
         if family:
             sources.append(newest(family))
-            if stage == 1:
-                paths.extend(family)
 
     names = ("stage2_catalog.json", "stage2_profile.json")
-    if stage == 2:
+    if stage >= 2:
         directory = root / "stage2"
         latest(directory, "stage2_question.md", "stage2_framing.md")
         require(any(base(p).name in names for p in directory.glob("*.json")), "missing catalog")
-        paths.extend(p for p in files(directory) if base(p) != directory / "lock.json")
-        paths.extend(rounds.glob("stage2*.md"))
-
     expected = json.dumps(catalog(root), sort_keys=True)
     brief = (root / "input/brief.md").read_text()
     allowed = set(quantities(brief)) | set(quantities(expected))
@@ -91,19 +124,22 @@ def validate(root, stage=2):
         for line in source.read_text().splitlines():
             declaration = PARAM.fullmatch(line.strip())
             if declaration:
-                allowed.update(quantities(declaration[1]))
+                allowed.update(quantities(declaration[2]))
 
     hint = (". Record the owner's corrected value on a whole PARAM <name> <value> line "
             "in the latest Stage 1 round or decision before locking" if stage == 1 else "")
-    for path in paths:
-        if path.name.endswith(".json"):
-            require(base(path).name in names and json.dumps(read(path), sort_keys=True) == expected,
-                    f"{path.name} differs from schema-only catalog")
-            continue
-        for line in path.read_text().splitlines():
-            if PARAM.fullmatch(line.strip()):
+    artifacts = ([(root / f"stage{stage}/lock.json", approval)] if approval is not None
+                 else prose(root, stage, expected))
+    for path, body in artifacts:
+        for line in body.splitlines():
+            declaration = PARAM.fullmatch(line.strip())
+            if declaration:
+                require(not RESULT_NAME.search(declaration[1]), f"{path.name}: result PARAM forbidden: {line}")
                 continue
-            for token in quantities(line):
+            if path.is_relative_to(root / "stage3"):
+                line = DESIGN_TOKEN.sub(" ", line)
+                line = re.sub(r"^TOLERANCE +\w+ +[0-9.eE+-]+ +", "", line)
+            for token in quantities(WORKFLOW.sub(" ", line)):
                 require(token in allowed, f"{path.name}: possible live statistic {token!r}{hint}")
             for match in STAT.finditer(line):
                 require(match[0].lower() in brief.lower() or match[0].lower() in expected.lower(),

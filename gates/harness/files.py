@@ -1,5 +1,6 @@
 """Run-relative evidence and numbered artifact families."""
 import json
+import os
 import re
 import subprocess
 import time
@@ -108,6 +109,31 @@ def files(directory):
             yield p
 
 
+def complexity_mode(default="standard"):
+    mode = os.environ.get("HARNESS_COMPLEXITY_MODE", default)
+    require(mode in ("standard", "complex"), "complexity_mode must be standard or complex (HARNESS_COMPLEXITY_MODE)")
+    return mode
+
+
+def validate_command(tool, cmd):
+    require(tool in ("claude", "codex") and isinstance(cmd, list) and cmd
+            and all(isinstance(arg, str) for arg in cmd) and Path(cmd[0]).name == tool,
+            f"expected {tool} executable")
+
+
+CAPTURE_KEYS = {"tool", "model", "effort", "prompt_sha256", "start", "start_epoch_ns", "end",
+                "exit_code", "cmd", "stdout_sha256", "stdout", "stderr", "strace"}
+
+
+def capture_metadata(logs, path, data):
+    # Identify metadata independently of sibling integrity. The review and
+    # provenance checks must diagnose missing or altered transcript files.
+    return (path.parent in (logs, logs / "reviews") and isinstance(data, dict)
+            and set(data) == CAPTURE_KEYS and data["stdout"] == path.with_suffix(".stdout").name
+            and data["stderr"] == path.with_suffix(".stderr").name
+            and path.stat().st_mode & 0o7777 == 0o444)
+
+
 def capture_files(meta, tools):
     """Check the frozen siblings of one version of a captured command."""
     for suffix in (".json", ".stdout", ".stderr", ".prompt"):
@@ -115,6 +141,7 @@ def capture_files(meta, tools):
         require(path.is_file() and not path.is_symlink() and path.stat().st_mode & 0o7777 == 0o444,
                 f"missing or writable capture: {path.name}")
     data = read(meta)
+    validate_command(data["tool"], data["cmd"])
     stdout = meta.with_suffix(".stdout")
     require(data["tool"] in tools and type(data["exit_code"]) is int and data["exit_code"] == 0
             and all(isinstance(data.get(k), str) and data[k].strip() for k in ("model", "effort"))
