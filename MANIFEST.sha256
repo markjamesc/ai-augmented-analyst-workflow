@@ -1,6 +1,15 @@
 86c366e23150f64ace914bd014914428bf9fb6ff95995da86c4e40f589a77814  ./.gitignore
 734280f981c894f85a17764efb8f7a49a7753607bd009cee7da6f706cfa492c1  ./CHANGELOG.md
-4a7f912508ffeb3d8129ead2f6cd850f54538e164e6700b2b326a86a49d0803a  ./README.md
+bcb3acc6f9122faf65c68bd2d124256366aede3b5ddcbee561159ce6f507f50c  ./README.md
+44ea2d298c89e068f772bcb02bc23851185013891586036e03f6b51549fdc945  ./case-studies/austin-open-policing/README.md
+a53411a8a1056e6a20e71d29817d05ba03b7e6f4a6db7235c96fb0ef98147ab8  ./case-studies/austin-open-policing/case02_austin_policing_executive_report.pdf
+b47b1052d7320b59c2b67842e59d48eab1e520382dab5d025a0ea9ad8f7a14ee  ./case-studies/austin-open-policing/screenshots/dashboard_overview.png
+328db7e9ad0dee7e6c1a7b885205b8d81f724331aa0d437b19e15529047ac674  ./case-studies/lafd-response-metrics/README.md
+99f5ec2a3c4e4759abe5f6930b05df87f16cce1ff53119860cd8a69a524b3a32  ./case-studies/lafd-response-metrics/case03_lafd_response_executive_report.pdf
+19be39aeaf7775c79b5b00b261a273931db294c74a6c20c580f6dfc76c208148  ./case-studies/lafd-response-metrics/screenshots/dashboard_overview.png
+68daf7ac10d382edfc651a87171709813b090175465acbdaac889c8bcdb76766  ./case-studies/nyc-dob-complaints/README.md
+282e0b03338329d12908f2aa799a50d6e604ca71c6d831c167bc87a5dec6a7fe  ./case-studies/nyc-dob-complaints/case01_nyc_dob_executive_report.pdf
+a6ee512cf6358e0bf93e30e18101f3e99ee2f94f752fa685b62e2e4fa44db44c  ./case-studies/nyc-dob-complaints/screenshots/dashboard_overview.png
 03dfc05fc38fd8bd3240a7d184bb58eb964590dd626371f417d1799fc0e0cd8e  ./docs/comparison.md
 f71ad65baaa31ed503dd75a837fec15230071507324cde21062169b924618a04  ./docs/explainer.md
 9345fe654ab82e992efe387664caef9ab86928993a61bc27909a220ab7ce67ef  ./docs/gates.md
@@ -8,6 +17,7 @@ f71ad65baaa31ed503dd75a837fec15230071507324cde21062169b924618a04  ./docs/explain
 edeb7dae8d079871e187bc7a4bf76b95847155fc78cd69daf52edd0188efa276  ./docs/hardened_harness.md
 54d382bfbda0477fea7dfa30f9739903ec8fad4d4b83e2a333431e8ff2a2ae51  ./docs/judgment_checks.md
 08bffe22e8b881547d10a78ec0c45e3612cc6e9bb301845ed3e4bba3b1909a06  ./docs/lessons.md
+cb6be3d2115337e3519d26707c32cfc07cfc0d3041a912ec365ad1c7b754731c  ./docs/lineage.md
 3cafa4db77deb72eac02d86bfbdf75996703d2854e463a111387dc2f9cb6c2be  ./docs/public-scope.md
 82332758169bbb0d221e3a4efe0039974e3ac6197fad226316a340cd4a28185c  ./docs/roles/README.md
 969afd3286a2e6c68b8aacdaee9d7d8a64fc5f968cc40f58e7bc2d61e9cd66bc  ./docs/roles/analyst-r-a.md

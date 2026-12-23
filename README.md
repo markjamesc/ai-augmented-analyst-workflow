@@ -1,60 +1,7 @@
-# Grok Bot analyst workflow (design draft)
+# AI-Augmented Analyst Workflow — Version 1 (Production)
 
-For slimmed five-stage case runs, see the [hardened harness commands and evidence requirements](docs/hardened_harness.md). It replays current passes, scans Stage 2 text and stakeholder rounds for disclosures, checks captured reviews and runs both delivered tracks on fixtures and live inputs. Access control and reviewer independence still require supervision.
-
-This folder is the design of a Grok Bot team version of a five-stage analyst workflow. A parent orchestrates; three operational roles (Coordinator, Gate Runner, Database Connector) run the process tools; seven child roles do the analytical work (the Stakeholder only in Stages 1–2). It is published as a **public method repository**, a portable workflow design, not a case archive.
-
-A later push to `main` still needs a separate, single owner approval.
-
-## What this is, and what it is not
-
-- It is the design for **Version 2** of a head-to-head methods test: a Grok parent and isolated child roles, with optional Codex CLI and Claude Code tool runs for speed, compared later with a single ChatGPT chat that does the same job alone (Version 1).
-- It incorporates the ten approved post-benchmark changes listed below.
-- It is **method only**. It contains no case data, private answer keys, evidence packets, live-file hashes, account names, emails, tokens, or private local paths.
-- It does **not** claim that the team is more accurate than a single model, or that same-family bots are independent in the way different model families can be.
-- Gate **code** is implemented here: every Python gate G0–G6 and GP is implemented and tested, including G5 (claims) and G6 (certificate), so a run can now reach a Python-gate certificate. It still needs the R Procedure Gate certificate and an owner approval of the exact finish package. See [gates/README.md](gates/README.md).
-
-## Honest limit
-
-Grok alone is fully valid. Any role may optionally run Codex CLI or Claude Code on the computer for speed under standing rule 45. A tool run may use a different model family without making the roles independent. Separate instructions, memories, and packets are real process discipline. Agreement among them still counts for less than agreement across different model families. This design must be described as a **same-family role split**, never as three-family independence.
-
-## Roles
-
-| Role | Who | Job |
-|---|---|---|
-| Parent | Orchestrator | Pins the workflow, writes the persona and runs the Stakeholder group chat, packs and sends packets, routes reviews, puts decisions to the owner and records his approvals, escalates. Does not run gates, capture, seal or close, execute SQL, or advance a stage; does not author analysis or interpretation. |
-| Coordinator | Operational role | Requests each gate run with an attempt id and advances a stage only on a PASS for the attempt it requested (`python3 -m gates.attempt`); counts repairs. |
-| Gate Runner | Operational role | Runs every Python gate (G0–G6, G5P, GD, GP) and the capture, promote, seal and close tools; records every outcome under the Coordinator's attempt id. |
-| Database Connector | Operational role | Executes the SQL Analyst's SELECT-only SQL read-only on the frozen snapshot (Stage 2 catalog metadata on request, feasibility, G3S, Stage 4) and returns the identity of the snapshot it actually opened. |
-| Stakeholder | Child bot | Stages 1–2 only. Plays the business person in a group chat with the owner and the parent: opens the case, answers clarifying questions from the brief, reacts to the framing. Reads only the public brief and a persona written from it; never locks anything. |
-| Lead Designer | Child bot | Writes the Stage 1 decision document, drafts Stages 2–3, and writes the Stage 5 write-up. |
-| Second Designer | Child bot | Writes an independent Stage 3 design before seeing the lead's, then compares; also Stage 2 critique and Stage 5 inference review. |
-| Risk Reviewer | Child bot | Checks framing at Stage 2, red-teams the design at Stage 3, reviews source gates and post-reconciliation evidence, and audits every number at Stage 5. |
-| Analyst R-A | Child bot | Independent judged analysis in R. |
-| Analyst R-B | Child bot | Second independent judged analysis in R. Does not see R-A before freeze. |
-| SQL Analyst | Child bot | SELECT-only SQL: Stage 2 catalog metadata on request, data-feasibility check, Stage 3 source gates (Gate Runner runs them through the Database Connector, Risk Reviewer reviews), and an independent Stage 4 computation on the frozen hashed snapshot. |
-
-Role instructions: [docs/roles/](docs/roles/). Operational roles (repair round 1, 2026-11-22): the **Gate Runner** runs every gate and the capture, promote, seal and close tools; the **Database Connector** executes the SQL Analyst's SELECT-only SQL read-only on the frozen snapshot and reports the snapshot it opened; the **Coordinator** requests each gate run with an attempt id and advances a stage only on a PASS for the attempt it requested. The parent orchestrates and never does those three jobs itself. **Stage 5 reuses these existing bots:** the Lead Designer writes the interpretation, the Second Designer checks the inference, and the Risk Reviewer audits every number (and may recompute arithmetic from sealed results, but never sees the answer key). There are no dedicated finish bots.
-
-## Stages
-
-1. **Start** — a live conversation in a group chat: the Stakeholder opens, the parent asks clarifying questions, the owner weighs in; every message relied on is captured exactly. The Lead Designer writes the Stage 1 decision document (agreed decision and question) from the brief and the captures; the owner locks it in his own words; the parent pins the workflow and the Gate Runner runs G1.
-2. **Framing** — turn the decision into one precise question, talked through with the Stakeholder in the same group chat and locked by the owner in his own words. Ground each concept in the records that instantiate it (field definitions, not record values).
-3. **Design** — lock how the question will be measured and tested. Compress the possible evidence states into one rule that maps verified inputs to the strongest answer they support. A **data-feasibility gate** sits between Stage 2 and Stage 3. In Stage 3 the SQL Analyst writes the SQL source gates; the Gate Runner runs them through the Database Connector.
-4. **Execution** — write and check the code (R-A, R-B, and SELECT-only SQL on the frozen hashed snapshot). The Gate Runner reconciles SQL against R (G4b); the Risk Reviewer then checks the reconciled evidence.
-5. **Finish** — interpret the sealed results and recommend an action. Scoring happens only after the freeze, by someone who was not a live role.
-
-For the Stage 2 meaning check, Stage 3 claim grounds and Stage 5 decision trace, see [grounded stage reviews](docs/stages.md#grounding-questions-judgments-and-recommendations).
-
-| Stage | Job | Governing question |
-|---|---|---|
-| 2 | Meaning | What in the records gives the question's terms their meaning? |
-| 3 | Ground | What conditions would make an answer warranted? |
-| 5 | Judgment | What does the evidence warrant us in saying, and which available action does that warranted finding select under the decision criteria fixed before the results were seen? |
-
-Stage 2: ground each concept in the records that instantiate it. Stage 3: compress the possible evidence states into one rule that maps verified inputs to the strongest answer they support ([one rule per kind of judgment](docs/stages.md#stage-3--one-rule-per-kind-of-judgment)).
-
-Details: [docs/stages.md](docs/stages.md) and [docs/explainer.md](docs/explainer.md).
+AI models can produce confident but wrong analysis.
+In this supervised workflow, humans lock the business decisions at Stages 1, 2 and 5, while deterministic Python gates, blind SQL-versus-R parity checks and SHA-256 receipts enforce the rules at Stages 3 and 4.
 
 ## Workflow Diagrams
 
@@ -76,7 +23,7 @@ flowchart TD
     B --> G4
     G4 --> L4["Bot Self-Lock"] --> S5["Stage 5: Grounded Conclusion and Submission"]
     S5 --> R5["Independent Claude Code Critique"] --> G5["Gate 5"] --> L5["Owner Lock"]
-    L5 -.-> P["Post-Lock: Optional Publisher (Excel/Shiny/Canva/PDF)"]
+    L5 -.-> P["Post-Lock: Optional publishing (after final lock)"]
 ```
 
 ### Role Separation & Independence
@@ -93,96 +40,89 @@ flowchart LR
     end
     subgraph Outside["Outside the run"]
         Maintenance["Repository Maintainer"]
-        Publisher["Publisher (optional, after final lock)"]
+        Publishing["Publishing (optional, after final lock)"]
     end
     Maintenance -.->|Workflow updates| Parent
-    Parent -.->|Locked submission| Publisher
+    Parent -.->|Locked submission| Publishing
 ```
 
-## Approved post-benchmark changes built into this design
+## Real-World Blind Validation
 
-These are design requirements for this draft. Items 1, 8 and 9 have Python gate code; the rest are process rules in the documents.
+For each case, the conclusion was locked before anyone consulted the published reference.
 
-1. **Python gates with parity tests** against the current R gates. Implemented: see [Status](#status).
-2. **Analysis stays in R.** SQL is SELECT-only (feasibility, Stage 3 source gates, and an independent Stage 4 computation on the frozen hashed snapshot). The Gate Runner runs the SQL source gates at Stage 3 (the Database Connector executes them) and reconciles SQL against R at Stage 4 (G4b). The Risk Reviewer reviews the source gates and, after reconciliation, the evidence.
-3. **Data-feasibility gate** between Stage 2 and Stage 3: `yes` / `partly` / `no`, with a reason. Stage 2 grounds terms in documented schema and code definitions while case observations stay sealed. A material change in meaning returns to Stage 2 for review and owner lock. Other limits follow the owner's conditional ruling.
-4. **Fewer, clearer rules**, backed by the evidence rules below.
-5. **Greater autonomy.** Escalate only materially consequential analytical or business changes, and genuinely required approvals.
-6. **Persistent lessons** from benchmark runs: process lessons only, never keys or case answers. See [docs/lessons.md](docs/lessons.md).
-7. **Feasibility gate sees structure and quality only**, not values or the answer key.
-8. **Large outputs in parts**, with an assembly script, a transform log, and a regression test for omitted output (gate GP, implemented and tested).
-9. **Early key and counting checks** (gate G3K, implemented and tested), with a repair cap of **3** on the same defect (implemented and tested). After that, escalate to the owner with the open problems, a recommendation, and a batched revision.
-10. **Explainer document** for the five stages: [docs/explainer.md](docs/explainer.md).
+| Case | Business question | Concrete catch | Outcome | Published reference checked after lock | Details |
+|---|---|---|---|---|---|
+| NYC DOB Complaints | Where should inspection capacity shift? | The independent R rebuild caught a decimal suffix on property IDs that disrupted joins. | Recommend a 90-day SPOPS and Queens pilot. Keep building-class allocations unchanged. | NYC Comptroller audit ME24-059A also highlighted Queens, but did not measure inspection delays. | [NYC case](case-studies/nyc-dob-complaints/) |
+| Austin Open Policing | Should vehicle search policy change? | Stop type was missing for 22.82% of stops, above the 15% limit. | Hold policy changes for a 90-day supervisory audit and reporting fixes. | Pierson et al. (2020) also excluded non-discretionary searches. Their six-city analysis excluded Austin. | [Austin case](case-studies/austin-open-policing/) |
+| LAFD Response Metrics | Should apparatus move to slower districts? | Unusable arrival times affected 15.21% of eligible emergency unit rows, above the 15% limit. | Pause moves for 60 days to correct dispatch records. | LAFD methodology and citywide summary informed a check of definitions and scope only. | [LAFD case](case-studies/lafd-response-metrics/) |
 
-## Workflow changes of 2026-11-22 (owner-approved)
+**1,530 passing tests** · [Workflow history](docs/lineage.md) · Executive PDFs are included in each case study below
 
-Inside the existing roles and gates; details in [docs/stages.md](docs/stages.md) ("Workflow changes") and standing rules 37–44.
+The experimental ML branch `ml-branch/v01h` stays separate.
+Next is **Version 2**, a Stage 1 executive advisor that helps the stakeholder shape the decision.
 
-- **Four known fixes (gate code, tested):** attempt ids with every outcome recorded (TOOL_ERROR included) and advance only on a PASS of the requested attempt; G3S bound to the exact frozen snapshot, so Stage 4 on another snapshot needs a fresh check; G0 accepts only a runner-written G5P PASS for the exact claims ledger in a Stage 5 review packet; one finish order everywhere (owner approves the exact finish package -> R `complete finish` -> G5 -> R `finalize` -> G6).
-- **Stage 1:** keeping the current policy and waiting or deferring are real options; the question does not presuppose the hoped-for conclusion.
-- **Stage 2:** the Risk Reviewer asks whether the finding could appear even if the action would do little good; the Second Designer gives one concrete example where two readings of a key term come apart.
-- **Stage 3:** hand-checkable decision-flip fixtures (exact threshold, pooling, missing values, duplicate joins), checked at G3.
-- **Stage 4:** results checked against known answers even when R-A, R-B and SQL agree; tolerances only on declared rounding fields, exact elsewhere.
-- **Stage 5:** Is the action the one the locked rule selects, or the recorded fallback? Is any causal claim stated separately and grounded in the design?
-- **Across stages:** checkable reviewer tasks; each role's first independent answer kept; reproduce, hold up and fits the action judged as three separate claims; a light review-cost log.
+Each [case study](case-studies/) includes an executive PDF and a dashboard screenshot.
+The local bslib Shiny dashboards returned HTTP 200 in smoke tests and showed no runtime errors in browser checks.
+They are not hosted online.
 
-Not adopted (kept as possible later experiments): moving the feasibility check before the Stage 2 lock, independent roles from a second model family, and the 750-run benchmark.
+## Who checks the work
 
-## Standing rules
+| Role | Responsibility |
+|---|---|
+| Stakeholder and owner | Clarify the decision and constraints. The owner approves the question and final recommendation. |
+| Designers and reviewers | Draft the measurement rules, challenge assumptions and trace claims to records. |
+| SQL and R analysts | Compute results separately before either track sees the other's outputs. |
+| Coordinator, gate runner and database connector | Request checks, record results and run read-only SQL against the frozen data. |
 
-- **Do not weaken gates.** Version 2 (this Grok Bot design) seeks an official lock under these gates. Version 1 of the head-to-head (one ChatGPT, no second model) is scored on accuracy only, outside the official lock. It does not earn a Design or Finish lock under these rules.
-- **Immutability.** Never overwrite or reseal a sent, reviewed, or frozen input. Repairs create a new versioned artifact and a truthful change record.
-- **Parent/child isolation.** The parent must not leak one child’s work into another child’s packet before the relevant freeze. Blinded scoring stays outside the live roles. Live roles never see the private answer key. The private key is held, and scoring is done, by the earlier key preparer from the ChatGPT (Version 1) side.
-- **No writes to live systems** without owner approval. Default execution uses frozen, hashed extracts or an owner-approved read-only source.
-- **Review coverage.** A required review counts only if that role received every current subject whole, at the same project path, with the current hash.
-- **A recorded split is not a guarantee of independent errors.**
-- **Check public files before stopping.** A missing input or mapping is checked against the public schema, brief and bundle files first; derivable items are recorded and the work continues; only non-derivable items stop and go to the owner (GD, inside G0).
-- **Descriptive rates are allowed and expected**, labeled descriptive or associational, not causal unless the locked design supports a causal claim (Stage 5). No blanket "no rates" rule (G3, G5).
-- **Live Stakeholder (Stages 1–2).** The request is a captured back-and-forth with a Stakeholder role and the owner. Captures are exact and write-once; the framing cites them with the brief; a preference is never a fact; only the owner changes a rule or locks a stage (G1, G2; standing rules 31–36). Freeze counts restarted at zero with the first case run this way.
-- **No template placeholders in evidence** (G0 at send, G3 at the design lock), and **replaced packets are marked superseded** in the packet index (G0).
+Separate roles reduce information sharing, but models can still agree on the same mistake.
+See the [role instructions](docs/roles/) for access and review duties.
+
+## Five stages
+
+1. **Decision.** Identify the action, alternatives and conditions for waiting.
+2. **Framing.** Agree on one question and define its terms using documented fields.
+3. **Design.** Set thresholds and test examples where a single record could change the decision.
+4. **Execution.** Compare independent SQL and R results on the same frozen inputs. Resolve discrepancies before sealing results.
+5. **Conclusion.** Trace each claim to evidence, apply the agreed rule and ask the owner to approve the recommendation.
+
+## How to verify
+
+Run these commands from the repository root.
+
+```sh
+python3 -B -m gates.version_check
+python3 -m unittest discover -s gates/tests -t .
+```
+
+The [gate instructions](gates/README.md) cover the separate R suites.
+The [case verification guide](docs/hardened_harness.md) explains how to replay checks on fixtures and live inputs.
 
 ## Known limits
 
-These are accepted limits of the frozen version, not open redesign work.
-
-1. **Stage 4 execution records do not bind outputs to the snapshot actually used.** G3S checks the snapshot the connector actually opened, but an R or SQL output could be computed from another snapshot while `outputs.json` names the checked one. Closing this would need an execution record that links each output to the snapshot it was computed from.
-2. **Gate records are not signed or writer-restricted.** Records are plain files under `artifacts/gates/`. Anyone who can write both a current record and its matching history copy can make a PASS that the gates accept. The design relies on only the Gate Runner writing there. Closing this would need signed records or storage that only the Gate Runner can write.
-3. **The R final certificate omits companion files.** The R procedure gate is in the separate R repo, and its certificate lists only the finish deliverables. The Python G6 checks and records the companions' hashes.
-
-## Run cap (head-to-head test)
-
-One attempt per version on Case B. A maximum of 3 repair rounds. Stop and report after about a day of work per side. If a side is blocked, wait and retry up to 3 times, then report.
+1. **Snapshot identity.** Stage 4 records name a snapshot but cannot prove which snapshot produced each output.
+2. **Gate records.** Records are unsigned and lack writer restrictions. Someone with write access could alter both the current record and its history.
+3. **Certificate coverage.** The R final certificate omits companion files. Python gate G6 checks and records their hashes.
 
 ## Copyright
 
-The owner holds the copyright to this design. No license is granted, and no LICENSE file is included or should be added. The public may read this repository; that is not permission to copy, modify, or reuse it.
+The owner holds the copyright. No license is granted to copy, modify or reuse this work.
 
 ## Document index
 
 | Document | Contents |
 |---|---|
-| [docs/explainer.md](docs/explainer.md) | Plain-language tour of the five stages |
-| [docs/stages.md](docs/stages.md) | Stage-by-stage flow and role handoffs |
-| [docs/gates.md](docs/gates.md) | Gate list and what each one decides |
-| [docs/handoff.md](docs/handoff.md) | Packet format between parent and children |
-| [docs/comparison.md](docs/comparison.md) | Scoring protocol vs the single-ChatGPT version |
-| [docs/roles/](docs/roles/) | One file per bot (including the Stakeholder) |
-| [docs/lessons.md](docs/lessons.md) | How persistent lessons are recorded |
-| [docs/public-scope.md](docs/public-scope.md) | What must never go in this public repository |
-| [docs/rules.md](docs/rules.md) | Standing operating rules |
-| [docs/judgment_checks.md](docs/judgment_checks.md) | Judgment checks for designer and reviewer replies |
-| [CHANGELOG.md](CHANGELOG.md) | Design revisions |
-| [gates/](gates/) | Python gates G0–G6, GD and GP, with unit, planted-defect and R parity tests |
-
-## Status
-
-This is design documentation plus the Python gate implementation.
-
-- **Implemented and tested:** G0 (packet integrity), G1, G2, G2F, G3S (SQLite engine only), G3K, G3, G4a, G4b, G4c, G4d, G5 (claims), G6 (certificate), GD (public-file derivability) and GP (assembly regression), plus the repair cap (3, then escalate). G1, G2, G3, G4d and G5 include ported R stage checks, and G4d includes the whole ported R Workflow Gate; those ports pass R-vs-Python parity on the R repo's own test suites and on the gate fixtures. G6 requires the R Procedure Gate `finalize` certificate and re-checks every hash it recorded. G0 has no R counterpart. Tests use synthetic data only.
-- G1 and G2 also check the live Stakeholder conversation (`gates/stakeholder.py`, which is also the capture tool).
-- G3S runs on SQLite only; other engines need an executor (otherwise TOOL_ERROR).
-- No workflow has been started from these gates yet.
-
-Details and test commands: [gates/README.md](gates/README.md) and [docs/gates.md](docs/gates.md).
-
-See the [rc25 grounded terms, judgment rules and recommendation traces](docs/gates.md#rc25-grounded-terms-judgment-rules-and-recommendation-traces) for the stage checks and reviewer duties.
+| [Case studies](case-studies/) | Decisions, executive PDFs and dashboard screenshots |
+| [Lineage](docs/lineage.md) | How the workflow evolved and which checks survived |
+| [Explainer](docs/explainer.md) | Plain-language tour of the five stages |
+| [Stages](docs/stages.md) | Stage requirements and handoffs |
+| [Gates](docs/gates.md) | What each check decides |
+| [Verification guide](docs/hardened_harness.md) | Commands and evidence requirements |
+| [Handoff](docs/handoff.md) | What each role receives |
+| [Comparison](docs/comparison.md) | Earlier single-chat comparison protocol |
+| [Roles](docs/roles/) | Responsibilities and access boundaries |
+| [Lessons](docs/lessons.md) | How process lessons are recorded |
+| [Public scope](docs/public-scope.md) | What stays out of public files |
+| [Rules](docs/rules.md) | Standing operating rules |
+| [Judgment checks](docs/judgment_checks.md) | Questions for designers and reviewers |
+| [Changelog](CHANGELOG.md) | Design revisions |
+| [Python implementation](gates/) | Gates, unit tests, planted defects and R parity tests |
