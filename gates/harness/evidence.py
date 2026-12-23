@@ -189,6 +189,8 @@ def integrity(root):
 
 
 def lock(root, stage, by, approval):
+    if kind(stage) == "bot" and by.strip().lower() == "parent":
+        by = "bot"
     locker(stage, by, approval)
     validate_run(root, stage)
     gate, rec = current(root, stage)

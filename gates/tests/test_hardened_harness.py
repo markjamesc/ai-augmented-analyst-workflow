@@ -13,7 +13,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from gates.common import sha256_file
-from gates.harness import evidence
+from gates.harness import catalog, evidence
 from gates.harness.__main__ import main
 from gates.harness.files import read
 
@@ -136,6 +136,29 @@ class Harness(unittest.TestCase):
             self.put("stage4/runners.json", {
                 "track_a": {"cmd": ["python3", "stage4/run_track_a.py"], "results": "a.json"},
                 "track_b": {"cmd": ["Rscript", "stage4/track_b.R"], "results": "b.json"}})
+
+    def test_optional_brief(self):
+        for expected in (self.note.read_bytes(), b""):
+            if not expected:
+                self.root = self.home / "without_brief"
+                self.cli("init", "--db", self.home / "db", "--case-id", "c02")
+            brief = self.root / "input/brief.md"
+            self.assertEqual(brief.read_bytes(), expected)
+            self.assertEqual(brief.stat().st_mode & 0o777, 0o444)
+            self.assertEqual(read(self.root / "run_start.json")["inputs"]["brief.md"], sha256_file(brief))
+
+    def test_bytecode_ignored(self):
+        self.stakeholder(1)
+        before = self.gate(1)["inputs"]
+        directory = self.root / "stage1"
+        (directory / "__pycache__").mkdir()
+        for name in ("__pycache__/notes.md", "module.pyc", "module.pyo"):
+            self.put(f"stage1/{name}", "54.3%")
+        self.assertEqual(list(evidence.files(directory)), [directory / "stage1_decision.md"])
+        self.assertEqual(self.gate(1)["inputs"], before)
+        (directory / "link").symlink_to(self.note)
+        with self.assertRaisesRegex(ValueError, "symlink"):
+            list(evidence.files(directory))
 
     def test_end_to_end(self):
         self.tracks()
@@ -382,6 +405,32 @@ class Harness(unittest.TestCase):
         self.cli("lock", 1, "--by", "OWNER", "--approval", "yes")
         self.assertIn("requires --by bot", self.cli("lock", 3, "--by", "owner", code=2))
 
+    def test_parent_lock_alias(self):
+        self.stakeholder(1)
+        self.gate(1)
+        self.assertIn("requires --by owner", self.cli("lock", 1, "--by", "parent", "--approval", "yes", code=2))
+        self.review(self.design())
+        self.gate(3)
+        self.cli("lock", 3, "--by", " Parent ")
+        self.assertEqual(read(self.root / "stage3/lock.json")["by"], "bot")
+        self.cli("verify", 3)
+
+    def test_parent_lock_track_parity(self):
+        self.tracks()
+        self.gate(4)
+        self.cli("lock", 4, "--by", "parent")
+        self.assertEqual(read(self.root / "stage4/lock.json")["by"], "bot")
+        self.cli("verify", 4)
+
+    def test_identifiers_and_counts(self):
+        self.stakeholder(1)
+        self.put("stage1/notes.md", "Check stage1_round, and record sample_case_01 in stage2_question_v2.md.")
+        self.gate(1)
+        for body in ("32 rows", ", 5 records", "5, records", "1,234 records", "54.3%", "About 12k rows"):
+            with self.subTest(body=body), self.fork_run():
+                self.put("stage1/other.md", body)
+                self.assertIn("possible live statistic", str(self.gate(1, 1)))
+
     def test_all_disclosures(self):
         self.framing()
         self.put("stage2/parameters.txt", "PARAM threshold 88%")
@@ -438,6 +487,8 @@ class Harness(unittest.TestCase):
             with self.subTest(family=family), self.fork_run():
                 self.put(f"stage1/{family}_v2.md", "Use 90%.")
                 self.put(f"stage1/{family}_v3.md", "Correction recorded.")
+                self.gate(1)
+                self.put(f"stage1/{family}_v4.md", "Use 90%.")
                 self.assertIn("90%", str(self.gate(1, 1)))
                 self.put("logs/stakeholder/stage1_v2.md", "PARAM threshold 90%")
                 self.close(1)
@@ -622,6 +673,17 @@ res = {f['id']: f['expected'] for f in data['fixtures']}
             with self.subTest(word=word), self.fork_run():
                 self.put("logs/stakeholder/stage1_v2.md", f"PARAM {word}_win_rate 54.3%")
                 self.assertIn("result PARAM", str(self.gate(1, 1)))
+
+    def test_superseded_markdown(self):
+        subjects = self.design()
+        self.put("stage3/stage3_claude_review.md", "Use 90%.")
+        self.review(subjects, n=2)
+        self.gate(3)
+        self.put("stage3/notes_v9.MD", "Use 90%.")
+        empty = self.put("stage3/notes_v10.md", "")
+        bodies = dict(catalog.prose(self.root, 3, json.dumps(catalog.catalog(self.root), sort_keys=True)))
+        self.assertEqual(bodies[empty], "")
+        self.assertNotIn(self.root / "stage3/notes_v9.MD", bodies)
 
     def test_stage_three_disclosures(self):
         subjects = self.design()

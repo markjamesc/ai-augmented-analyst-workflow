@@ -56,6 +56,49 @@ Stage 2: ground each concept in the records that instantiate it. Stage 3: compre
 
 Details: [docs/stages.md](docs/stages.md) and [docs/explainer.md](docs/explainer.md).
 
+## Workflow Diagrams
+
+The slimmed harness checks each stage before it can be locked. The diagrams show who locks each stage and which tasks require independent work.
+
+### Five-Stage Grounded Pipeline
+
+```mermaid
+flowchart TD
+    S1["Stage 1: Decision"] --> C1["Stakeholder confirms or corrects"] --> G1["Gate 1"] --> L1["Owner Lock"]
+    L1 --> S2["Stage 2: Schema Catalog and Question"]
+    S2 --> C2["Stakeholder confirms or corrects"] --> G2["Gate 2"] --> L2["Owner Lock"]
+    L2 --> S3["Stage 3: Design and Synthetic Fixtures"]
+    S3 --> R3["Independent Claude Code Review"] --> G3["Gate 3"] --> L3["Bot Self-Lock"]
+    L3 --> S4["Stage 4: Dual-Track Execution"]
+    S4 --> A["Track A: SQLite SQL"]
+    S4 --> B["Track B: Independent Codex CLI (Tidyverse R)"]
+    A --> G4["Gate 4: 0-diff Parity"]
+    B --> G4
+    G4 --> L4["Bot Self-Lock"] --> S5["Stage 5: Grounded Conclusion and Submission"]
+    S5 --> R5["Independent Claude Code Critique"] --> G5["Gate 5"] --> L5["Owner Lock"]
+    L5 -.-> P["Post-Lock: Optional Publisher (Excel/Shiny/Canva/PDF)"]
+```
+
+### Role Separation & Independence
+
+```mermaid
+flowchart LR
+    subgraph Run["During the run"]
+        Parent["Parent Orchestrator"] --> Stakeholder["Stakeholder (Stages 1-2)"]
+        Parent --> Lead["Lead Designer (Stages 1-3, 5)"]
+        Parent --> SQL["SQL Analyst (Stage 4, Track A)"]
+        Parent --> Codex["Codex CLI (Stage 4, independent Track B)"]
+        Parent --> Claude["Claude Code (independent reviews at Stages 3 and 5)"]
+        Parent --> Coordinator["Coordinator"] --> Gates["Gate Runner (mechanical gates at each stage end)"]
+    end
+    subgraph Outside["Outside the run"]
+        Maintenance["Repository Maintainer"]
+        Publisher["Publisher (optional, after final lock)"]
+    end
+    Maintenance -.->|Workflow updates| Parent
+    Parent -.->|Locked submission| Publisher
+```
+
 ## Approved post-benchmark changes built into this design
 
 These are design requirements for this draft. Items 1, 8 and 9 have Python gate code; the rest are process rules in the documents.

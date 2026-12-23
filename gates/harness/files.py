@@ -104,6 +104,9 @@ def newest(paths):
 
 def files(directory):
     for p in sorted(directory.rglob("*")):
+        # Ignore Python bytecode caches, judged relative to the scanned directory.
+        if "__pycache__" in p.relative_to(directory).parts[:-1] or p.suffix in (".pyc", ".pyo"):
+            continue
         require(not p.is_symlink(), f"symlink in run: {p}")
         if p.is_file():
             yield p

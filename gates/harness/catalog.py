@@ -5,7 +5,7 @@ import sqlite3
 from contextlib import closing
 
 from gates.common import sha256_file
-from .files import base, capture_metadata, files, latest, newest, next_path, read, require, save, versions
+from .files import base, capture_metadata, files, latest, newest, next_path, read, require, save, version, versions
 
 
 def catalog(root):
@@ -54,13 +54,15 @@ third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth
 thirteenth fourteenth fifteenth sixteenth seventeenth eighteenth nineteenth twentieth hundredth""".split())
 PARAM = re.compile(r"PARAM\s+([A-Za-z_]\w*)\s+(\S+)")
 # Also catch count tables and row counts using incidental schema numbers (e.g. 0).
-STAT = re.compile(r"\b[\d,]+\s+(?:\w+\s+)?(?:rows?|picks?|records?|duplicates?|nulls?|observations?)\b"
+STAT = re.compile(r"\b(?=[\d,]*\d)[\d,]+\s+(?:\w+\s+)?(?:rows?|picks?|records?|duplicates?|nulls?|observations?)\b"
                   r"|(?:^|[|,])\s*(?:count|frequency|n)\s*(?:[|,]|$)", re.I)
 
 
 def quantities(text):
     for match in TOKEN.finditer(text.casefold()):
         token = match[0]
+        if re.fullmatch(r"[a-z0-9_]+", token) and "_" in token and any(c.isalpha() for c in token):
+            continue
         if any(c.isdigit() for c in token) or token.lstrip("+-").rstrip("s") in WORDS:
             yield token
 
@@ -70,10 +72,22 @@ WORKFLOW = re.compile(r"\bstage\s+(?:[1-5]|one|two|three|four|five)\b|\bthird-pa
 DESIGN_TOKEN = re.compile(r"\b[0-9a-f]{64}\b|\bstage4/[\w./-]+\.(?:py|sql|r|sh)\b", re.I)
 
 
+def prose_files(directory):
+    paths = list(files(directory))
+    latest_md = {}
+    for path in paths:
+        if path.suffix.lower() == ".md":
+            family = base(path).with_suffix(".md")
+            latest_md[family] = max(version(path), latest_md.get(family, 0))
+    for path in paths:
+        if path.suffix.lower() != ".md" or version(path) == latest_md[base(path).with_suffix(".md")]:
+            yield path
+
+
 def prose(root, stage, expected):
     for n in range(1, min(stage, 3) + 1):
         directory = root / f"stage{n}"
-        for path in files(directory):
+        for path in prose_files(directory):
             family = base(path)
             if family == directory / "lock.json":
                 # integrity() binds every lock version to a PASS. Only approval is free text.
@@ -97,7 +111,7 @@ def prose(root, stage, expected):
             evidence.update(path.with_suffix(ext) for ext in (".stdout", ".stderr", ".prompt", ".strace"))
         else:
             yield path, str(data)
-    for path in files(logs):
+    for path in prose_files(logs):
         if path.suffix.lower() != ".json" and path not in evidence:
             yield path, path.read_text()
 

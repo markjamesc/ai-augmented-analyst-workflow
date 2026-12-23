@@ -30,8 +30,11 @@ def init(root, args):
     hashes = {}
     for name, source in (("brief.md", args.brief), ("data.sqlite", args.db)):
         dest = root / "input" / name
-        with source.open("rb") as src, dest.open("xb") as out:
-            shutil.copyfileobj(src, out)
+        if source is None:
+            dest.touch(exist_ok=False)
+        else:
+            with source.open("rb") as src, dest.open("xb") as out:
+                shutil.copyfileobj(src, out)
         dest.chmod(0o444)
         hashes[name] = sha256_file(dest)
     now = time.time_ns()
@@ -128,8 +131,8 @@ def parser():
         if name == "init":
             p.add_argument("--complexity-mode", choices=("standard", "complex"), default="standard")
             p.add_argument("--case-id", required=True)
-            for option in ("--brief", "--db"):
-                p.add_argument(option, type=Path, required=True)
+            p.add_argument("--brief", type=Path)
+            p.add_argument("--db", type=Path, required=True)
         if name in ("gate", "verify", "lock", "stakeholder"):
             p.add_argument("stage", type=int, choices=(1, 2) if name == "stakeholder" else range(1, 6))
         if name in ("gate", "verify"):
