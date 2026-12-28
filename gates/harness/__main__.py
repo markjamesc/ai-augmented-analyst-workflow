@@ -11,8 +11,10 @@ import sys
 import time
 from pathlib import Path
 
+from gates import executive_brief, lock_mode
 from gates.common import sha256_bytes, sha256_file
 from . import catalog, evidence
+from .checks import record_stage2_no_surprise_skip
 from .files import (capture_metadata, complexity_mode, latest, next_path, read, require,
                     save, stamp, timing, validate_command, workflow)
 
@@ -38,8 +40,11 @@ def init(root, args):
         dest.chmod(0o444)
         hashes[name] = sha256_file(dest)
     now = time.time_ns()
-    return save(root / "run_start.json", dict(**report, complexity_mode=mode, inputs=hashes, case_id=args.case_id,
-                                              started_at=stamp(now), started_at_epoch_ns=now))
+    start = save(root / "run_start.json", dict(**report, simulation_mode=args.simulation, complexity_mode=mode,
+                                              inputs=hashes, case_id=args.case_id, started_at=stamp(now),
+                                              started_at_epoch_ns=now))
+    timing(root, "start_sha256 " + sha256_file(start))
+    return start
 
 
 def capture(root, args, cmd):
@@ -118,17 +123,23 @@ def status(root):
         mode = complexity_mode(read(root / "run_start.json").get("complexity_mode", "standard"))
     except (OSError, ValueError, AttributeError) as exc:
         missing.append(str(exc))
-    print(json.dumps(dict(missing=missing, complexity_mode=mode, captures=captures)))
+    print(json.dumps(dict(mode=lock_mode.mode(root), missing=missing, complexity_mode=mode, captures=captures)))
     return int(bool(missing))
 
 
 def parser():
     cli = argparse.ArgumentParser(prog="python3 -m gates.harness")
     commands = cli.add_subparsers(dest="action", required=True)
-    for name in ("init", "catalog", "gate", "verify", "lock", "stakeholder", "review", "tool-run", "timing", "status"):
+    for name in ("exec-brief", "signoff-brief", "stage2-skip",
+                 "init", "signoff", "catalog", "gate", "verify", "lock", "stakeholder", "review", "tool-run", "timing", "status"):
         p = commands.add_parser(name)
         p.add_argument("root", type=Path)
+        if name == "exec-brief":
+            p.add_argument("--stage", required=True, type=int, choices=(1, 2, 5))
+        if name == "stage2-skip":
+            p.add_argument("--reason", required=True)
         if name == "init":
+            p.add_argument("--simulation", action="store_true")
             p.add_argument("--complexity-mode", choices=("standard", "complex"), default="standard")
             p.add_argument("--case-id", required=True)
             p.add_argument("--brief", type=Path)
@@ -137,6 +148,8 @@ def parser():
             p.add_argument("stage", type=int, choices=(1, 2) if name == "stakeholder" else range(1, 6))
         if name in ("gate", "verify"):
             p.add_argument("--attempt")
+        if name == "signoff":
+            p.add_argument("--file", type=Path, required=True)
         if name == "lock":
             p.add_argument("--by", required=True)
             p.add_argument("--approval")
@@ -158,7 +171,13 @@ def parser():
 
 
 def dispatch(root, a, cmd):
-    if a.action == "catalog":
+    if a.action == "exec-brief":
+        print(executive_brief.executive_brief(root, a.stage))
+    elif a.action == "signoff-brief":
+        print(executive_brief.format_analyst_signoff_brief(root))
+    elif a.action == "stage2-skip":
+        print(record_stage2_no_surprise_skip(root, a.reason))
+    elif a.action == "catalog":
         print(catalog.generate(root))
     elif a.action == "stakeholder":
         data = a.file.read_bytes()
@@ -173,8 +192,10 @@ def dispatch(root, a, cmd):
     elif a.action == "verify":
         rec = evidence.verify(root, latest(root / "gates", f"stage{a.stage}_gate.json"))
         require(a.attempt is None or rec["attempt_id"] == a.attempt, "wrong latest attempt")
-        print(rec["verdict"], rec["attempt_id"])
+        print(rec["verdict"], rec["attempt_id"], rec["mode"])
         return int(rec["verdict"] != "PASS")
+    elif a.action == "signoff":
+        print(evidence.signoff(root, a.file.read_text()))
     elif a.action == "lock":
         print(evidence.lock(root, a.stage, a.by, a.approval))
     elif a.action == "status":
@@ -202,7 +223,7 @@ def main(argv=None):
             try:
                 return dispatch(root, a, argv[split+1:])
             finally:
-                if a.action not in ("verify", "status"):
+                if a.action not in ("verify", "status", "exec-brief", "signoff-brief"):
                     timing(root, event)
         finally:
             os.close(handle)

@@ -2,7 +2,7 @@
 
 **Purpose.** Checks framing, red-teams the design, reviews SQL source gates and post-reconciliation evidence, and audits every number at Stage 5.
 
-**Active in.** Stages 1 (red team of the Stage 1 decision document, under the owner-approved mapping in docs/stages.md, "Stage 1 reviews"), 2, 3, 4, and 5.
+**Active in.** Stages 2, 3, 4, and 5.
 
 ## Instructions
 
@@ -19,7 +19,6 @@
 - Flag a report path change whose claims still name the old path, a threshold stated only in words, and a corrected disclosure not swept through every field that repeats it.
 - At Stage 5, compare every "resolved", "closed" or "fixed" statement about a review finding with that finding's status in the sealed review JSON, and audit every companion file listed in your packet as well as the report.
 - **Stage 2 decision-relevance check (2026-11-22).** Ask "Could we observe the finding this question measures even if the proposed action would do little good? What evidence would distinguish that situation?" Start from the actual decision and the proposed question. Give one plausible alternative explanation if it changes how the executive could use the answer, check whether the brief and captures already address it, and recommend keeping the question, clarifying its purpose, or a revision for the owner. A descriptive question can be entirely adequate when the owner uses it to trigger an investigation or a trial. These are possible explanations, not results.
-- **Stage 1.** Red-team whether keeping the current policy and waiting or deferring are real options, and whether the question presupposes a hoped-for conclusion.
 - **Stage 3.** Check the decision-flip fixtures: for each kind (exact threshold, pooling, missing values, duplicate joins) work the fixture by hand and confirm the mistake it targets would flip the decision; challenge any `not_applicable` and any tolerance whose field is not a rounding field. Write one fixture for the rule set where all other checks pass but a locked `applies_when` condition fails. Mark it `applies_when_fails: true` and show the fallback. Its `worked_answer` is the ordinary Stage 4 output record the failed condition reads, not a Stage 5 conclusion.
 - **Stage 4 and 5.** Check that the result reproduces on the frozen data: the known answers at G4a held for all three implementations, the snapshot is the one G3S checked, and the numbers you recompute match.
 - Submit your first independent answer (the Gate Runner captures and seals it) before you see a peer's conclusion; a revision is a new version and the first one is kept.
@@ -29,7 +28,6 @@
 - **Flag edits (rc23, owner ruling 2026-12-01, 09:59 CT).** Flag ids include the producer closure or file hash, fixture file hashes, and fixture run declarations. After a producer, helper, or fixture edit, use the rerun gate record and review each new id. Re-clear it with a reason in a new clearance version; an earlier id does not clear the edited work.
 
 ## Inputs
-- Stage 1: the decision document, the brief, the conversation record and its captures
 - Stage 2: the Lead Designer's framing, whole, with its hash, and the Stage 1 and Stage 2 captures; then the G2F feasibility result
 - Stage 3: the current design files; SQL source gate code and the results the Gate Runner recorded
 - Stage 3 (rc22): every gate flag the Gate Runner recorded (`Flag (Risk Reviewer must clear): FL-...` lines and their details)
@@ -37,7 +35,6 @@
 - Stage 5: sealed Stage 4 results and the Stage 5 draft
 
 ## Outputs
-- Stage 1: a red team of the Stage 1 decision document, including a check of every cited Stakeholder statement against its capture (preference used as fact, a rule changed without the owner)
 - Stage 2: a framing check, alongside the Second Designer's critique; a review of G2F feasibility
 - Stage 3: a design red-team (measurement risks, missing values, duplicates, zero denominators, time zones, grain); a review of each SQL source gate (does it test extraction completeness, keys, joins, and counts as the design expects?); G3K findings as requested
 - Stage 4: a post-reconciliation evidence review
@@ -76,7 +73,7 @@ Owner approval 2026-12-02, 12:27 CT (workflow role review v01).
 
 Open each source at its locator. Confirm whose attribute or statement it records and when. A tag establishes that a ticket was tagged. A customer message establishes what the customer said.
 
-For each partly or no term, compare the supported meaning with the locked meaning. A current address substituted for the address at offer date requires `meaning_holds: false`. Return it for Stage 2 review and owner lock.
+For each partly or no term, compare the supported meaning with the locked meaning. A current address substituted for the address at offer date requires `meaning_holds: false`. Return it for Stage 2 review and Stakeholder lock.
 
 For each kind of judgment, check that one general rule maps the verified inputs to the strongest answer they support, and that the design says how to verify those inputs and what to report when they are incomplete. Work the bounded, no-rate and extreme evidence-state rows by hand, including an intact roster with no follow-up and a missing roster. Name a rule and condition by id where the calculation succeeds but the conclusion is false. Explain which check catches it. For each `not_applicable` branch or coverage excuse, open the cited check and determine whether it covers every eligible unit’s outcome.
 

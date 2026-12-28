@@ -29,6 +29,7 @@ import sys
 import tempfile
 
 from gates import reconcile
+from gates import lock_mode
 from gates.common import FAIL, PASS, load_json_strict, now_utc, ref_current, ref_of, safe_rel, text, write_once
 
 CURRENT = "artifacts/stage3/lockprecheck.json"
@@ -145,7 +146,7 @@ def fixture_exercise(root):
         and any(c["gate"] == "G4a" and c["check"].endswith("matches worked answer") for c in counted) \
         and any(c["gate"] == "G4b" and c["check"].endswith("exact match") for c in counted)
     dedup = list({(r["path"], r["sha256"]): r for r in inputs if isinstance(r, dict) and r.get("path")}.values())
-    return {"tool": "lockprecheck", "result": PASS if ok else FAIL, "checked_at_utc": now_utc(), "inputs": dedup,
+    return {"mode": lock_mode.mode(root), "tool": "lockprecheck", "result": PASS if ok else FAIL, "checked_at_utc": now_utc(), "inputs": dedup,
             "problems": problems, "checks": checks,
             "failing": problems + [f"{c['gate']}: {c['check']}" for c in counted if c["result"] != PASS]}
 
@@ -194,6 +195,8 @@ def current_ok(root, ref=None, before=None):
     rec, err = load_json_strict(full) if full and os.path.exists(full) else (None, "missing")
     if err or not isinstance(rec, dict):
         return False, f"no lock precheck record ({rel}: {err}); run python3 -m gates.lockprecheck <root> before any Stage 3 card"
+    if rec.get("mode") != lock_mode.mode(root):
+        return False, "lock precheck mode differs from run start"
     if rec.get("tool") != "lockprecheck" or rec.get("result") != PASS:
         return False, f"lock precheck result {rec.get('result')!r}: {rec.get('failing', [])[:4]}"
     ins = rec.get("inputs")

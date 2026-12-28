@@ -47,7 +47,7 @@ def workflow():
     def git(*args):
         return subprocess.check_output(["git", *args], cwd=REPO, text=True).strip()
 
-    check = subprocess.run(["python3", "-m", "gates.version_check"], cwd=REPO,
+    check = subprocess.run(["python3", "-B", "-m", "gates.version_check"], cwd=REPO,
                            capture_output=True, text=True)
     passed = check.returncode == 0 and check.stdout.startswith("Combined workflow PASS\n")
     return dict(workflow_commit=git("rev-parse", "HEAD"), workflow_branch=git("branch", "--show-current"),
@@ -61,7 +61,7 @@ def ref(root, path):
 
 def runner_files():
     paths = list(Path(__file__).parent.glob("*.py"))
-    paths.extend(REPO / "gates" / name for name in ("attempt.py", "common.py", "version_check.py"))
+    paths.extend(REPO / "gates" / name for name in ("attempt.py", "common.py", "version_check.py", "stage1_advisor.py", "lock_mode.py", "stakeholder.py"))
     return [ref(REPO, p) for p in sorted(paths)]
 
 

@@ -149,7 +149,7 @@ class RepairRound1(unittest.TestCase):
         F.wt(r, "stage5-decision.md", F.DELIVERABLES["stage5-decision.md"] + "Added after G5.\n")
         rec6 = run_gate("G6", r)
         self.assertEqual(rec6["result"], "FAIL")
-        for name in ("G5 PASS and current", "Owner approved the exact finish package", "R certificate deliverables unchanged"):
+        for name in ("G5 PASS and current", "Stakeholder locked the exact finish package", "R certificate deliverables unchanged"):
             self.assertIn(name, failed(rec6))
         self.assertEqual(run_gate("G5", r)["result"], "FAIL")
 
@@ -191,12 +191,13 @@ class OperationalRoleDocs(unittest.TestCase):
         for f in ("coordinator.md", "gate-runner.md", "database-connector.md"):
             self.assertTrue(os.path.isfile(os.path.join(F.PKG, "docs/roles", f)), f)
         readme = self.read("README.md")
-        for row in ("| Coordinator |", "| Gate Runner |", "| Database Connector |"):
-            self.assertIn(row, readme)
-        parent_row = [l for l in readme.splitlines() if l.startswith("| Parent |")][0]
-        self.assertNotIn("runs gates", parent_row)
-        self.assertNotIn("seals work", parent_row)
-        self.assertIn("Does not run gates", parent_row)
+        self.assertIn("Coordinator, gate runner and database connector", readme)
+        roles = self.read("docs/roles/README.md")
+        for role in ("Coordinator", "Gate Runner", "Database Connector"):
+            self.assertIn(role + " (operational)", roles)
+        parent_row = next(line for line in roles.splitlines() if "Parent (orchestrator)" in line)
+        self.assertIn("Runs no gate and executes no SQL", parent_row)
+        self.assertIn("locks Stages 3 and 4 after checks pass", parent_row)
         gates_md = self.read("docs/gates.md")
         run_by = [l.split("|")[4].strip() for l in gates_md.splitlines() if l.startswith("| G") and l.count("|") >= 7]
         self.assertTrue(run_by and all(r.startswith("Gate Runner") for r in run_by), run_by)
@@ -208,8 +209,7 @@ class OperationalRoleDocs(unittest.TestCase):
         self.assertIn("Gate Runner captures and seals", stages)
         self.assertIn("Coordinator advances only on a PASS for that attempt", stages)
         self.assertNotIn("the parent runs them", stages)
-        # the role table names roles only: the Parent row's second cell is the role, not a bot
-        self.assertEqual(parent_row.split("|")[2].strip(), "Orchestrator")
+
 
 
 if __name__ == "__main__":

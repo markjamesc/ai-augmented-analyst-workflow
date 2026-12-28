@@ -27,6 +27,7 @@ from gates import procedure as P
 from gates import guards, reconcile, repair, sql_select_only
 from gates import stakeholder as SH
 from gates import approval as AP
+from gates import lock_mode, stage1_advisor
 from gates import workflow_gate as WG
 from gates.common import (FAIL, GATE_DIR, PASS, PLACEHOLDER_RE, Gate, ToolError, approval_ok, gate_record_current, gate_record_read, ref_current, ref_of,
                           review_checks, review_cost_checks, safe_rel, sha256_file, text, write_once, TIMESTAMP_RE)
@@ -123,7 +124,8 @@ def stage1_conversation_checks(g, d):
     g.add("Agreed question written up", text(d.get("agreed_question")), "agreed_question: the question the chat settled, in plain words")
     conv = SH.conversation_checks(g, "1")
     ts = SH.source_checks(g, "Decision document", d.get("sources"), [conv] if conv else [], conv.brief_text if conv else "")
-    SH.lock_checks(g, "1", conv, ts)
+    lock = SH.lock_checks(g, "1", conv, ts)
+    stage1_advisor.project_check(g, d, conv, lock or {})
 
 
 # ------------------------------------------------------------------------------------------------ G2 question lock
@@ -151,9 +153,24 @@ def g2(root):
     return g.result()
 
 
+def _threshold_evidence(g, conv, brief):
+    """Trace independent facts and let the validated round settle disputed values."""
+    allowed = SH.numbers(brief, words=True)
+    # Standalone framing can use the brief without a Stage 1 lock.
+    if not conv or not os.path.lexists(os.path.join(g.root, SH.lock_rel("1"))):
+        return allowed, set()
+    decision = g.load(SH.SUBJECT["1"], "Stage 1 decision document") or {}
+    lock = SH.lock_checks(g, "1", conv, []) or {}
+    trace = stage1_advisor.project_check(g, decision, conv, lock)
+    if trace is None:
+        return set(), set()
+    active, discussed = trace
+    return (allowed - discussed) | active, discussed - active
+
+
 def stage2_conversation_checks(g, f):
     """Stage 2 also runs as a captured group chat (owner scope 2026-11-16): the framing cites the brief and the Stage 1
-    or Stage 2 captures, its threshold traces to the brief or an owner-authorised change, and the owner locks it."""
+    or Stage 2 captures, its threshold traces to the brief or validated Stage 1 evidence, and the Stakeholder locks it."""
     c1 = SH.conversation_checks(g, "1")
     c2 = SH.conversation_checks(g, "2")
     convs = [c for c in (c1, c2) if c]
@@ -161,21 +178,19 @@ def stage2_conversation_checks(g, f):
     if c1 and c2:
         g.add("Stage 2 chat: same brief as Stage 1", c1.rec.get("brief") == c2.rec.get("brief"), "brief {path, sha256} equal in both records")
     ts = SH.source_checks(g, "Framing", f.get("sources"), convs, brief)
-    # Slimming review change 1 (probe P5): the brief and owner-authorised quotes are read with spelled numbers, and clock
-    # times are skipped, so a brief that says "ten" traces a threshold of 10. The threshold side is read as written.
+    # Slimming review change 1 (probe P5): the brief and Stakeholder quotes are read with spelled numbers, and clock
+    # times are skipped, so a brief that says "ten" traces a threshold of 10. Thresholds use the same quantity parser.
     # The check itself is kept whole: it caught the wait-trigger numbers placed inside the threshold (practice run
     # 2026-11-23, F5: untraced 15, 25, 5 ...), and that replay must still FAIL.
-    allowed = SH.numbers(brief, words=True)
-    for c in convs:
-        for s in c.statements.values():
-            if s.get("kind") in ("rule_change", "twist") and SH._in(s.get("quote"), c.bodies.get(s.get("capture"))) \
-                    and SH._authorized(c, s):
-                allowed |= SH.numbers(s.get("quote"), words=True)
+    allowed, discarded = _threshold_evidence(g, c1, brief)
+    question = stage1_advisor.leaf_text([f.get("question_sentence"), f.get("analytical_question"), f.get("metric")], keys=True)
+    stale = discarded & stage1_advisor.parameters(question)[0]
+    g.add("Framing question respects Stage 1", not stale, f"discarded Stage 1 values: {sorted(stale)}")
     th = f.get("threshold")
-    th_nums = SH.numbers(json.dumps(th) if not isinstance(th, str) else th)
+    th_nums = stage1_advisor.parameters(stage1_advisor.leaf_text(th, keys=True))[0]
     extra = sorted(th_nums - allowed)
-    g.add("Framing threshold traced to the brief or an owner capture", bool(th_nums) and not extra,
-          "every threshold number is in the brief or in an owner-authorised rule_change/twist statement"
+    g.add("Framing threshold traced to the brief or a Stakeholder capture", bool(th_nums) and not extra,
+          "every threshold number must trace to the brief or active Stage 1 evidence"
           + (f"; untraced: {extra}" if extra else ""))
     SH.lock_checks(g, "2", c2, ts)
     stage2_term_checks(g, f, convs)
@@ -431,7 +446,7 @@ def feasibility_term_binding_checks(g, fr, qs):
     changed = [r.get("term") for r in terms if r.get("meaning_holds") is False]
     g.add("Partly or no terms state whether the meaning holds", not missing, f"set boolean meaning_holds for {missing}")
     g.add("Meaning unchanged by feasibility", not changed,
-          f"meaning_holds false for {changed}: return to Stage 2: revise the framing, repeat both reviews and the owner lock, then rerun G2F")
+          f"meaning_holds false for {changed}: return to Stage 2: revise the framing, repeat both reviews and the Stakeholder lock, then rerun G2F")
 
 
 # ------------------------------------------------------------------------------------------------ G2F feasibility
@@ -1628,7 +1643,7 @@ def g5(root):
     stale_nested_ref_checks(g, root, "finish")
     finish_order_checks(g, root, c, ap5 or {}, comps)
     _use_capture(g, ap5)
-    AP.owner_approval_checks(g, root, ap5 or {}, "5", "Owner finish approval")
+    AP.owner_approval_checks(g, root, ap5 or {}, "5", "Stakeholder finish lock")
     subj = [CLAIMS] + [pth for pth in dpaths if text(pth)] + comps
     review_checks(g, S5_REVIEWS[0], "second_designer", subj, "Second Designer inference")
     review_checks(g, S5_REVIEWS[1], "risk_reviewer", subj, "Risk Reviewer numbers")
@@ -1657,7 +1672,7 @@ def finish_completed_at(root):
 
 
 def exact_approval_ok(root, c, ap, comps=()):
-    """The owner's finish approval covers the exact current claims ledger, deliverables and companions."""
+    """The Stakeholder's finish lock covers the exact current claims ledger, deliverables and companions."""
     cdl = {d.get("path"): str(d.get("sha256")).lower() for d in (c or {}).get("deliverables", []) if isinstance(d, dict)}
     adl = {d.get("path"): str(d.get("sha256")).lower() for d in ap.get("deliverables", []) if isinstance(d, dict)} \
         if isinstance(ap.get("deliverables"), list) else {}
@@ -1668,14 +1683,14 @@ def exact_approval_ok(root, c, ap, comps=()):
 
 
 def finish_order_checks(g, root, c, ap, comps):
-    """Repair round 2: G5 enforces the documented finish order up to itself: the owner approves the exact finish package,
+    """Repair round 2: G5 enforces the documented finish order up to itself: the Stakeholder locks the exact finish package,
     then the R procedure gate completes the finish step, then G5 runs (G6 checks the rest)."""
-    g.add("Owner approved the exact finish package before G5", exact_approval_ok(root, c, ap, comps),
-          "stage5_owner_approval.json claims_sha256 and deliverables equal the current claims ledger and files")
+    g.add("Stakeholder locked the exact finish package before G5", exact_approval_ok(root, c, ap, comps),
+          "stage5_stakeholder_lock.json claims_sha256 and deliverables equal the current claims ledger and files")
     # run_state is read, not recorded as a G5 input: R finalization updates it after G5 by design (G6 records it)
     done, appr = finish_completed_at(root), _ts(ap.get("approval_timestamp"))
     now = datetime.datetime.now(datetime.timezone.utc)
-    g.add("R finish step completed after the owner approval", done is not None and appr is not None and appr <= done,
+    g.add("R finish step completed after the Stakeholder lock", done is not None and appr is not None and appr <= done,
           f"run_state completed_steps.finish.completed_at_utc {done} must exist and not precede approval_timestamp {appr}")
     g.add("R finish step completed before G5", done is not None and done <= now,
           f"run_state completed_steps.finish.completed_at_utc {done} must not be later than this G5 run ({now:%Y-%m-%dT%H:%M:%SZ})")
@@ -1947,7 +1962,7 @@ COMPANION_IN_APPROVAL = re.compile(r"\bcompanion\s+(?:file\s+)?(\S+?)\s+sha256[ 
 
 def declared_companions(c, approval):
     """Companion files of the finish package (case02 change A5): `companions: [{path, sha256}]` in the claims ledger or the
-    owner finish approval, or a `companion <path> sha256 <hash>` phrase in the approval text. Returns {path: sha256}."""
+    Stakeholder finish lock, or a `companion <path> sha256 <hash>` phrase in the approval text. Returns {path: sha256}."""
     out = {}
     for src in (c, approval):
         cs = src.get("companions") if isinstance(src, dict) else None
@@ -2129,7 +2144,7 @@ CHAIN = ("G0",) + LOWER + ("G4d", "G5")
 DEPS = {"G2": ("G1",), "G2F": ("G2",), "G3S": ("G2F",), "G3K": ("G2F",), "G3": ("G3S", "G3K"), "G4a": ("G3",), "G4b": ("G4a",),
         "G4c": ("G4b",), "G4d": ("G4c",), "G5": ("G4d",)}
 R_CERT = "artifacts/final_certificate.json"
-FINISH_APPROVAL = "artifacts/stage5_owner_approval.json"
+FINISH_APPROVAL = "artifacts/stage5_stakeholder_lock.json"
 R_STEPS = ("start", "framing", "design", "execution", "finish")
 
 
@@ -2168,10 +2183,10 @@ def g6(root):
     g.add("All stages in order", len(recs) == len(CHAIN) and not late,
           "each gate ran after the gates it depends on" + (f"; out of order: {late}" if late else ""))
     repair.cap_checks(g)
-    # owner approval of the exact finish package
+    # Stakeholder lock of the exact finish package
     c = _plain(CLAIMS, g)
     g.use(CLAIMS)
-    ap = g.load(FINISH_APPROVAL, "Owner finish approval") or {}
+    ap = g.load(FINISH_APPROVAL, "Stakeholder finish lock") or {}
     cdl = {d.get("path"): str(d.get("sha256")).lower() for d in (c or {}).get("deliverables", []) if isinstance(d, dict)}
     adl = {d.get("path"): str(d.get("sha256")).lower() for d in ap.get("deliverables", []) if isinstance(d, dict)} \
         if isinstance(ap.get("deliverables"), list) else {}
@@ -2179,24 +2194,24 @@ def g6(root):
     for pth in comps:
         g.use(pth)
     cur_claims = ref_of(root, CLAIMS)["sha256"]
-    g.add("Owner approved the exact finish package", approval_ok(ap) and cur_claims is not None
+    g.add("Stakeholder locked the exact finish package", approval_ok(ap) and cur_claims is not None
           and str(ap.get("claims_sha256", "")).lower() == cur_claims and bool(adl) and adl == cdl
           and all(ref_current(root, {"path": k, "sha256": v}) for k, v in adl.items()),
-          "stage5_owner_approval.json claims_sha256 and deliverables must equal the current claims ledger and files")
+          "stage5_stakeholder_lock.json claims_sha256 and deliverables must equal the current claims ledger and files")
     _use_capture(g, ap)
-    AP.owner_approval_checks(g, root, ap, "5", "Owner finish approval")
+    AP.owner_approval_checks(g, root, ap, "5", "Stakeholder finish lock")
     # R Procedure Gate certificate, and every hash it recorded still current
     cert = g.load(R_CERT, "R final certificate") or {}
     g.add("R certificate PASS", cert.get("result") == PASS and cert.get("certified") is True
           and cert.get("certificate") == "five_stage_procedure_certificate", "R `finalize` must have certified the run")
-    # Repair round 2: the documented finish order, from the recorded times: owner approval of the exact package, then R
+    # Repair round 2: the documented finish order, from the recorded times: Stakeholder lock of the exact package, then R
     # finish completion, then G5, then R finalization (the certificate), then this G6.
-    seq = [("owner approval", _ts(ap.get("approval_timestamp"))), ("R finish completion", finish_completed_at(root)),
+    seq = [("Stakeholder lock", _ts(ap.get("approval_timestamp"))), ("R finish completion", finish_completed_at(root)),
            ("G5", _ts(recs.get("G5", {}).get("checked_at_utc"))), ("R finalization", _ts(cert.get("certified_at_utc")))]
     g.use(RUN_STATE)
     bad = [f"{a} {ta} after {b} {tb}" for (a, ta), (b, tb) in zip(seq, seq[1:]) if ta is None or tb is None or ta > tb]
     g.add("Finish steps in the documented order", not bad,
-          "owner approval <= R finish completion <= G5 <= R finalization (recorded times)" + (f"; {bad[:3]}" if bad else ""))
+          "Stakeholder lock <= R finish completion <= G5 <= R finalization (recorded times)" + (f"; {bad[:3]}" if bad else ""))
     cs = cert.get("completed_steps") if isinstance(cert.get("completed_steps"), list) else []
     got = [s.get("id") for s in cs if isinstance(s, dict)]
     stale = [s.get("id") for s in cs if not (isinstance(s, dict) and ref_current(root, {"path": s.get("artifact_path"), "sha256": s.get("artifact_sha256")}))]
@@ -2219,8 +2234,8 @@ def g6(root):
     fc = st.get("final_certificate") if isinstance(st.get("final_certificate"), dict) else {}
     g.add("R run state certified this certificate", st.get("status") == "CERTIFIED" and fc.get("path") == R_CERT
           and fc.get("sha256") == ref_of(root, R_CERT)["sha256"], "run_state status CERTIFIED and final_certificate hash current")
-    g.extra["certificate"] = {"certificate": "grok_five_stage_gate_certificate", "gates": refs, "r_certificate": ref_of(root, R_CERT),
-                              "claims": ref_of(root, CLAIMS), "owner_finish_approval": ref_of(root, FINISH_APPROVAL),
+    g.extra["certificate"] = {"mode": lock_mode.mode(root), "certificate": "grok_five_stage_gate_certificate", "gates": refs, "r_certificate": ref_of(root, R_CERT),
+                              "claims": ref_of(root, CLAIMS), "stakeholder_finish_lock": ref_of(root, FINISH_APPROVAL),
                               "note": "Recorded gate checks and approvals; not a proof of correctness or AI independence."}
     return g.result()
 

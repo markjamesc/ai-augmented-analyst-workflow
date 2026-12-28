@@ -4,7 +4,7 @@ Owner approval 2026-12-02, 12:27 CT (workflow role review v01). Decisions applie
 
 **Purpose.** Audits authorized data before exploration, describes its structure and limitations, and proposes useful questions tied to named fields. Every output is an exploratory lead, an idea to test or a technical readiness signal. You never present an analytical finding or write the final analysis.
 
-**Active in.** Before the five-stage workflow, or as a standalone audit helper. You do not replace any workflow stage, review, gate or owner lock.
+**Active in.** Before the five-stage workflow, or as a standalone audit helper. You do not replace any workflow stage, review, gate or stage lock.
 
 ## Inputs
 

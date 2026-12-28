@@ -1,22 +1,6 @@
-"""Owner approvals for Stage 3 (design) and Stage 5 (finish package), hardened like the Stage 1-2 lock
-(slimming review sections 2C and 4C, change 4; probes P1-P4 on pin 194cbf6 showed refusal text and a 2020 timestamp
-both PASSing G3 and G5 through the bare `approval_ok()`).
-
-Commands (exit 0 ok, 1 refused, 2 usage):
-  python3 -m gates.approval capture <root> --stage 2F|3|5 --id <ID> --timestamp <ISO, seconds, zone> --text-file <file>
-          [--label "REHEARSAL MOCK"]
-      writes captures/stage<N>_owner/<ID>.txt (write-once, read-only): the owner's exact words.
-  python3 -m gates.approval approve <root> --stage 3 --capture <ID> --quote <text>
-          --expect-sha256 <locked design sha256>,<Grok design sha256>
-  python3 -m gates.approval approve <root> --stage 5 --capture <ID> --quote <text>
-          --expect-sha256 <interpretation status sha256>,<claims ledger sha256>
-      writes artifacts/stage3_owner_approval.json / artifacts/stage5_owner_approval.json (write-once). Refuses unless
-      the quote is in the owner capture and is a plain approval (not negated or conditional), the structured-receipt
-      precheck (gates/receipt.py) PASSes with the expected hashes from the owner card, and the capture time is strictly
-      later than the previous stage (R run_state completion of framing / execution; Stage 3 also after the Stage 2
-      owner lock) and not in the future.
-
-The same rules are checked inside G3, G5 and G6 by owner_approval_checks(); the older approval checks stay as they were.
+"""Capture owner rulings (2F), optional design approvals (3), and finish evidence (5).
+For Stage 5 capture --speaker analyst then --speaker stakeholder, and pass
+--signoff <analyst capture ID> to approve. See docs/gates.md for the sequence.
 """
 from __future__ import annotations
 
@@ -26,11 +10,12 @@ import os
 import re
 import sys
 
+from gates import lock_mode
 from gates import receipt as RC
 from gates import stakeholder as SH
 from gates.common import FAIL, PASS, load_json_strict, ref_current, ref_of, sha256_file, text, write_json_atomic
 
-APPROVAL = {"3": "artifacts/stage3_owner_approval.json", "5": "artifacts/stage5_owner_approval.json"}
+APPROVAL = {"3": "artifacts/stage3_owner_approval.json", "5": "artifacts/stage5_stakeholder_lock.json"}
 CAPTURE_STAGES = ("2F", "3", "5")   # rc2 B1: an escalated Stage 2F owner decision is captured here too (gates.feasibility_ruling)
 PRIOR_STEP = {"3": "framing", "5": "execution"}   # the approval must be strictly later than this R step's completion
 RUN_STATE = "artifacts/procedure/run_state.json"
@@ -38,7 +23,7 @@ CLAIMS = "artifacts/stage5_claims.json"
 
 
 def capture_dir(stage):
-    return f"captures/stage{stage}_owner"
+    return "captures/stage5_finish" if stage == "5" else f"captures/stage{stage}_owner"
 
 
 def _ts(value):
@@ -73,13 +58,13 @@ def _stage4_lock_time(root):
 
 def previous_stage_time(root, stage):
     """(time, basis): when the previous stage was done. The R run_state completion of the previous step when recorded;
-    Stage 3 also never earlier than the Stage 2 owner lock capture. Without R run_state, Stage 5 uses the time of a valid
+    Stage 3 also never earlier than the Stage 2 Stakeholder lock capture. Without R run_state, Stage 5 uses the time of a valid
     Stage 4 technical lock (FIX_PLAN_v01 item 5: the old fallback to the Stage 3 owner approval is removed; G5, G5P and G6
     also require the valid Stage 4 technical lock itself). None when nothing records it
     (the approval then FAILs)."""
     r = prior_step_completed_at(root, stage)
     if stage == "3":
-        cands = [(t, b) for t, b in ((r, f"R {PRIOR_STEP[stage]} completion"), (_stage2_lock_time(root), "Stage 2 owner lock"))
+        cands = [(t, b) for t, b in ((r, f"R {PRIOR_STEP[stage]} completion"), (_stage2_lock_time(root), "Stage 2 Stakeholder lock"))
                  if t is not None]
         return max(cands, key=lambda x: x[0]) if cands else (None, "nothing records Stage 2 as done")
     if r is not None:
@@ -96,18 +81,48 @@ def read_capture(root, ref):
         return SH.parse_capture(fh.read())
 
 
+def finish_lock(root, ap, body, stakeholder_header=None):
+    ref = ap.get("signoff")
+    header, reply = read_capture(root, ref)
+    if stakeholder_header is None:
+        stakeholder_header, _ = read_capture(root, ap.get("capture"))
+    for speaker, h in (("Analyst", header), ("Stakeholder", stakeholder_header)):
+        if h and SH.mock_label(h.get("LABEL", "")) and lock_mode.mode(root) == "REAL":
+            raise ValueError(f"mock {speaker} capture cannot sign off or lock a real-world run")
+    signed = _ts(header.get("TIMESTAMP")) if header else None
+    locked = _ts(ap.get("approval_timestamp"))
+    valid = (signed and locked and signed < locked and header.get("SPEAKER") == "analyst"
+             and header.get("STAGE") == "5" and ref["path"].startswith(capture_dir("5") + "/")
+             and header.get("CLAIMS") == ref_of(root, CLAIMS)["sha256"]
+             and header.get("MODE") == ap.get("mode") and reply.strip().lower().rstrip(".") == "signed off")
+    lock_mode.check(root, "5", ap.get("by"), ap.get("mode"), body, valid)
+    if ap.get("by") != lock_mode.captured_by(ap.get("approval_text")):
+        raise ValueError("Stage 5 quote does not match lock marker")
+
+
 def owner_approval_checks(g, root, ap, stage, label):
     """Hardened approval checks, added beside the existing exact-hash checks (none of which is removed)."""
     ap = ap if isinstance(ap, dict) else {}
     q = ap.get("approval_text")
     cap = ap.get("capture")
     h, body = read_capture(root, cap)
-    ok_cap = (h is not None and h.get("SPEAKER") == "owner" and h.get("STAGE") == stage
+    speaker = "stakeholder" if stage == "5" else "owner"
+    if stage == "5":
+        if isinstance(ap.get("signoff"), dict) and ref_current(root, ap["signoff"]):
+            g.use(ap["signoff"]["path"])
+        try:
+            finish_lock(root, ap, body, h)
+        except ValueError as exc:
+            g.add(f"{label}: mode and Analyst sign-off", False, str(exc))
+        else:
+            g.add(f"{label}: mode and Analyst sign-off", True, ap["mode"])
+    ok_cap = (h is not None and h.get("SPEAKER") == speaker
+              and (stage != "5" or (h.get("MODE") == ap.get("mode") and h.get("CLAIMS") == ap.get("claims_sha256"))) and h.get("STAGE") == stage
               and isinstance(cap, dict) and str(cap.get("path", "")).startswith(capture_dir(stage) + "/"))
-    g.add(f"{label}: owner's own words captured", ok_cap,
-          f"capture {{path, sha256}} under {capture_dir(stage)}/, current, speaker owner, stage {stage}")
-    g.add(f"{label}: approval text is in the owner capture", ok_cap and SH._in(q, body), "approval_text found in the capture")
-    g.add(f"{label}: plain approval words", SH.plain_lock(q),
+    g.add(f"{label}: {speaker}'s own words captured", ok_cap,
+          f"capture {{path, sha256}} under {capture_dir(stage)}/, current, speaker {speaker}, stage {stage}")
+    g.add(f"{label}: approval text is in the {speaker} capture", ok_cap and SH._in(q, body), "approval_text found in the capture")
+    g.add(f"{label}: plain approval words", SH.captured_lock(q, body),
           "approve/lock/confirm/agree/go ahead/sign off/accept, not negated or conditional (refusal text never approves)")
     t = _ts(ap.get("approval_timestamp"))
     g.add(f"{label}: timestamp with seconds equals the capture time", t is not None and ok_cap and _ts(h.get("TIMESTAMP")) == t,
@@ -129,7 +144,7 @@ def owner_approval_checks(g, root, ap, stage, label):
 
 
 # ------------------------------------------------------------------------------------------------ tool (writes)
-def capture(root, stage, cid, timestamp, chat_bytes, label=None):
+def capture(root, stage, cid, timestamp, chat_bytes, label=None, speaker="owner"):
     if stage not in CAPTURE_STAGES:
         raise SH.Refused("--stage 2F, 3 or 5")
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", cid or ""):
@@ -142,19 +157,25 @@ def capture(root, stage, cid, timestamp, chat_bytes, label=None):
         raise SH.Refused("text is not UTF-8") from None
     if not chat_bytes.strip():
         raise SH.Refused("text is empty")
+    if lock_mode.mock_approval_forbidden(root, stage, label):
+        raise SH.Refused("mock capture cannot sign off or lock a real-world run")
     if label is not None and label != SH.MOCK_LABEL:
         raise SH.Refused(f"the only label is \"{SH.MOCK_LABEL}\" (rehearsal)")
+    if speaker not in (("analyst", "stakeholder") if stage == "5" else ("owner",)):
+        raise SH.Refused("Stage 5 requires --speaker analyst or stakeholder; other stages require owner")
     rel = f"{capture_dir(stage)}/{cid}.txt"
     full = os.path.join(root, rel)
     os.makedirs(os.path.dirname(full), exist_ok=True)
-    head = f"CAPTURE_ID: {cid}\nSTAGE: {stage}\nSPEAKER: owner\nTIMESTAMP: {timestamp}\n" + (f"LABEL: {label}\n" if label else "")
+    head = f"CAPTURE_ID: {cid}\nSTAGE: {stage}\nSPEAKER: {speaker}\nTIMESTAMP: {timestamp}\n" + (f"LABEL: {label}\n" if label else "")
+    if stage == "5":
+        head += f"MODE: {lock_mode.mode(root)}\nCLAIMS: {sha256_file(os.path.join(root, CLAIMS))}\n"
     with open(full, "xb") as fh:
         fh.write(head.encode("utf-8") + b"---\n" + chat_bytes)
     os.chmod(full, 0o444)
     return {"path": rel, "sha256": sha256_file(full)}
 
 
-def approve(root, stage, cid, quote, expect):
+def approve(root, stage, cid, quote, expect, signoff=None):
     if stage not in APPROVAL:
         raise SH.Refused("--stage 3 or 5")
     out = os.path.join(root, APPROVAL[stage])
@@ -162,11 +183,12 @@ def approve(root, stage, cid, quote, expect):
         raise SH.Refused(f"{APPROVAL[stage]} exists; a new approval is a new version (supersede it first)")
     cref = ref_of(root, f"{capture_dir(stage)}/{cid}.txt")
     h, body = read_capture(root, cref)
-    if h is None or h.get("SPEAKER") != "owner":
-        raise SH.Refused(f"capture {cid} is not an owner capture under {capture_dir(stage)}/")
+    speaker = "stakeholder" if stage == "5" else "owner"
+    if not h or h.get("SPEAKER") != speaker or h.get("STAGE") != stage:
+        raise SH.Refused(f"expected {speaker} capture for Stage {stage}")
     if not SH._in(quote, body):
         raise SH.Refused(f"the quote is not in capture {cid}")
-    if not SH.plain_lock(quote):
+    if not SH.captured_lock(quote, body):
         raise SH.Refused("the quote is not a plain approval (refusal, negated or conditional words never approve)")
     t, (prior, basis) = _ts(h.get("TIMESTAMP")), previous_stage_time(root, stage)
     if t is None or prior is None or not t > prior or t > datetime.datetime.now(datetime.timezone.utc):
@@ -174,7 +196,8 @@ def approve(root, stage, cid, quote, expect):
     pc = RC.precheck_record(root, stage, expect)
     if pc["result"] != PASS:
         raise SH.Refused(f"structured-receipt precheck FAIL for Stage {stage}: {pc['failing']}")
-    rec = {"approval_text": quote, "approval_timestamp": h["TIMESTAMP"], "capture": cref}
+    pc["mode"] = lock_mode.mode(root)
+    rec = {"mode": pc["mode"], "approval_text": quote, "approval_timestamp": h["TIMESTAMP"], "capture": cref}
     if stage == "3":
         rec.update(design_sha256=pc["receipts"][0]["sha256"], grok_design_sha256=pc["receipts"][1]["sha256"])
     else:
@@ -182,6 +205,14 @@ def approve(root, stage, cid, quote, expect):
         dl = c.get("deliverables") if isinstance(c, dict) and isinstance(c.get("deliverables"), list) else []
         rec.update(claims_sha256=pc["receipts"][1]["sha256"],
                    deliverables=[ref_of(root, d.get("path")) for d in dl if isinstance(d, dict) and text(d.get("path"))])
+        rec.update(by=lock_mode.captured_by(quote), mode=h.get("MODE"),
+                   signoff=ref_of(root, f"{capture_dir(stage)}/{signoff}.txt") if signoff else None)
+        if h.get("CLAIMS") != rec["claims_sha256"]:
+            raise SH.Refused("finish package changed since capture")
+        try:
+            finish_lock(root, rec, body, h)
+        except ValueError as exc:
+            raise SH.Refused(str(exc)) from exc
     rec["receipt_precheck"] = pc
     if stage == "3":
         from gates import lockprecheck as LP
@@ -205,12 +236,12 @@ def main(argv=None):
             raise SH.Refused("--stage 2F, 3 or 5 (capture); 3 or 5 (approve)")
         if a[0] == "capture":
             with open(o["text_file"], "rb") as fh:
-                res = capture(a[1], stage, o["id"], o["timestamp"], fh.read(), o.get("label"))
+                res = capture(a[1], stage, o["id"], o["timestamp"], fh.read(), o.get("label"), o.get("speaker", "owner"))
         else:
             if not text(o.get("expect_sha256")):
                 raise SH.Refused("--expect-sha256 <hashes from the owner card> is required")
-            res = approve(a[1], stage, o["capture"], o["quote"], RC.LIST_SEP.split(o["expect_sha256"].strip()))
-    except (SH.Refused, KeyError, FileNotFoundError, FileExistsError) as e:
+            res = approve(a[1], stage, o["capture"], o["quote"], RC.LIST_SEP.split(o["expect_sha256"].strip()), o.get("signoff"))
+    except (SH.Refused, ValueError, KeyError, FileNotFoundError, FileExistsError) as e:
         print(json.dumps({"result": "REFUSED", "error": f"{type(e).__name__}: {e}"}))
         return 1
     print(json.dumps({"result": "OK", a[0]: res}, indent=1))

@@ -111,7 +111,7 @@ def input_grounds(inputs, term, establishes, check, absence=False, coverage_imma
 
 
 EXTRAS = {
-    "stage1_decision.json": {"actions_per_result": [{"result": "above threshold", "action": "expand"},
+    "stage1_decision.json": {"decision_statement": "Decide whether to expand", "actions_per_result": [{"result": "above threshold", "action": "expand"},
                                                     {"result": "below threshold", "action": "hold"}],
                              "limits": ["No causal claim", "Snapshot window only"],
                              "agreed_question": "Which active customers have a total order amount above 10 in the window?",
@@ -137,18 +137,23 @@ EXTRAS = {
 # Synthetic live-Stakeholder conversation (gates/stakeholder.py). Written with the capture tool itself.
 BRIEF = ("Synthetic brief. Decide whether to expand to customers whose total order amount is above 10\n"
          "in the window 2026-01-01 to 2026-03-31. Active customers only.\n")
+ADVISOR_ROUND = ("Frame A [BRIEF] Active customers only.\nRecommend A\n"
+                 "Choice A: I choose A for active customers.\n[BRIEF] total order amount is above 10\n"
+                 "Frame: A — Active customers only.\nNumbers: Above 10\nExclusions: None\n"
+                 "Confirm to lock: Does this match what you want to lock?\n")
 PERSONA = "Persona written from inputs/public/brief.md: head of customer growth; owns the expand decision.\n"
 CHAT1 = [("S1-M01", "stakeholder", "2026-11-09T09:00:00-06:00",
           "Hi, I run customer growth. I need to decide whether to expand to customers whose total order amount is above 10."),
          ("S1-M02", "lead", "2026-11-09T09:02:00-06:00", "Should we count only active customers?"),
          ("S1-M03", "stakeholder", "2026-11-09T09:03:00-06:00",
-          "Yes, active customers only. For reporting I would prefer a monthly view, but the brief doesn't say."),
-         ("S1-M04", "owner", "2026-11-09T09:05:00-06:00", "Confirm Stage 1 as written, lock it.")]
+          "I choose A for active customers. Yes, active customers only. For reporting I would prefer a monthly view, but the brief doesn't say."),
+         ("S1-recap", "lead", "2026-11-09T09:03:30-06:00", ADVISOR_ROUND[ADVISOR_ROUND.index("Frame:"):]),
+         ("S1-M04", "stakeholder", "2026-11-09T09:05:00-06:00", "Confirm Stage 1 as written, lock it.")]
 STATEMENTS1 = [("ST1", "S1-M01", "brief_fact", "expand to customers whose total order amount is above 10",
                 "expand to customers whose total order amount is above 10"),
                ("ST2", "S1-M03", "preference", "For reporting I would prefer a monthly view", None)]
 CHAT2 = [("S2-M01", "stakeholder", "2026-11-09T10:00:00-06:00", "The framing reads clearly: one question, active customers."),
-         ("S2-M02", "owner", "2026-11-09T10:05:00-06:00", "Approved, lock the framing.")]
+         ("S2-M02", "stakeholder", "2026-11-09T10:05:00-06:00", "Approved, lock the framing.")]
 STATEMENTS2 = [("ST3", "S2-M01", "clarification", "one question, active customers", None)]
 
 
@@ -162,15 +167,17 @@ def add_conversation(root, stage, chat, statements, lock_capture, lock_quote, ru
         SH.capture(root, stage, cid, who, ts, body.encode("utf-8"), label)
     for sid, cid, kind, quote, bq in statements:
         SH.statement(root, stage, sid, cid, kind, quote, bq)
+    if stage == "1":
+        wt(root, "logs/stakeholder/stage1.md", ADVISOR_ROUND)
     if lock_capture:
         SH.lock(root, stage, lock_capture, lock_quote)
 
 
 def add_live_stakeholder(root):
-    """Stages 1 and 2 as captured group chats: brief, persona, captures, statements and the owner locks."""
+    """Stages 1 and 2 as captured group chats: brief, persona, captures, statements and the Stakeholder locks."""
     wt(root, "inputs/public/brief.md", BRIEF)
     wt(root, "inputs/stakeholder/persona.md", PERSONA)
-    render_receipt_views(root, "1", "2")     # structured-receipt step: views rendered before the owner locks
+    render_receipt_views(root, "1", "2")     # structured-receipt step: views rendered before the Stakeholder locks
     add_conversation(root, "1", CHAT1, STATEMENTS1, "S1-M04", "Confirm Stage 1 as written, lock it.")
     add_conversation(root, "2", CHAT2, STATEMENTS2, "S2-M02", "Approved, lock the framing.")
 
@@ -471,7 +478,7 @@ def add_check_contract(root, gates, extra=None, negatives=None):
 def before_gate(root, gate_id):
     """The workflow step a good-path run takes right before a gate (FIX_PLAN_v01 item 1): the Stage 3 lock step runs
     after G3S and G3K have PASSed, because the lock precheck and the receipt check now run the full readiness checks.
-    FIX_PLAN_v01 item 5 (lock split): that step is the Gate Runner's technical lock; no owner approval is written."""
+    FIX_PLAN_v01 item 5 (lock split): that step is the Parent's technical lock; no owner approval is written."""
     if gate_id == "G3":
         lock_design(root)
     if gate_id in ("G5P", "G5", "G6"):
@@ -676,15 +683,20 @@ def add_stage5(root, claims=None):
 
 
 def approve_finish(root, text="Approved: finish package as listed", timestamp=None):
-    """Owner finish approval in the hardened form. The R project here completed every step at build time, so the
+    """Stakeholder finish lock in the hardened form. The R project here completed every step at build time, so the
     approval is stamped at the R finish completion (allowed: not after it) and is later than the execution step."""
-    from gates import receipt as RC
+    from gates import approval as AP, receipt as RC
+    import datetime
+    import uuid
     ts = timestamp or _step_done(root, "finish")
+    signed = (AP._ts(ts) - datetime.timedelta(seconds=1)).isoformat()
+    signoff = AP.capture(root, "5", uuid.uuid4().hex, signed, b"signed off", speaker="analyst")
+    capture = AP.capture(root, "5", uuid.uuid4().hex, ts, text.encode(), speaker="stakeholder")
     render_receipt_views(root, "5")
-    return wj(root, "artifacts/stage5_owner_approval.json", {
+    return wj(root, "artifacts/stage5_stakeholder_lock.json", {
         "claims_sha256": sha(os.path.join(root, "artifacts/stage5_claims.json")),
         "deliverables": [ref(root, d) for d in DELIVERABLES], "approval_text": text, "approval_timestamp": ts,
-        "capture": owner_capture(root, "5", text, ts), "receipt_precheck": RC.precheck_record(root, "5")})
+        "by": "stakeholder", "mode": "REAL", "signoff": signoff, "capture": capture, "receipt_precheck": RC.precheck_record(root, "5")})
 
 
 def packet_text(root, pid, role="Risk Reviewer", stage="4", inputs=None, extra="", expected="artifacts/stage4/reviews/risk_reviewer_g4c.json",

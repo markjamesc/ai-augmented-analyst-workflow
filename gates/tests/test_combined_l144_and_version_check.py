@@ -104,7 +104,7 @@ class Replies(RepositoryTest):
 
 
 SLIM = """## Slimmed workflow
-Owner locks at Stages 1, 2, and 5 only. Bot locks Stages 3 and 4.
+Stakeholder locks Stages 1, 2, and 5. Parent locks Stages 3 and 4 once their checks pass.
 One Stakeholder confirm-or-correct round before Stage 1 and Stage 2 locks.
 One independent review per stage (Stage 3, Stage 4, Stage 5).
 Grounding check run once at the end of each stage.
@@ -128,9 +128,12 @@ class VersionCheck(RepositoryTest):
         self.write("docs/rules.md", PROFILE + "\napplies_when causal_design")
         self.write("docs/roles/parent.md", PROFILE)
         self.write("docs/judgment_checks.md", GROUNDED.replace("decisive condition", "first-patch"))
+        for path in ("docs/stage1_advisor.md", "gates/stage1_advisor.py", "gates/harness/checks.py",
+                     "gates/harness/__main__.py", "gates/lock_mode.py", "gates/harness/evidence.py"):
+            self.write(path, (version_check.ROOT / path).read_text())
         self.write("gates/design_inputs.py", "def stage4_checks(g, d, o): pass")
         self.write("gates/stage_gates.py", "from gates import design_inputs as DI\n"
-                   "icf_ok = icf != action or (fallback_taken and names_other_branch)")
+                   "stage1_advisor.project_check(g)\nicf_ok = icf != action or (fallback_taken and names_other_branch)")
         self.write("gates/package.py", 'def declared_forward(root): return ["FORWARD file"]')
 
     def assert_failure(self, pillar):
@@ -141,6 +144,11 @@ class VersionCheck(RepositoryTest):
     def test_complete(self):
         report = version_check.check_repo(self.root)
         self.assertEqual(report["result"], "PASS", report)
+
+    def test_simulation_must_default_off(self):
+        path = self.root / "gates/lock_mode.py"
+        path.write_text(path.read_text().replace('"simulation_mode", False', '"simulation_mode", True'))
+        self.assert_failure("V2")
 
     def test_each_slim_rule(self):
         for line in SLIM.splitlines():
@@ -171,7 +179,7 @@ class VersionCheck(RepositoryTest):
             with self.subTest(path=path, pillar=pillar):
                 dest = self.root / "gates" / (path + ".py")
                 original = dest.read_bytes()
-                dest.write_text(content, encoding="utf-8")
+                dest.write_text(content + "\nstage1_advisor.project_check(g)", encoding="utf-8")
                 self.assert_failure(pillar)
                 dest.write_bytes(original)
 

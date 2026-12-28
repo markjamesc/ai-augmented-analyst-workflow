@@ -2,7 +2,7 @@
 
 - no doc still tells a child or the Parent that ANSWERED is the last line (END_REPLY follows it);
 - docs/gates.md no longer documents the removed Stage 5 fallback to the Stage 3 approval;
-- the runner commands (gates.handoff, gates.techlock lock) belong to the Gate Runner; the Parent runs no gates.
+- the Gate Runner runs handoff and the Parent runs techlock.
 Reads the repo docs only. Tests fail on rc1 (deedf82) and pass on rc2."""
 from __future__ import annotations
 
@@ -43,7 +43,8 @@ class Docs(unittest.TestCase):
     def test_runner_commands_belong_to_the_gate_runner(self):
         p, gr = read("docs/roles/parent.md"), read("docs/roles/gate-runner.md")
         self.assertIn("gates.handoff", gr)
-        self.assertIn("gates.techlock lock", gr)
+        self.assertIn("gates.techlock lock", p)
+        self.assertIn("Never lock a stage", gr)
         self.assertRegex(p, r"every runner command belongs to the Gate Runner")
         self.assertIn("Running gates, capturing, sealing or closing a stage (Gate Runner)", p)
 

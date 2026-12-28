@@ -203,9 +203,9 @@ class Case03Units(unittest.TestCase):
         for rel in ("docs/handoff.md", "docs/roles/second-designer.md", "docs/roles/risk-reviewer.md", "docs/gates.md"):
             self.assertNotIn('"uncovered_claims": ["', _doc(rel), rel)
         # 2026-11-22 (known fix 4): one wording of the finish order everywhere (see test_sunday_changes.FinishOrderDocs)
-        self.assertIn("owner approves the exact finish package -> R `complete finish` -> G5 -> R `finalize` -> G6", _doc("docs/stages.md"))
-        self.assertIn("Stage 1 reviews", _doc("docs/stages.md"))
-        self.assertIn("Stage 1", _doc("docs/roles/second-designer.md"))
+        self.assertIn("Analyst sign-off -> Stakeholder lock of the exact finish package -> R `complete finish` -> G5 -> R `finalize` -> G6", _doc("docs/stages.md"))
+        self.assertIn("without a second reviewer", _doc("docs/stages.md"))
+        self.assertIn("**Active in.** Stages 2, 3", _doc("docs/roles/second-designer.md"))
         self.assertIn("python3 -m gates.close", _doc("docs/rules.md"))
         self.assertIn("next stage's entry", _doc("docs/rules.md"))
 

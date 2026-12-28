@@ -1,4 +1,4 @@
-"""FIX_PLAN_v01 item 5: lock split. The owner locks Stages 1, 2 and 5; the Gate Runner locks Stages 3 and 4 technically
+"""FIX_PLAN_v01 item 5: lock split. The Stakeholder locks Stages 1, 2 and 5; the Parent locks Stages 3 and 4 technically
 (gates.techlock) only after every check passes, with the evidence bound and logged. The Stage 5 fallback to the Stage 3
 owner approval is removed. Stage 2F: a conditional owner ruling captured at the Stage 2 lock (built to the handling relayed
 as owner-confirmed): limits within the stated conditions proceed; anything outside escalates to the owner.
@@ -51,7 +51,7 @@ class TechnicalLock(unittest.TestCase):
         self.assertEqual(rec["result"], "PASS", failed(rec))
         self.assertIn("Stage 3 technical lock: every check passed before the lock", [c["check"] for c in rec["checks"]])
         rec = F.rj(r, R3)
-        self.assertEqual((rec["tool"], rec["actor"], rec["stage"]), ("gates.techlock", "gate_runner", "3"))
+        self.assertEqual((rec["tool"], rec["actor"], rec["stage"]), ("gates.techlock", "parent", "3"))
         for k in ("run", "pin", "subjects", "reviews", "attempts", "lockprecheck", "readiness", "history", "locked_at_utc"):
             self.assertTrue(rec.get(k), k)
         self.assertEqual(oct(os.stat(os.path.join(r, R3)).st_mode & 0o777), "0o444", "write-once, read-only")
@@ -116,7 +116,7 @@ class TechnicalLock(unittest.TestCase):
     def test_p1_edited_copy_of_real_receipt_fails(self):
         r = self.c.copy()
         d = F.rj(r, R3)
-        d["actor"], d["note"] = "parent", NOTE
+        d["actor"], d["note"] = "gate_runner", NOTE
         os.chmod(os.path.join(r, R3), 0o644)
         F.wj(r, R3, d)
         b = bad(r, "3")
@@ -132,12 +132,12 @@ class TechnicalLock(unittest.TestCase):
 
     def test_p1_note_at_owner_lock_stage5(self):
         r = self.c.copy()
-        ap = F.rj(r, "artifacts/stage5_owner_approval.json")
+        ap = F.rj(r, "artifacts/stage5_stakeholder_lock.json")
         ap["approval_text"], ap["capture"] = NOTE, F.wt(r, "notes/parent_note.md", NOTE + "\n")
-        F.wj(r, "artifacts/stage5_owner_approval.json", ap)
+        F.wj(r, "artifacts/stage5_stakeholder_lock.json", ap)
         rec = run_gate("G5", r, record=False)
-        self.assertTrue([c for c in failed(rec) if "owner's own words captured" in c], failed(rec))
-        self.assertTrue([c for c in failed(rec) if "approval text is in the owner capture" in c], failed(rec))
+        self.assertTrue([c for c in failed(rec) if "stakeholder's own words captured" in c], failed(rec))
+        self.assertTrue([c for c in failed(rec) if "approval text is in the stakeholder capture" in c], failed(rec))
 
     # -------------------------------------------------------------- refusals, write-once, crash retries
     def test_lock_refused_when_a_check_fails_and_nothing_written(self):
@@ -217,7 +217,7 @@ CHAT2_RULING = [F.CHAT2[0],
                 ("S2-M02R", "owner", "2026-11-09T10:04:00-06:00",
                  "Feasibility ruling: if active customer status can only be partly confirmed from the data, proceed and state "
                  "that limit. Anything else comes back to me."),
-                ("S2-M03", "owner", "2026-11-09T10:05:00-06:00", "Approved, lock the framing.")]
+                ("S2-M03", "stakeholder", "2026-11-09T10:05:00-06:00", "Approved, lock the framing.")]
 QUOTE = "if active customer status can only be partly confirmed from the data, proceed and state that limit"
 LIMIT = "active customer status can only be partly confirmed from the data"   # rc2 B1: the limit is the owner's words
 

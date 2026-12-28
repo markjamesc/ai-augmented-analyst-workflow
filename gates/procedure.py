@@ -19,6 +19,7 @@ import shutil
 import sys
 import tempfile
 
+from . import lock_mode
 from . import methodology as M
 from . import workflow_gate as WG
 from .rsem import RError, RVec, as_character, as_numeric, dollar, elt, identical, is_list, is_numeric, length, names, values
@@ -309,7 +310,7 @@ def save_checks(root, step_id, phase, checks, context=None):
     os.makedirs(p["checks_dir"], exist_ok=True)
     fd, path = tempfile.mkstemp(prefix=f"{step_id}-{phase}-", suffix=".json", dir=p["checks_dir"])
     os.close(fd)
-    record = {"step": step_id, "phase": phase, "result": "PASS" if checks_pass(checks) else "FAIL", "checked_at_utc": timestamp_utc(),
+    record = {"mode": lock_mode.mode(root), "step": step_id, "phase": phase, "result": "PASS" if checks_pass(checks) else "FAIL", "checked_at_utc": timestamp_utc(),
               "context": context, "checks": checks, "attempt_id": os.path.basename(path)}
     write_json_atomic(record, path)
     return {"path": path, "sha256": sha256_file(path), "result": record["result"]}
@@ -326,20 +327,28 @@ def validate_stage_receipt(step_id, receipt, root):
 
     def add(n, ok, d):
         checks.append(check_result(n, ok, d))
+    # Older R receipts carry optional reviews and approvals. Validate them
+    # when supplied, without requiring V2 to fabricate legacy signers.
+    legacy = {"ai2_independent_reconstruction", "ai3_independent_red_team", "human_analyst_approval"}
+    supplied = set(names(receipt) or []) if is_list(receipt) else set()
     if step_id == "start":
         req = ["stage", "status", "decision_statement", "decision_owner", "ai2_independent_reconstruction", "ai3_independent_red_team",
                "start_gate", "stakeholder_confirmation", "human_analyst_approval", "unresolved_issues"]
+        req = [f for f in req if f not in legacy or f in supplied]
         add("Stage 1 required fields", has_fields(receipt, req), ", ".join(req))
         add("Stage 1 number", is_value(receipt, "stage", 1), "stage must equal 1")
         add("Stage 1 locked", is_value(receipt, "status", "LOCKED"), "status must equal LOCKED")
         for f in ["ai2_independent_reconstruction", "ai3_independent_red_team", "start_gate"]:
-            add(f"Stage 1 {f}", is_value(receipt, f, "PASS"), f"{f} must equal PASS")
+            if f in req:
+                add(f"Stage 1 {f}", is_value(receipt, f, "PASS"), f"{f} must equal PASS")
         add("Stakeholder confirmation", is_value(receipt, "stakeholder_confirmation", "CONFIRMED"), "stakeholder_confirmation must equal CONFIRMED")
-        add("Stage 1 human approval", is_value(receipt, "human_analyst_approval", "APPROVED"), "human_analyst_approval must equal APPROVED")
+        if "human_analyst_approval" in supplied:
+            add("Stage 1 human approval", is_value(receipt, "human_analyst_approval", "APPROVED"), "human_analyst_approval must equal APPROVED")
         add("Stage 1 unresolved issues", is_list(receipt) and _num0(dollar(receipt, "unresolved_issues")), "unresolved_issues must equal 0")
     if step_id == "framing":
         req = ["stage", "status", "analytical_question", "capacity_stance", "ai1_builder", "ai2_decision_fit_review", "ai3_framing_red_team",
                "cross_review", "framing_gate", "stakeholder_approval", "human_analyst_approval", "unresolved_issues"]
+        req = [f for f in req if f not in legacy or f in supplied]
         add("Stage 2 required fields", has_fields(receipt, req), ", ".join(req))
         add("Stage 2 number", is_value(receipt, "stage", 2), "stage must equal 2")
         add("Stage 2 locked", is_value(receipt, "status", "LOCKED"), "status must equal LOCKED")
@@ -348,19 +357,22 @@ def validate_stage_receipt(step_id, receipt, root):
         for f in ["ai1_builder", "ai2_decision_fit_review", "ai3_framing_red_team", "cross_review", "framing_gate"]:
             add(f"Stage 2 {f}", is_value(receipt, f, "PASS"), f"{f} must equal PASS")
         add("Stage 2 stakeholder approval", is_value(receipt, "stakeholder_approval", "APPROVED"), "stakeholder_approval must equal APPROVED")
-        add("Stage 2 human approval", is_value(receipt, "human_analyst_approval", "APPROVED"), "human_analyst_approval must equal APPROVED")
+        if "human_analyst_approval" in supplied:
+            add("Stage 2 human approval", is_value(receipt, "human_analyst_approval", "APPROVED"), "human_analyst_approval must equal APPROVED")
         add("Stage 2 unresolved issues", is_list(receipt) and _num0(dollar(receipt, "unresolved_issues")), "unresolved_issues must equal 0")
     if step_id == "design":
         req = ["stage", "status", "design_version", "population", "grain", "window_start", "window_end", "decision_rules", "required_outputs",
                "ml_mode", "ai1_independent_design", "ai2_independent_design", "ai3_independent_risk_dossier", "design_exposure_disclosed",
                "cross_review", "design_gates", "human_analyst_approval", "unresolved_issues"]
+        req = [f for f in req if f not in legacy or f in supplied]
         add("Stage 3 required fields", has_fields(receipt, req), ", ".join(req))
         add("Stage 3 number", is_value(receipt, "stage", 3), "stage must equal 3")
         add("Stage 3 locked", is_value(receipt, "status", "LOCKED"), "status must equal LOCKED")
         add("ML mode explicit", is_list(receipt) and text_scalar(dollar(receipt, "ml_mode")) and _s(dollar(receipt, "ml_mode")) in ("None", "A", "B"), "ml_mode must be None, A, or B")
         for f in ["ai1_independent_design", "ai2_independent_design", "ai3_independent_risk_dossier", "design_exposure_disclosed", "cross_review", "design_gates"]:
             add(f"Stage 3 {f}", is_value(receipt, f, "PASS"), f"{f} must equal PASS")
-        add("Stage 3 human approval", is_value(receipt, "human_analyst_approval", "APPROVED"), "human_analyst_approval must equal APPROVED")
+        if "human_analyst_approval" in supplied:
+            add("Stage 3 human approval", is_value(receipt, "human_analyst_approval", "APPROVED"), "human_analyst_approval must equal APPROVED")
         add("Stage 3 unresolved issues", is_list(receipt) and _num0(dollar(receipt, "unresolved_issues")), "unresolved_issues must equal 0")
     if step_id == "execution":
         add("Stage 4 receipt present", is_list(receipt), "stage4_validation_status.json must parse")
@@ -673,7 +685,7 @@ def procedure_finalize(root):
             arch = f"{p['project_root']}/artifacts/procedure/certificates"
             os.makedirs(arch, exist_ok=True)
             shutil.copyfile(p["certificate"], f"{arch}/{sha256_file(p['certificate'])}.json")
-        write_json_atomic({"result": "FAIL", "certified": False, "run_id": dollar(state, "run_id"), "checks": checks, "checked_at_utc": timestamp_utc()}, p["certificate"])
+        write_json_atomic({"mode": lock_mode.mode(root), "result": "FAIL", "certified": False, "run_id": dollar(state, "run_id"), "checks": checks, "checked_at_utc": timestamp_utc()}, p["certificate"])
         state = dict(state)
         state["status"] = "IN_PROGRESS"
         state["final_certificate"] = {"path": "artifacts/final_certificate.json", "sha256": sha256_file(p["certificate"])}
@@ -698,6 +710,7 @@ def procedure_finalize(root):
                       "manual_send_prevention": "not_demonstrated", "deviations": "see_frozen_stage_operations"})
     cert["assurance"] = assurance
     cert["assurance_note"] = "Recorded checks and attestations; not a proof of scientific truth, AI independence, or profitable action."
+    cert["mode"] = lock_mode.mode(root)
     cert["framework_hashes"] = dollar(state, "framework_hashes")
     # R uses digest::digest(<R object>); the port hashes canonical JSON instead (recorded as such).
     cert["certificate_sha256"] = hashlib.sha256(json.dumps(WG.to_json(cert), sort_keys=True, separators=(",", ":")).encode()).hexdigest()

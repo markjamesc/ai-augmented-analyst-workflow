@@ -78,10 +78,10 @@ class DecisionFit(unittest.TestCase):
 
     def test_owner_ruling_link_passes_and_non_owner_capture_fails(self):
         r = self.c.copy()
-        cap = F.ref(r, "captures/stage2_chat/S2-M02.txt")
+        cap = F.owner_capture(r, "3", "Use the agreed framing.", F._now_ts())
         _edit(r, DESIGN, lambda d: d["design_choices"].append(
             {"id": "DC3", "choice": "lock the framing as approved", "basis": {"kind": "owner_ruling", "capture": cap,
-                                                                             "quote": "lock the framing"}, "interpretation_sensitive": False}))
+                                                                             "quote": "Use the agreed framing."}, "interpretation_sensitive": False}))
         self.assertEqual(self.s3(r, LINK), "PASS")
         st = F.ref(r, "captures/stage2_chat/S2-M01.txt")      # the Stakeholder's words, not the owner's
         _edit(r, DESIGN, lambda d: d["design_choices"][-1]["basis"].update(capture=st, quote="one question"))

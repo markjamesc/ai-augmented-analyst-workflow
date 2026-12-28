@@ -545,28 +545,28 @@ class FinishGates(unittest.TestCase):
         self.assertFailsOn("G5", r, "Repair cap not exceeded")
 
     # ---------------------------------------------------------------- G6 planted defects
-    def test_g6_owner_finish_approval_missing(self):
+    def test_g6_stakeholder_finish_lock_missing(self):
         r = self.copy()
-        os.remove(os.path.join(r, "artifacts/stage5_owner_approval.json"))
-        self.assertFailsOn("G6", r, "Owner approved the exact finish package")
+        os.remove(os.path.join(r, "artifacts/stage5_stakeholder_lock.json"))
+        self.assertFailsOn("G6", r, "Stakeholder locked the exact finish package")
 
     def test_g6_placeholder_finish_approval(self):
         r = self.copy()
         F.approve_finish(r, text="PENDING owner reply")
-        self.assertFailsOn("G6", r, "Owner approved the exact finish package")
+        self.assertFailsOn("G6", r, "Stakeholder locked the exact finish package")
 
     def test_g6_ledger_changed_after_approval(self):
         r = self.copy()
         led = F.rj(r, "artifacts/stage5_claims.json"); led["claims"][0]["note"] = "late"
         F.wj(r, "artifacts/stage5_claims.json", led)
-        rec = self.assertFailsOn("G6", r, "Owner approved the exact finish package")
+        rec = self.assertFailsOn("G6", r, "Stakeholder locked the exact finish package")
         self.assertIn("G5 PASS and current", failed(rec))
 
     def test_g6_deliverable_changed_after_certification(self):
         r = self.copy()
         F.wt(r, "monitoring-plan.md", "Monitor weekly.\n")
         rec = self.assertFailsOn("G6", r, "R certificate deliverables unchanged")
-        self.assertIn("Owner approved the exact finish package", failed(rec))
+        self.assertIn("Stakeholder locked the exact finish package", failed(rec))
 
     def test_g6_r_certificate_missing_or_failed(self):
         r = self.copy()

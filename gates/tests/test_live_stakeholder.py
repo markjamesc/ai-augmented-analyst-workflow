@@ -78,11 +78,11 @@ class LiveStakeholder(unittest.TestCase):
             self.assertEqual(rec["result"], "PASS", failed(rec))
         names = [c["check"] for c in self.g1["checks"]]
         for n in ("Stage 1 chat: Stakeholder opened the case", "Decision document sources: every stakeholder statement cited is in a capture",
-                  "Stage 1 owner lock: owner's own words (Stakeholder approval never counts)", "Agreed question written up"):
+                  "Stage 1 Stakeholder lock: Stakeholder's own words", "Agreed question written up"):
             self.assertIn(n, names)
         names2 = [c["check"] for c in self.g2["checks"]]
-        for n in ("Stage 2 chat: Stakeholder took part", "Framing threshold traced to the brief or an owner capture",
-                  "Stage 2 owner lock: owner's own words (Stakeholder approval never counts)"):
+        for n in ("Stage 2 chat: Stakeholder took part", "Framing threshold traced to the brief or a Stakeholder capture",
+                  "Stage 2 Stakeholder lock: Stakeholder's own words"):
             self.assertIn(n, names2)
         caps = F.rj(self.base, REC1)["captures"]
         self.assertTrue(all(SH.is_readonly(os.path.join(self.base, c["path"])) for c in caps))
@@ -130,37 +130,59 @@ class LiveStakeholder(unittest.TestCase):
         self.fails("G1", r, "brief facts quote the brief")
 
     # ------------------------------------------------------------------ G1: rule changes
-    def test_g1_stakeholder_rule_change_without_owner(self):
+    def revise_threshold(self, r, reply):
+        block = "Frame: A — Active customers only.\nNumbers: Above 25\nExclusions: None\n" \
+                "Confirm to lock: Does this match what you want to lock?"
+        self.add_capture(r, "1", "recap", "lead", "2026-11-09T09:04:45-06:00", block)
+        F.wt(r, "logs/stakeholder/stage1.md", F.ADVISOR_ROUND + f"[STAKEHOLDER] {reply}\n{block}\n")
+        self.edit(r, DEC, lambda d: d.update(agreed_question=d["agreed_question"].replace("10", "25")))
+        os.remove(os.path.join(r, SH.lock_rel("1")))
+        F.render_receipt_views(r, "1")
+        SH.lock(r, "1", "S1-M04", F.CHAT1[-1][-1])
+
+    def test_g1_stakeholder_rule_change_needs_no_owner(self):
         r = self.copy()
         self.add_capture(r, "1", "S1-M05", "stakeholder", "2026-11-09T09:04:00-06:00", "Let's use a threshold of 25 instead.")
         SH.statement(r, "1", "ST5", "S1-M05", "rule_change", "use a threshold of 25")
-        self.fails("G1", r, "rule, threshold or definition changes need an owner capture")
+        self.revise_threshold(r, "Let's use a threshold of 25 instead.")
+        self.assertEqual(run_gate("G1", r, record=False)["result"], "PASS")
 
-    def test_g1_stakeholder_number_change_hidden_as_clarification(self):
+    def test_g1_lead_cannot_supply_new_number(self):
         r = self.copy()
-        self.add_capture(r, "1", "S1-M05", "stakeholder", "2026-11-09T09:04:00-06:00", "Let's use a threshold of 25 instead.")
+        self.add_capture(r, "1", "S1-M05", "lead", "2026-11-09T09:04:00-06:00", "Let's use a threshold of 25 instead.")
         SH.statement(r, "1", "ST5", "S1-M05", "clarification", "use a threshold of 25")
-        self.fails("G1", r, "stakeholder numbers traced to the brief")
+        self.fails("G1", r, "numbers traced to brief or Stakeholder")
 
     def test_g1_rule_change_authorised_by_owner_passes(self):
         r = self.copy()
         self.add_capture(r, "1", "S1-M05", "owner", "2026-11-09T09:04:00-06:00", "Twist: raise the bar to 25 this time.")
         self.add_capture(r, "1", "S1-M06", "stakeholder", "2026-11-09T09:04:30-06:00", "Understood, the owner moved it: a threshold of 25.")
         SH.statement(r, "1", "ST5", "S1-M06", "rule_change", "a threshold of 25", None, "S1-M05", "raise the bar to 25")
+        self.revise_threshold(r, "Understood, the owner moved it: a threshold of 25.")
         rec = run_gate("G1", r, record=False)
         self.assertEqual(rec["result"], "PASS", failed(rec))
 
-    def test_g1_rule_change_authorised_by_stakeholder_fails(self):
+    def test_g1_lead_cannot_issue_rule_change(self):
         r = self.copy()
-        self.add_capture(r, "1", "S1-M05", "stakeholder", "2026-11-09T09:04:00-06:00", "I am changing the threshold to 25.")
+        self.add_capture(r, "1", "S1-M05", "lead", "2026-11-09T09:04:00-06:00", "I am changing the threshold to 25.")
         SH.statement(r, "1", "ST5", "S1-M05", "rule_change", "changing the threshold to 25", None, "S1-M01", "I run customer growth")
-        self.fails("G1", r, "rule, threshold or definition changes need an owner capture")
+        self.fails("G1", r, "rule, threshold or definition changes need a Stakeholder capture")
 
     # ------------------------------------------------------------------ G1: locks
+    def test_real_run_rejects_simulated_words_and_wrong_mode(self):
+        r = self.copy()
+        marker = "SIMULATED_STAKEHOLDER_LOCK"
+        self.add_capture(r, "1", "SIM", "stakeholder", "2026-11-09T09:06:00-06:00", marker)
+        self.edit(r, SH.lock_rel("1"), lambda d: d.update(mode="SIMULATED"))
+        self.fails("G1", r, "lock mode")
+        os.remove(os.path.join(r, SH.lock_rel("1")))
+        with self.assertRaisesRegex(SH.Refused, "forbidden"):
+            SH.lock(r, "1", "SIM", marker)
+
     def test_g1_stakeholder_approval_is_not_a_lock(self):
         r = self.copy()
         self.edit(r, SH.lock_rel("1"), lambda d: d.update(capture="S1-M01", quote="Hi, I run customer growth."))
-        self.fails("G1", r, "owner's own words (Stakeholder approval never counts)")
+        self.fails("G1", r, "plain lock words")
 
     def test_g1_lock_tool_refuses_stakeholder_capture(self):
         r = self.copy()
@@ -171,18 +193,18 @@ class LiveStakeholder(unittest.TestCase):
     def test_g1_lock_is_for_an_older_decision_document(self):
         r = self.copy()
         self.edit(r, DEC, lambda d: d["limits"].append("late edit"))
-        self.fails("G1", r, "Stage 1 owner lock: for the current")
+        self.fails("G1", r, "Stage 1 Stakeholder lock: for the current")
 
     def test_g1_lock_negated(self):
         r = self.copy()
-        self.add_capture(r, "1", "S1-M05", "owner", "2026-11-09T09:06:00-06:00", "Don't lock it yet.")
+        self.add_capture(r, "1", "S1-M05", "stakeholder", "2026-11-09T09:06:00-06:00", "Don't lock it yet.")
         self.edit(r, SH.lock_rel("1"), lambda d: d.update(capture="S1-M05", quote="Don't lock it yet."))
         self.fails("G1", r, "plain lock words")
 
     def test_g1_lock_with_no_changes_passes(self):
         for i, q in enumerate(("Lock it, no changes.", "Approved as written, no further edits needed.", "Lock it. Nothing else to change.")):
             r = self.copy()
-            self.add_capture(r, "1", f"S1-M1{i}", "owner", "2026-11-09T09:06:00-06:00", q)
+            self.add_capture(r, "1", f"S1-M1{i}", "stakeholder", "2026-11-09T09:06:00-06:00", q)
             self.edit(r, SH.lock_rel("1"), lambda d, i=i, q=q: d.update(capture=f"S1-M1{i}", quote=q))
             rec = run_gate("G1", r, record=False)
             self.assertEqual(rec["result"], "PASS", f"{q!r}: {failed(rec)}")
@@ -191,7 +213,7 @@ class LiveStakeholder(unittest.TestCase):
         for i, q in enumerate(("No, don't lock it.", "Lock it if the Stakeholder agrees.", "No changes yet, wait before you lock it.",
                                "Lock it until Friday.", "Do not approve.")):
             r = self.copy()
-            self.add_capture(r, "1", f"S1-M2{i}", "owner", "2026-11-09T09:06:00-06:00", q)
+            self.add_capture(r, "1", f"S1-M2{i}", "stakeholder", "2026-11-09T09:06:00-06:00", q)
             self.edit(r, SH.lock_rel("1"), lambda d, i=i, q=q: d.update(capture=f"S1-M2{i}", quote=q))
             self.fails("G1", r, "plain lock words")
 
@@ -204,7 +226,7 @@ class LiveStakeholder(unittest.TestCase):
     def test_g1_lock_missing(self):
         r = self.copy()
         os.remove(os.path.join(r, SH.lock_rel("1")))
-        self.fails("G1", r, "Stage 1 owner lock")
+        self.fails("G1", r, "Stage 1 Stakeholder lock")
 
     # ------------------------------------------------------------------ G1: captures
     def test_g1_no_conversation_record(self):
@@ -243,7 +265,7 @@ class LiveStakeholder(unittest.TestCase):
 
     def test_g1_header_speaker_mismatch(self):
         r = self.copy()
-        self.edit(r, REC1, lambda d: d["captures"][3].update(speaker="stakeholder"))
+        self.edit(r, REC1, lambda d: d["captures"][3].update(speaker="owner"))
         self.fails("G1", r, "capture headers match the record")
 
     def test_g1_stakeholder_isolation_breach(self):
@@ -288,24 +310,25 @@ class LiveStakeholder(unittest.TestCase):
     def test_g2_threshold_not_traced(self):
         r = self.copy()
         self.edit(r, FRAME, lambda d: d.update(threshold=25))
-        self.fails("G2", r, "Framing threshold traced to the brief or an owner capture")
+        self.fails("G2", r, "Framing threshold traced to the brief or a Stakeholder capture")
 
-    def test_g2_threshold_traced_through_owner_rule_change(self):
+    def test_g2_threshold_traced_through_stakeholder_rule_change(self):
         r = self.copy()
-        self.add_capture(r, "2", "S2-M03", "owner", "2026-11-09T10:06:00-06:00", "Change the threshold to 25.")
-        SH.statement(r, "2", "ST6", "S2-M03", "rule_change", "Change the threshold to 25.")
-        self.edit(r, FRAME, lambda d: d.update(threshold=25))
+        self.add_capture(r, "1", "S1-M05", "stakeholder", "2026-11-09T09:04:00-06:00", "Change the threshold to 25.")
+        SH.statement(r, "1", "ST6", "S1-M05", "rule_change", "Change the threshold to 25.")
+        self.revise_threshold(r, "Change the threshold to 25.")
+        self.edit(r, FRAME, lambda d: d.update(threshold=25, question_sentence=d["question_sentence"].replace("10", "25")))
         rec = run_gate("G2", r, record=False)
         self.assertEqual([c["result"] for c in self.check(rec, "Framing threshold traced")], ["PASS"])
 
     def test_g2_stakeholder_approval_is_not_a_lock(self):
         r = self.copy()
         self.edit(r, SH.lock_rel("2"), lambda d: d.update(capture="S2-M01", quote="The framing reads clearly"))
-        self.fails("G2", r, "Stage 2 owner lock: owner's own words (Stakeholder approval never counts)")
+        self.fails("G2", r, "Stage 2 Stakeholder lock: plain lock words")
 
     def test_g2_no_stakeholder_in_stage2_chat(self):
         r = self.copy()
-        self.edit(r, REC2, lambda d: d["captures"][0].update(speaker="lead"))
+        self.edit(r, REC2, lambda d: [c.update(speaker="lead") for c in d["captures"]])
         self.fails("G2", r, "Stage 2 chat: Stakeholder took part")
 
     def test_g2_stage2_conversation_missing(self):
@@ -346,7 +369,7 @@ class LiveStakeholderDocs(unittest.TestCase):
         for s in ("public brief", "persona", "never", "lock"):
             self.assertIn(s, role)
         rules = _doc("docs/rules.md")
-        for s in ("Stakeholder reads only", "preference is not a fact", "Stakeholder approval is never a lock"):
+        for s in ("Stakeholder reads only", "preference is not a fact", "The Stakeholder locks Stages 1, 2 and 5"):
             self.assertIn(s, rules)
         stages = _doc("docs/stages.md")
         self.assertIn("Freeze counts restart at zero", stages)

@@ -2,37 +2,92 @@
 
 Use this adapter for the five-stage case layout. It keeps the roles, grounding judgments and single review rounds in [stages.md](stages.md). It checks evidence and file contracts. The heavy project gates under `artifacts/` have a separate contract.
 
-Run from the workflow checkout on Linux with Python 3.10+, Rscript and (for provenance capture) strace. Use one run directory per case. The Gate Runner operates the gate commands. Keep the database with the Database Connector and share only authorized packets.
+Run from the workflow checkout on Linux with Python 3.10+, Rscript and (for provenance capture) strace. Use one run directory per case. The Gate Runner runs checks and never locks. Keep the database with the Database Connector and share only authorized packets.
+
+Use the [Stage 1 advisor procedure](stage1_advisor.md) to draft the brief before init. The Stakeholder asks in plain words. For a decision, the Lead Designer drafts the brief from the request, dictionary (names and meanings only) and `requests/index.md`. Answer a simple factual question directly without starting a run.
 
 ```sh
 export PATH="/path/to/R/bin:$PATH"
-harness() { python3 -m gates.harness "$@"; }
+harness() { PYTHONDONTWRITEBYTECODE=1 python3 -B -m gates.harness "$@"; }
 run="$PWD/run-c01"
 harness init "$run" --case-id c01 --brief /path/brief.md --db /path/data.sqlite
 harness timing "$run" framing_started
-# Co-design options, tradeoffs and action triggers. Save the decision and the single confirm-or-correct exchange.
+# Save the decision and one round (offer, executive reply and latest four-line recap).
 harness stakeholder "$run" 1 --file /path/round.md
 harness gate "$run" 1 --attempt c01-s1-001
 harness verify "$run" 1 --attempt c01-s1-001
-harness lock "$run" 1 --by owner --approval "Approved as written"
+harness lock "$run" 1 --by stakeholder --approval "I lock the agreed decision and question."
 harness catalog "$run"
 # Add stage2/stage2_question.md and capture the Stage 2 round.
 harness stakeholder "$run" 2 --file /path/round2.md
 harness gate "$run" 2
-harness lock "$run" 2 --by owner --approval "Approved including declared parameters"
+harness lock "$run" 2 --by stakeholder --approval "I lock this framing."
+# After each respective gate passes, the Parent runs the corresponding lock.
+harness lock "$run" 3 --by parent
+harness lock "$run" 4 --by parent
+# After gate 5 passes, send the summary and capture the Analyst's reply.
+harness signoff "$run" --file /path/analyst-reply.txt
+harness lock "$run" 5 --by stakeholder --approval "I lock this finish package."
+harness status "$run"
 ```
 
-Init requires an empty or new directory and a passing `python3 -m gates.version_check`. It records the report, branch, commit, clock and input hashes in `run_start.json`. It byte-copies `input/brief.md` and `input/data.sqlite` read-only. It creates `stage1/` through `stage5/`, `gates/attempts/`, `logs/reviews/`, `logs/stakeholder/` and an append-only-by-convention `timings.log` with local timestamps and epoch seconds. Commands other than read-only verify and status log an event. The gate checks that the two initial timing events survive. Supply a consistent, closed snapshot. Sidecars, symlinks and leftover .tmp files fail the gate.
+Init requires an empty or new directory and a passing `python3 -m gates.version_check`. It records the report, branch, commit, clock and input hashes in `run_start.json`. It byte-copies `input/brief.md` and `input/data.sqlite` read-only. It creates `stage1/` through `stage5/`, `gates/attempts/`, `logs/reviews/`, `logs/stakeholder/` and an append-only-by-convention `timings.log` with local timestamps and epoch seconds. Verify, status, exec-brief and signoff-brief are read-only. Other commands log an event. The gate checks that the two initial timing events survive. Supply a consistent, closed snapshot. Sidecars, symlinks and leftover .tmp files fail the gate.
+
+**Real runs are the default.** Use the Stakeholder's exact unconditional words for each approval. The Analyst reply file contains `signed off`. The sign-off binds the current Stage 5 PASS. A new PASS needs a new sign-off.
+
+At Stage 1 a direct “Yes” confirms the latest recap. For other bare affirmatives or at Stage 2 or 5, the Parent records the explicit lock question and immediate reply in one two-line `--approval` argument. Ask “Lock it? yes/no” (a named stage must be the current one) and preserve the exact words. The reply must be just yes, yep, yeah, ok, okay, sure or y, ignoring case and surrounding punctuation or space. A question alone cannot lock. At Stage 2 or 5 an unpaired yes cannot lock. Stage 5 still requires prior Analyst sign-off.
+
+```sh
+harness lock "$run" 1 --by stakeholder --approval "Parent: Lock it? yes/no
+Stakeholder: Yes!"
+```
+
+**Test runs only.** Add `--simulation` to init in a fresh directory. This sets `simulation_mode` in `run_start.json` once. Omission means false. Editing the start record invalidates the run. For Stages 1, 2 and 5 use the simulated locker as below. Locks and gate reports carry `"mode": "SIMULATED"`. The Parent commands and Analyst sign-off stay the same.
+
+```sh
+harness init "$test_run" --simulation --case-id c01 --brief /path/brief.md --db /path/data.sqlite
+# After the Stage 1 PASS
+harness lock "$test_run" 1 --by SIMULATED_STAKEHOLDER_LOCK --approval "I lock this decision."
+```
+
+## Stage 1 round record
+
+Follow the [advisor procedure](stage1_advisor.md#round-record) in `logs/stakeholder/stage1.md`. Offer one recommended frame and at most one alternative. Use a sourced `[PROPOSED from BRIEF]`, `[PROPOSED from INDEX: <case>]` or `[PROPOSED from SOURCE: <citation>]` tag for each suggested number. Record the executive’s own words after `[STAKEHOLDER]` or `Choice A:`. Then post these four contiguous lines.
+
+```text
+Frame: A — Review expansion.
+Numbers: 8% limit
+Exclusions: Canada
+Confirm to lock: Does this match what you want to lock?
+```
+
+Separate values and scope items with semicolons. Use `None` for each empty list. Numbers in the frame also count as confirmed values. After a correction, append the reply and a complete replacement recap in the same round. Record the latest frame, active values and scope exclusions in the decision. Declare supplied values on whole `PARAM <name> <value>` lines. The gate checks traceability and parity before lock and on replay. Get a separate clean confirmation. A changed value, condition or delayed lock requires another recap and confirmation.
+
+The action ban applies to frame points and the recap frame. It never applies to the Stakeholder’s decision text, choice or lock quote. Frame points may ask whether or if someone should or ought to act, as in “Decide whether Memphis ought to add a shift.” The whether or if must come earlier in the same clause; a comma, period, semicolon, colon, question mark or exclamation mark ends a clause. Negated modals such as “shouldn’t” and “ought not” count as advice, and “recommend”, “advise” and “suggest” are refused even inside a question. The phrase list is a heuristic. The Stage 5 critique and the review checklist still enforce “recommend a frame, never an action.”
 
 ## Evidence and repairs
 
-Repeat gate, verify and lock for each stage. Stop on any nonzero exit. Gate returns 0 for PASS, 1 for FAIL, 2 for TOOL_ERROR or a refused invocation. Verify optionally checks the requested attempt ID. Verify, lock, downstream gates and status rerun the workflow check and validate the evidence chain. They replay each required stage’s latest PASS against its recorded paths, hashes and mtimes, including the Stage 4 executions. Changed inputs, failed checks or exceptions prevent advancement. Superseded attempts retain structural, digest and chain checks without replay. Replay writes no receipts, locks or timing events. Use `--by bot` for 3 and 4. Stages 1, 2 and 5 require `--by owner` and nonblank `--approval`. Role names are case-insensitive. Never infer approval from Stakeholder feedback. After locking Stage 5 run `harness status "$run"` for missing housekeeping and chain errors.
+Repeat gate, verify and lock for each stage. Stop on any nonzero exit. Gate returns 0 for PASS, 1 for FAIL, 2 for TOOL_ERROR or a refused invocation. Verify optionally checks the requested attempt ID. Verify, lock, downstream gates and status rerun the workflow check and validate the evidence chain. They replay each required stage’s latest PASS against its recorded paths, hashes and mtimes, including the Stage 4 executions. Changed inputs, failed checks or exceptions prevent advancement. Superseded attempts retain structural, digest and chain checks without replay. Replay writes no receipts, locks or timing events. The Parent locks 3 and 4 after checks pass (`--by parent`). With `simulation_mode` on, the Stakeholder bot issues `SIMULATED_STAKEHOLDER_LOCK` at Stages 1, 2 and 5. With it off, only a real human can give Stakeholder approval. A documented Stage 2 schema skip uses the Parent lock described below in either mode. Obtain Analyst sign-off before sending Stage 5 to the Stakeholder. Never infer a lock from general feedback. After locking Stage 5 run `harness status "$run"` for missing housekeeping and chain errors.
 
 Each gate reruns the workflow check and writes a 0444 `gates/stageN_gate.json` with case, stage, version, attempt id, emitter, runner digests, workflow identity, version report, local and nanosecond times, checks, verdict and input paths, hashes and mtimes. The 0444 `gates/attempts/ID.json` binds the result, time and receipt digest. Subsequent receipts use `_v2`, `_v3`, etc. and reference the previous receipt by path and hash. IDs are unique across stages. The latest attempt controls advancement, including failed retries. Each `stageN/lock.json` records the locker, kind, approval, time, artifacts and receipt reference. The matching read-only `gates/stageN_lock.json` registers the lock path and digest. Prior stages need verified current passes and subsequent locks.
 
 Keep every gated file, including failed versions. Repair by adding a sibling such as `stage3_design_v2.md`. Use the highest numeric suffix for each family and avoid ties across aliases. Reissue the review for changed subjects, rerun the gate and lock the new evidence as `lock_v2.json`. Recheck downstream stages. History checks include all earlier attempts. Deleting or overwriting recorded evidence breaks the chain. Keep transient files outside the run.
 
-If gate 1 flags an owner correction, keep the original prose. Add a new Stage 1 round or decision version with a whole line such as `PARAM threshold 90%`. Rerun gate 1 and obtain the owner’s lock before proceeding. If Stage 1 was already locked, this creates `lock_v2.json`. Rerun gate 2 and renew any downstream locks.
+If gate 1 flags a missing parameter declaration, keep the original prose. Cite the brief or Stakeholder statement and add the supplied value to a new decision version on a whole line such as `PARAM threshold 90%`. Rerun gate 1 and obtain the Stakeholder’s lock before proceeding. If Stage 1 was already locked, this creates `lock_v2.json`. Rerun gate 2 and renew any downstream locks.
+
+## Executive and Analyst views
+
+Use `harness exec-brief "$run" --stage 1` for the current recap. Keep citations and parameter declarations in the audit files. At Stage 2, use the exchange above for a material surprise. Put `Surprise:`, `Impact:` and `Handling:` on separate lines in the log for `--stage 2`, then capture the reply. If profiling confirms the agreed scope, replace that exchange and lock with these commands.
+
+```sh
+harness stage2-skip "$run" --reason "The required fields and decision unit match the agreed scope."
+harness gate "$run" 2
+harness lock "$run" 2 --by parent
+```
+
+The skip writes `STAGE2_CHECK: no_surprise_skip` and a schema confirmation to the versioned Stage 2 log. This is a technical lock with no approval. Declare dependencies as `Required tables: orders` and `Required fields: orders.price, customer_id` in Stage 1. A missing dependency or structural surprise in Stage 2 notes requires the Stakeholder path. Review field meaning manually.
+
+After gate 5, show the Analyst `harness signoff-brief "$run"`. It covers gates, locks, the live input hash, retries, parity, trace warnings and critique notes before the decision. It summarizes recorded evidence and cannot prove independence. Capture `signed off` with the signoff command before sharing `harness exec-brief "$run" --stage 5`. Keep the full conclusion as the audit appendix. The gate checks Stage 1 Holds or Operational Holds bullets and `HOLD:` lines against the conclusion and submission, and requires a limits disclosure for substantive conclusions or explicit holds or causal design. Check the meaning of each restatement during critique.
 
 ## Stage 2 catalog and disclosure checks
 
@@ -40,11 +95,13 @@ The Connector runs catalog. Share only `stage2/stage2_catalog.json` and the auth
 
 Leave coverage, counts, ranges, samples and outcome distributions until Stage 4. Gate 1 scans Stage 1 artifacts and logs, including side notes. Gate 2 adds Stage 2, where JSON profiles must match the catalog. Gate 3 adds Stage 3 prose, including reviews, and gate 4 repeats the scan before running either track. All versions count. Capture evidence, fixture packets and Stage 3 code are separate from prose. Every lock must have the exact harness schema and refer to a matching PASS. Approval text is scanned. Planted locks and extra fields fail.
 
-The scan rejects digit-bearing tokens and common English number words unless they appear in the brief, the regenerated catalog or a current Stage 1 parameter value. It treats percentages, grouped numbers, dates, month-year pairs and ranges as units. It also flags count-table headings and row counts, including incidental schema numbers. Avoid numbered headings and lists. For a proposed rule parameter use a whole line such as `PARAM minimum_rate 88%` with an identifier and one whitespace-free value. Only the latest version of each Stage 1 family (round, decision and framing) contributes declared values to both gates. Carry forward any declarations still needed by earlier prose. Stage 2 and 3 declarations and superseded Stage 1 declarations never authorize values in prose. Names containing `observed`, `actual`, `live`, `measured`, `result`, `computed` or `calculated` are forbidden even on a standalone PARAM line. The scan also flags fractions and ordinals such as “a third” and “the fifth column” while allowing workflow terms such as “Stage 1” and “third-party”. The owner should check every declaration before approving.
+The harness allows conversational dates such as March 14 and small counts such as three months in Stage 1 replies and recaps. Choice phrases such as “that one” also work in approvals. Keep superseded values in the round history and declare only current parameters. Row counts and count tables remain subject to the statistic check. The scan recognizes model IDs, release versions and equivalent formatting of approved numeric parameters. It rejects other digit-bearing tokens and common English number words unless they appear in the brief, the regenerated catalog or a current Stage 1 parameter value. It treats percentages, grouped numbers, dates, month-year pairs and ranges as units. It also flags count-table headings and row counts, including incidental schema numbers. Avoid numbered headings and lists. For a rule parameter supplied by the brief or Stakeholder use a whole line such as `PARAM minimum_rate 88%` with an identifier and one whitespace-free value. Only the latest version of each Stage 1 family (round, decision and framing) contributes declared values to both gates. Carry forward any declarations still needed by earlier prose. Stage 2 and 3 declarations and superseded Stage 1 declarations never authorize values in prose. Names containing `observed`, `actual`, `live`, `measured`, `result`, `computed` or `calculated` are forbidden even on a standalone PARAM line. The scan also flags fractions and ordinals such as “a third” and “the fifth column” while allowing workflow terms such as “Stage 1” and “third-party”. Check each declaration against its citation before lock.
 
 This lexical rule can reject harmless text and miss paraphrases or reuse of allowed values. It cannot prevent database access. Check schema defaults and CREATE text before sharing. After a live disclosure, start a clean run with fresh blinded participants.
 
 ## Independent review and tool capture
+
+Parent prompt contracts and exact commands: [orchestration templates](orchestration_templates.md).
 
 ```sh
 harness review "$run" --stage 3 --tool claude --prompt /path/design-prompt --model MODEL --effort high -- claude -p

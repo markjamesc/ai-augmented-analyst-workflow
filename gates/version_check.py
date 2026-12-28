@@ -1,8 +1,8 @@
 """Start-of-run check for the combined workflow.
 
 A: stages, rules and roles/parent say "slimmed workflow" or "slimmed profile".
-Rules and parent include python3 -m gates.version_check. stages.md names owner locks
-1/2/5 only, bot locks 3/4, one Stakeholder confirm-or-correct before locks 1/2,
+Rules and parent include python3 -m gates.version_check. stages.md names Stakeholder locks
+1/2/5 only, Parent locks 3/4, one Stakeholder confirm-or-correct before locks 1/2,
 one independent review per stage 3/4/5 and grounding once at each stage end.
 A dropped list names per-message hash/byte/ack, Coordinator sign-off and Gate
 Runner, full check after every send, wording-only rounds, second Stage 1 reviewer
@@ -12,6 +12,7 @@ have applies_when, term_checks, meaning_holds, decision-bearing, typed ground an
 first-patch or decisive condition. Require design_inputs.stage4_checks and import.
 C: live derivability probes, declared_forward / FORWARD, fallback_taken with
 names_other_branch, and no conditional ban on "MISSING INPUT: none.".
+V2: Stage 1 advisor checks in both layouts and a real-by-default run switch.
 """
 import argparse
 import json
@@ -32,16 +33,13 @@ def _stages(*numbers):
 
 
 ONE = r"\b(?:one|1|single)\b"
-OWNER = _stages(1, 2, 5)
-BOT = _stages(3, 4)
+STAKEHOLDER = _stages(1, 2, 5)
+PARENT = _stages(3, 4)
 LOCKS = _stages(1, 2)
 REVIEWS = rf"(?:{_stages(3, 4, 5)}|stages? 3 ?(?:-|to|through) ?5)"
 SLIM = {
-    "owner locks 1/2/5 only": [
-        rf"(?:owner[^.;]{{0,20}}lock[^.;]{{0,30}}{OWNER}|{OWNER}[^.;]{{0,35}}lock[^.;]{{0,15}}owner)",
-        rf"(?:only[^.;]{{0,45}}{OWNER}|{OWNER}[^.;]{{0,20}}only)"],
-    "bot locks 3/4": [
-        rf"(?:bot[^.;]{{0,20}}lock[^.;]{{0,30}}{BOT}|{BOT}[^.;]{{0,35}}lock[^.;]{{0,15}}bot)"],
+    "Stakeholder locks 1/2/5": [rf"stakeholder locks {STAKEHOLDER}"],
+    "Parent locks 3/4 after checks": [rf"parent locks {PARENT} once their checks pass"],
     "Stakeholder round before locks 1/2": [
         rf"(?:{ONE} (?:stakeholder|confirm|round)|stakeholder.{{0,35}}{ONE} round)",
         r"stakeholder.{0,40}confirm|confirm.{0,40}stakeholder",
@@ -86,7 +84,7 @@ def _live_checks(root, failures):
 def check_repo(root=ROOT):
     """Return a JSON-ready result with failures grouped by pillar."""
     root = Path(root)
-    errors = {"A": [], "B": [], "C": []}
+    errors = {"A": [], "B": [], "C": [], "V2": []}
 
     def read(path, pillar):
         try:
@@ -129,6 +127,17 @@ def check_repo(root=ROOT):
     else:
         for label, patterns in DROPPED.items():
             require("A", "docs/stages.md", " ".join(dropped), patterns, label)
+
+    for path, patterns in {
+        "docs/stage1_advisor.md": ["PROPOSED", "SIMULATED_STAKEHOLDER_LOCK"],
+        "gates/stage1_advisor.py": [r"^def check\("],
+        "gates/stage_gates.py": [r"stage1_advisor\.project_check\("],
+        "gates/harness/checks.py": [r"stage1_advisor\.check\("],
+        "gates/harness/__main__.py": ['"--simulation", action="store_true"', "simulation_mode=args.simulation"],
+        "gates/lock_mode.py": [r'get\("simulation_mode", False\)', "SIMULATED_STAKEHOLDER_LOCK"],
+        "gates/harness/evidence.py": [r"lock_mode\.check\("],
+    }.items():
+        require("V2", path, read(path, "V2"), patterns)
 
     design = read("gates/design_inputs.py", "B")
     stage = read("gates/stage_gates.py", "B")

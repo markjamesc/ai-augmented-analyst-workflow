@@ -42,7 +42,7 @@ MISSING INPUT: <item>
 ```
 
 ## Parent duties
-Gate runs (G0 included), captures, promotes, seals and closes are done by the Gate Runner; SQL is executed by the Database Connector; stage advancement is the Coordinator's (docs/roles/). Every `gates.handoff` command (request, prepare, send-record, intake, resume, close) and `gates.techlock lock` are run by the Gate Runner, never by the parent. The parent's own duties:
+Gate runs (G0 included), captures, promotes, seals and closes are done by the Gate Runner; SQL is executed by the Database Connector; stage advancement is the Coordinator's (docs/roles/). Every `gates.handoff` command (request, prepare, send-record, intake, resume, close) is run by the Gate Runner, never by the parent. The parent locks Stages 3 and 4 with `gates.techlock lock` after all checks pass; the Gate Runner never locks. The parent's own duties:
 - Write each packet's text and hand it to the Gate Runner; the Gate Runner's `gates.handoff prepare` lists it in `artifacts/packets/index.json` (id, path, status draft/sent/answered, sealed sha256, and the sealed reply once answered) and runs G0 before each send and after each capture. You never edit the index by hand.
 - Build each sent packet from the template as a new file; never send the template. G0 rejects `TEMPLATE` text, `{{placeholders}}` and the format's `<...>` placeholders.
 - A packet is answered only when the child's reply arrives and ends with `ANSWERED <PACKET_ID>` then `END_REPLY <SEND_ID> <nonce>`, and the Gate Runner's `gates.handoff intake` promotes it on a G0 PASS. A file appearing on disk is not a completed send.
@@ -55,23 +55,22 @@ Gate runs (G0 included), captures, promotes, seals and closes are done by the Ga
 - Never attach a template JSON (`*.example.json`) or any JSON with placeholder references as an input. Attach the adapted, real file or a prose summary (G0).
 
 ## Live Stakeholder chat (Stages 1 and 2)
-The Stakeholder gets no packet. It is briefed with exactly two files, the public brief and the persona the parent writes from it, and speaks only in the group chat with the owner and the parent. The Gate Runner records the chat with the capture tool, never by hand:
+The Stakeholder opens the request in plain words and gets no packet. In simulation the bot starts with the public brief and the persona the parent writes from it. Follow the [Stage 1 advisor procedure](stage1_advisor.md). Record the proposal, response and confirmations in `logs/stakeholder/stage1.md` in one round. The Gate Runner records the chat with the capture tool, never by hand:
 
 ```text
-python3 -m gates.stakeholder init <root> --stage 1 --brief <brief> --persona <persona> --run-kind live
+python3 -m gates.stakeholder init <root> --stage 1 --brief <brief> [--persona <simulation persona>] --run-kind live
 python3 -m gates.stakeholder capture <root> --stage 1 --id S1-M01 --speaker stakeholder --timestamp <ISO with zone> --text-file <exact chat text>
 python3 -m gates.stakeholder statement <root> --stage 1 --id ST1 --capture S1-M01 --kind brief_fact --quote "<exact words>" --brief-quote "<brief line>"
 python3 -m gates.receipt render <root> --stage 1        # the view is rendered from the receipt the Lead wrote
-python3 -m gates.receipt check <root> --stage 1         # owner card: bytes and sha256 from the files; must PASS
-python3 -m gates.stakeholder lock <root> --stage 1 --capture <owner capture id> --quote "<owner's lock words>" --expect-sha256 <sha256 from the card>
+python3 -m gates.receipt check <root> --stage 1         # receipt card: bytes and sha256 from the files; must PASS
 ```
 
 - The text file holds the message exactly as it appears in the chat (copied from the chat record, not retyped). The tool writes `captures/stage<N>_chat/<id>.txt` once, read-only, computes its sha256 and regenerates `SHA256SUMS`.
 - Capture the Stakeholder's and the owner's messages the stage relies on (the parent's own questions may be captured too, speaker `lead`).
-- Register only statements you will cite; a statement's quote must be in its capture. Kinds: `brief_fact` (with the brief line), `preference`, `clarification`, `twist`, `rule_change` (owner's words, or `--authorized-by <owner capture> --authorized-quote <words>`).
-- Run the lock command only after the owner's own lock message is captured, and after the decision document (Stage 1) or framing (Stage 2) is final; the lock binds that file's hash.
+- Register only statements you will cite. A statement's quote must be in its capture. Kinds: `brief_fact` (with the brief line), `preference`, `clarification`, `twist`, `rule_change`. Cite the brief or a Stakeholder statement for each Stage 1 number.
+- Bind the Stakeholder’s captured lock words to the checked hash of the final decision document (Stage 1) or framing (Stage 2). With `simulation_mode` on, the Stakeholder bot issues `SIMULATED_STAKEHOLDER_LOCK` at Stages 1, 2 and 5. With it off, only a real human Stakeholder lock passes.
 - A rehearsal uses `--run-kind rehearsal` and `--label "REHEARSAL MOCK"` on every capture.
-- Stage 1 and Stage 2 packets to the Lead Designer, Second Designer and Risk Reviewer list the conversation record and every capture as inputs (whole, with hashes), alongside the brief.
+- List the brief, conversation record and captures (whole, with hashes) in the Lead Designer’s Stage 1 packet and the Stage 2 framing packets. There is no second Stage 1 reviewer.
 
 ## Stage 3 packets for the Second Designer
 - First packet: Stage 3 inputs only. Do not include the Lead Designer's draft or reasoning.

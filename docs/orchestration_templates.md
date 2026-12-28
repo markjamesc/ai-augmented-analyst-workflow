@@ -1,0 +1,163 @@
+# Parent orchestration: review and tool-run templates
+
+Use these templates on every V2 run for the blind Stage 3 design review, the blind Stage 5 critique and the blind Stage 4 Track B Codex run. They encode the mechanical contract the harness enforces and the operational fixes learned on the BTS airline V2 showcase. The Gate Runner runs every harness command; the Parent drafts the prompt files and checks the captured output. The evidence rules in [hardened_harness.md](hardened_harness.md#independent-review-and-tool-capture) still govern.
+
+Set up once per shell, from the workflow checkout:
+
+```sh
+# Ensure Rscript (with tidyverse, DBI, RSQLite) is on PATH
+harness() { LC_ALL=C PYTHONDONTWRITEBYTECODE=1 python3 -B -m gates.harness "$@"; }
+run="/path/to/run"          # the run root
+prep="/path/to/prep"        # prompt files live OUTSIDE the run root
+```
+
+Keep prompt drafts, extracts and scratch files outside the run root. Anything written under `run/logs/` is evidence or is scanned as prose.
+
+## Template 1: Stage 3 blind Claude design review
+
+Harness command: `gates.harness review --stage 3`.
+
+### Command
+
+```sh
+harness review "$run" --stage 3 --tool claude --prompt "$prep/stage3_review_prompt.txt" \
+  --model claude-opus-5-6 --effort xhigh \
+  -- claude -p --model claude-opus-5-6 --effort xhigh --tools "" --restricted --strict-mcp-config --output-format text
+
+# Copy the captured stdout to the review document with plain cp (never cp -p):
+cp "$run/logs/reviews/stage3_claude.stdout" "$run/stage3/stage3_claude_review.md"
+# A later capture is auto-versioned; copy the matching pair, for example:
+# cp "$run/logs/reviews/stage3_claude_v2.stdout" "$run/stage3/stage3_claude_review_v2.md"
+```
+
+`--tools ""`, `--restricted` and `--strict-mcp-config` keep the reviewer blind: it has no filesystem or MCP tools and sees only the embedded packet. `--output-format text` makes stdout the plain review text that the gate compares byte for byte with the copied document.
+
+### Subjects
+
+Stage 3 covers the latest version of every file under `stage3/` except reviews and locks. List each one with its current SHA-256 (`sha256sum "$run"/stage3/*`). The usual subjects are `stage3_design.md`, `stage3_fixtures.py` and `fixtures.json`; add any Stage 3 SQL or other file that is present. Embed the locked Stage 1 decision, the locked Stage 2 question, the Stage 2 catalog and every subject in the prompt, because the reviewer cannot open files. Include the rc24.1 date rule (`CAST(strftime(...) AS INTEGER)`) in the review checklist.
+
+### Prompt contract
+
+```text
+You are the blind independent Stage 3 Design Reviewer. All artifacts are embedded below; you have no filesystem tools. Do not emit tool calls.
+
+EXACT OUTPUT FORMAT REQUIRED BY THE MECHANICAL GATE:
+- Line 1 MUST be literally VERDICT: PASS or VERDICT: FAIL, with no leading blank line, no markdown bolding, no heading and no preamble.
+- The next lines MUST echo each reviewed subject as "<filename>: <sha256>", one per line:
+  stage3_design.md: <sha256 of stage3_design.md>
+  stage3_fixtures.py: <sha256 of stage3_fixtures.py>
+  fixtures.json: <sha256 of fixtures.json>
+- Then write a short prose summary. SCANNER-SAFE WORDING: outside the hashes above, use no digits, no decimals, no defect codes that contain digits, and no spelled-out number words (for example the words for three or five, ordinals, half or dozen). Do not write waiver or parent ruling.
+
+Check: <design checks for this case, written without digits>
+```
+
+Why: the gate requires the first nonblank line of the latest review to be exactly `VERDICT: PASS`, and requires the full SHA-256 of every current subject somewhere in the review. Gate 3 scans Stage 3 prose, including the copied review, for live statistics, so stray digits or number words in the reviewer's prose can fail the blind scan. The sixty-four-character hex hashes are exempt from that scan.
+
+## Template 2: Stage 5 blind Claude critique
+
+Harness command: `gates.harness review --stage 5`.
+
+### Command
+
+```sh
+harness review "$run" --stage 5 --tool claude --prompt "$prep/stage5_critique_prompt.txt" \
+  --model claude-opus-5-6 --effort xhigh \
+  -- claude -p --model claude-opus-5-6 --effort xhigh --tools "" --restricted --strict-mcp-config --output-format text
+
+cp "$run/logs/reviews/stage5_claude.stdout" "$run/stage5/stage5_claude_critique.md"
+# Later captures: cp "$run/logs/reviews/stage5_claude_v2.stdout" "$run/stage5/stage5_claude_critique_v2.md"
+```
+
+### Programmatic Stage 4 extraction rule
+
+Build the Stage 4 evidence block from the actual file. Never guess key names and never hand-write a summary shape. On the showcase run the first critique packet summarized `carrier_origin_summary` under an invented `carve_out_rows` key that came out empty, so the reviewer could not check the pair-level figures.
+
+1. Inspect the real top-level keys and types:
+
+```sh
+python3 -B -c 'import json,sys; d=json.load(open(sys.argv[1])); print(type(d).__name__); [print(k, type(v).__name__, len(v) if isinstance(v,(list,dict)) else v) for k,v in (d.items() if isinstance(d,dict) else [])]' "$run/stage4/track_a_result.json"
+```
+
+2. Serialize the evidence with the keys exactly as they are. Keep every top-level value that is not a long row list in full. For each long list of row objects, keep the row count and every flagged row, where a flagged row is any row with at least one boolean field set to true (for example a qualification flag), detected from the data rather than assumed by name:
+
+```sh
+python3 -B - "$run/stage4/track_a_result.json" > "$prep/stage5_stage4_extract.json" <<'EOF'
+import json, sys
+data = json.load(open(sys.argv[1]))
+LONG = 50
+
+def flagged(rows):
+    return [r for r in rows if isinstance(r, dict) and any(v is True for v in r.values())]
+
+out = {"top_level_keys": list(data) if isinstance(data, dict) else None}
+if isinstance(data, dict):
+    for key, value in data.items():
+        if isinstance(value, list) and len(value) > LONG:
+            out[key] = {"total_rows": len(value), "flagged_rows": flagged(value),
+                        "note": "long list: row count plus every row with a true boolean field"}
+        else:
+            out[key] = value
+else:
+    out["result"] = data
+json.dump(out, sys.stdout, indent=2)
+EOF
+```
+
+3. Before sending, confirm the extract is faithful: every top-level key of `track_a_result.json` appears in the extract, each long list reports its true row count, and its `flagged_rows` is not empty when the conclusion names flagged rows. If the design flags rows without boolean fields, include those rows by the field the reviewed design names, and say which field was used. Embed the extract, the locked Stage 1 decision, `stage5_conclusion.md` and `stage5_submission.json` in the prompt.
+
+### Prompt contract
+
+```text
+You are the independent Stage 5 critique reviewer. Critically review stage5_conclusion.md and stage5_submission.json against the locked Stage 1 Decision and the exact Stage 4 verified live results below (Track A SQL equals Track B tidyverse R). Check numeric grounding (including pair-level or row-level figures), preservation of every locked Stage 1 hold, disclosure of limits, and alignment with the locked decision rule.
+
+STRICT OUTPUT FORMAT REQUIREMENT:
+- Line 1 MUST be literally VERDICT: PASS (no blocking defects) or VERDICT: FAIL (any blocking defect). No markdown bolding, no preamble, no heading before Line 1.
+- Lines 2 and 3 MUST echo the exact subject hashes:
+stage5_conclusion.md: <sha256 of stage5_conclusion.md>
+stage5_submission.json: <sha256 of stage5_submission.json>
+- Then give blocking defects, non-blocking observations and a scope note. If any required evidence is missing from this packet, say so and do not treat the unverified claim as checked.
+
+=== LOCKED STAGE 1 DECISION ===
+<locked Stage 1 decision>
+
+=== STAGE 4 VERIFIED LIVE RESULTS (EXACT FROM track_a_result.json) ===
+<extract produced by the rule above>
+
+=== SUBJECT: stage5_conclusion.md ===
+<conclusion>
+
+=== SUBJECT: stage5_submission.json ===
+<submission>
+```
+
+A `VERDICT: FAIL` stays on disk as history. Repair by adding a new conclusion or submission version, rebuild the prompt, rerun the review (the harness writes the next `_vN` capture) and copy that capture's stdout to the matching critique version.
+
+## Template 3: Stage 4 blind Track B Codex execution
+
+Always launch Codex through `gates.harness tool-run` from the very first attempt. Never run Codex directly and redirect it into ad-hoc `.stdout` or `.stderr` files inside `run/logs/`: capture files are write-once, a stray sibling makes the harness refuse the capture name ("incomplete transcript already exists"), and a capture missing its prompt, model or effort fails the Track B provenance check at gate 4.
+
+```sh
+LC_ALL=C PYTHONDONTWRITEBYTECODE=1 python3 -B -m gates.harness tool-run \
+  --name track_b_codex --tool codex --model <model> --effort <effort> --strace \
+  --prompt <prompt_file> <run_root> \
+  -- codex exec -s workspace-write --skip-git-repo-check -C <run_root>/stage4 -
+```
+
+Why every flag matters:
+
+- `--name track_b_codex`: gate 4 looks for the latest `logs/track_b_codex*.json`. The harness auto-versions reruns to `track_b_codex_v2`, `track_b_codex_v3` and so on. Never pass `_v2` yourself; a name ending in `_vN` is refused as invalid.
+- `--tool codex`: Track B requires Codex, and the first command token's basename must be `codex`.
+- `--prompt <prompt_file>`: the harness saves the prompt as a read-only (`0444`) `.prompt` sibling and pipes it to the command's stdin. The gate checks the prompt digest recorded in the metadata.
+- `--model <model>` and `--effort <effort>`: both must be non-empty strings in the capture metadata or `capture_files()` rejects the capture. Omitting them records null and fails gate 4.
+- `--strace`: records the file, process and network trace as a non-empty read-only (`0444`) `.strace` sibling, the blindness proof that Track B did not read Track A files or the snapshot outside its contract. Gate 4 requires it. Inspect the trace after the run.
+- `-s workspace-write`: lets Codex write its Track B outputs in its workspace. `--skip-git-repo-check` allows the run folder, which is not a git repository. `-C <run_root>/stage4` sets the Codex working directory. The final `-` tells `codex exec` to read the prompt from stdin.
+- Bare `codex` as the first command token: never wrap it in `bash -c`, because the basename check expects `codex`.
+
+The Track B prompt tells Codex to read only the reviewed Stage 3 design and its own Track B script, never to read, list or reference any `track_a*` file, to run the Track B script for fixtures and live output as the design declares, and to finish with a one-line summary.
+
+## Operational guardrails learned in the V2 showcase
+
+- **Stakeholder logs.** Keep `run/logs/stakeholder/` strictly for Stages 1 and 2: `stage1.md` and `stage2.md` (and their versions) only. The blind scan reads every file under `logs/`, so a Stage 5 Stakeholder dialogue saved there is scanned for live statistics at gate 5. Save the Stage 5 Stakeholder dialogue outside `run/`, beside the run folder.
+- **Executive lock messages.** In the Stage 1 lock message in the executive chat, include a short two- to three-sentence plain-English summary of the locked Stage 1 Decision. In the Stage 2 lock message, include a short plain-English summary of the locked Stage 2 Question. Keep the full audit specs on disk.
+- **Modification times.** Copy staged artifacts into the run with plain `cp`, not `cp -p`, after `init` or the prior stage lock, so modification times stay strictly sequential. `cp -p` preserves the older source time and can put a file before the evidence it must follow.

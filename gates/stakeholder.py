@@ -1,11 +1,11 @@
 """Live Stakeholder conversation for Stages 1 and 2: capture tool and the checks G1 and G2 run (docs/stages.md,
 "Stage 1 and Stage 2 conversation"; docs/rules.md 31-36).
 
-Stages 1 (decision) and 2 (question framing) run as a group chat between the Stakeholder (a role that plays the business
-person, briefed only with the public brief and a persona written from it), the owner and the parent. Every Stakeholder
+Stages 1 (decision) and 2 (question framing) run as a group chat between the Stakeholder, the owner and the parent.
+Only a simulated Stakeholder needs a persona. Every Stakeholder
 and owner message the stage relies on is captured exactly, one write-once read-only file per message, by this tool.
 The decision document and the framing cite those captures (through registered statements) alongside the brief. The
-owner locks each stage in his own words; the Stakeholder's approval is business feedback and never a lock.
+Stakeholder locks each stage in their own words.
 
 Commands (all paths project-relative; each refuses and changes nothing on a bad input; exit 0 ok, 1 refused, 2 usage):
   python3 -m gates.stakeholder init <root> --stage 1|2 --brief <rel> [--persona <rel>] --run-kind live|rehearsal
@@ -13,14 +13,15 @@ Commands (all paths project-relative; each refuses and changes nothing on a bad 
           --timestamp <ISO with zone> --text-file <file holding the exact chat text> [--label "REHEARSAL MOCK"]
   python3 -m gates.stakeholder statement <root> --stage 1|2 --id <ST id> --capture <ID> --kind <kind> --quote <text>
           [--brief-quote <text>] [--authorized-by <owner capture ID> --authorized-quote <text>]
-  python3 -m gates.stakeholder lock <root> --stage 1|2 --capture <owner capture ID> --quote <text>
+  python3 -m gates.stakeholder lock <root> --stage 1|2 --capture <Stakeholder capture ID> --quote <text>
+          [--question-capture <preceding lead capture ID for a bare affirmative>]
           --expect-sha256 <receipt sha256 from `python3 -m gates.receipt check`>
   (lock refuses unless the structured-receipt precheck PASSes and the lock capture is strictly later than every
   capture the receipt cites; captures need seconds-precision timestamps)
 
 Files: conversation record artifacts/stage<N>/conversation.json; captures captures/stage<N>_chat/<ID>.txt plus
-captures/stage<N>_chat/SHA256SUMS (sha256sum format, regenerated from the files); owner lock
-artifacts/stage<N>_owner_lock.json bound to the exact hash of the stage's subject (Stage 1 decision document, Stage 2
+captures/stage<N>_chat/SHA256SUMS (sha256sum format, regenerated from the files); Stakeholder lock
+artifacts/stage<N>_stakeholder_lock.json bound to the exact hash of the stage's subject (Stage 1 decision document, Stage 2
 framing).
 
 Capture file layout (header, a line `---`, then the chat text byte for byte):
@@ -34,13 +35,17 @@ Capture file layout (header, a line `---`, then the chat text byte for byte):
 """
 from __future__ import annotations
 
+import calendar
 import datetime
+from decimal import Decimal
 import json
 import os
 import re
 import stat
 import sys
+import unicodedata
 
+from gates import lock_mode
 from gates.common import (TIMESTAMP_RE, load_json_strict, ref_current, ref_of, safe_rel, sha256_file, text,
                           write_json_atomic)
 
@@ -59,20 +64,274 @@ FORBIDDEN_INPUT_RE = re.compile(r"(^|/)(private[^/]*|original|scoring|keys?|pack
 # Words that mark a business preference or a gap in the brief, not a fact the brief settles (docs/rules.md 33).
 PREFERENCE_RE = re.compile(r"\b(prefer\w*|rather|my (own )?(view|preference|guess)|i'?d like|i would like|"
                            r"(brief|it) (doesn'?t|does not) say|not in the brief)\b", re.IGNORECASE)
-# The owner's lock must use a lock word and must not be negated or conditional (docs/rules.md 35).
+# The Stakeholder's lock must use a lock word and must not be negated or conditional (docs/rules.md 35).
 LOCK_RE = re.compile(r"\b(lock(ed)?|approve[ds]?|confirm(ed)?|agree[ds]?|go ahead|sign(ed)? off|accept(ed)?)\b", re.IGNORECASE)
 NEGATION_RE = re.compile(r"\b(don'?t|do not|not|never|no|hold off|wait|until|unless|if)\b", re.IGNORECASE)
-# Phrases that confirm a lock rather than negate it ("Lock it, no changes."); removed before the negation check.
-CONFIRMING_NO_RE = re.compile(r"\b(no (more |further |other )?(changes?|edits?|tweaks?|revisions?|questions?)( needed)?|nothing (else |more )?to change)\b",
-                              re.IGNORECASE)
+CONTRARY_RE = re.compile(r"\b(?:\w+n't|cannot|refus(?:e[ds]?|ing)|reject(?:ed|ing|s)?|withdraw|revoke|cancel|decline)\b", re.I)
+# Require a pause or an immediate approval after a reassurance. Keep the "not"
+# in "not a problem I can approve" and the "no" in "no issues resolved".
+CONFIRMING_NO_RE = re.compile(
+    r"\b(?:"
+    r"(?:no (?:problems?|issues?|objections?)(?: at all)?|not a problem(?: at all)?|"
+    r"(?:can't|cannot|don't|do not) see any (?:problems?|issues?)|nothing wrong)(?: here| there)?"
+    # Without a pause, only "I <lock word>" or a plain command form may follow, so
+    # "I don't see any issues approved by legal" keeps its "don't".
+    rf"(?=\s*(?:[,;:.!?–—-]|$|I {LOCK_RE.pattern}|"
+    r"(?:approve|lock|confirm|agree|accept|go ahead|sign off|ok(?:ay)?)\b))|"
+    r"no (?:more |further |other )?(?:changes?|edits?|tweaks?|revisions?|questions?)(?: needed)?|"
+    r"nothing (?:else |more )?to change)\b", re.I)
 
 
-def plain_lock(q):
-    """True when the quote uses a lock word and is not negated or conditional (docs/rules.md 35)."""
-    if not text(q) or LOCK_RE.search(q) is None:
+def plain_lock(q, stage=None):
+    """True when the quote uses a lock word and is not negated or conditional (docs/rules.md 35).
+    Stage 1 also requires a current, unconditional lock of Stage 1 (stage1_lock)."""
+    if not text(q):
         return False
-    return NEGATION_RE.search(CONFIRMING_NO_RE.sub(" ", q)) is None
-NUM_RE = re.compile(r"(?<![\w.])[-+]?\d[\d,]*(?:\.\d+)?%?(?![\w])")
+    if str(stage) == "1":
+        return stage1_lock(q)
+    q = norm(q).replace("’", "'")
+    if LOCK_RE.search(q) is None and lock_mode.SIM_LOCK not in q:
+        return False
+    remaining = CONFIRMING_NO_RE.sub(" ", q)
+    if re.search(r"\?|\b(?:maybe|except|pending|but|hold on|let me think|subject to|provided|assuming|perhaps)\b",
+                 remaining, re.I):
+        return False
+    return not (NEGATION_RE.search(remaining) or CONTRARY_RE.search(remaining))
+
+
+# Stage 1 only. Everyday reassurances that read like "no problem" (followed by a pause or a lock word).
+STAGE1_REASSURED_RE = re.compile(
+    r"\b(?:(?:I have|I've|I've got|there are|there's|there is) )?no (?:more |further |other )?"
+    r"(?:concerns?|worries|notes?|comments?|feedback)(?: from me| here| at all)?"
+    rf"(?=\s*(?:[,;:.!?–—-]|$|I {LOCK_RE.pattern}|(?:approve|lock|confirm|agree|accept|go ahead|sign off)\b))"
+    r"|\bno need to wait(?=\s*(?:[,;:.!?–—-]|$))", re.I)
+STAGE_WORD_RE = re.compile(r"\bstage\s+(one|two|three|four|five)\b", re.I)
+STAGE_WORDS = {"one": "1", "two": "2", "three": "3", "four": "4", "five": "5"}
+
+
+def _stage1_stages(s):
+    s = STAGE_WORD_RE.sub(lambda m: "stage " + STAGE_WORDS[m[1].lower()], s)
+    return set(re.findall(r"\bstage\s+(\d+)\b(?!\.\d)", s, re.I))
+
+
+# Stage 1 only: ordinary follow-ups whose negation, "if" or date does not govern the lock.
+STAGE1_FOLLOWUP_RE = re.compile(
+    r"\bno rush\b|\b(?:don['’]?t|do not|never) forget\b|\b(?:don['’]?t|do not) (?:have|see) any\b|"
+    r"\b(?:don['’]?t|do not) need to (?:see|review|check)\b|\bno need to\b(?!\s+(?:lock|approve|confirm|wait)\b)|"
+    r"\bcan['’]?t wait\b|\blet['’]?s not waste\b|\bdon['’]?t wait on me\b|"
+    r"\b(?:i['’]?m|i am|i['’]?ll be) (?:travel+ing|away|out|off)(?:\s+(?:tomorrow|next week))?\b|"
+    r"\b(?:i )?won['’]?t be (?:reachable|available|around)(?:\s+(?:tomorrow|next week))?\b", re.I)
+# Stage 1 only: a forward instruction to begin the next stage after locking is not a lock of that stage.
+STAGE1_NEXT_STAGE_RE = re.compile(
+    r"\b(?:start|begin|move (?:on )?to|proceed (?:to|with)|go (?:on )?to|continue (?:to|with)|kick off|on to)\s+"
+    r"(?:on\s+)?(?:to\s+)?stage\s*(?:2|two)\b", re.I)
+# Remove only complete courtesy clauses. Their dates and negations do not
+# qualify approval, while any adjoining condition remains visible.
+_COURTESY = re.compile(
+    r"(?:^|(?<=[.,;:!?–—]))\s*(?:"
+    r"(?:sorry|apologies) for (?:the )?(?:delay|wait|late reply)|"
+    r"see you (?:tomorrow|later|soon|next week)|"
+    r"after (?:reviewing|checking|reading)(?: (?:it|this|the (?:brief|decision|proposal)))?|"
+    r"we can't keep waiting on this|no more waiting|i'll get back to you on the deck|"
+    r"no (?:issues?|concerns?|objections?) from (?:me|us)|"
+    r"(?:i wouldn't|don't|do not) change (?:anything|a thing)|(?:don't|do not) wait (?:for|on) (?:me|us)|"
+    r"i (?:don't|do not) have anything to add|i have no changes|no hurry|"
+    r"(?:that|this|it) was the only (?:change|edit|revision) (?:i|we) wanted|"
+    r"(?:let (?:me|us) know|(?:call|email|contact|ask) \w+) if you (?:have (?:any )?questions|need (?:anything|help))|"
+    r"if you (?:have (?:any )?questions|need (?:anything|help)),? (?:ask|call|contact|email) \w+|"
+    r"when (?:can|should|will) (?:i|we) (?:expect|get|see|receive) (?:the )?(?:results|report|numbers)\??|"
+    r"(?:don't|do not) (?:share|distribute|forward) (?:this|it) externally"
+    r")(?=\s*(?:[.,;:!?–—]|$))", re.I)
+
+
+def _stage1_text(words):
+    s = norm(re.sub(r"[\r\n]+", ". ", words)).replace("’", "'")
+    s = _COURTESY.sub(" ok ", s)
+    s = re.sub(r"^\s*no\s*[,;:–—-]\s*(?=(?:lock|approve|go ahead)\b)", "", s, flags=re.I)
+    s = re.sub(r"\b(?:you have|(?:it|this|that) has) (?:my|our) (?:approval|sign[- ]off|go[- ]ahead)\b", "I approve", s, flags=re.I)
+    s = re.sub(r"\blocking (it|this|that) in\b", r"lock \1", s, flags=re.I)
+    s = STAGE1_FOLLOWUP_RE.sub(" ok ", s)
+    return STAGE1_REASSURED_RE.sub(" ", CONFIRMING_NO_RE.sub(" ", s))
+
+
+RECAP_RETRY = "Post an updated 4-line recap and get a clean confirmation."
+
+
+# Parse the whole reply as approval clauses and optional acknowledgements.
+# Unknown clauses require a fresh recap, even after an explicit approval.
+_TARGET = (r"(?:it|this|that|this one|stage (?:1|one)|(?:the|this) (?:recap|decision|frame|framing|stage)|"
+           r"(?:frame |option )?[a-z])")
+_APPROVAL = re.compile(
+    rf"(?:(?:i|we|i've|we've|i hereby) )?{LOCK_RE.pattern}"
+    rf"(?: (?:on |with |in )?{_TARGET})?(?: in| as (?:written|is)| now| please| whenever you're ready)?"
+    r"|(?:frame [a-z]|recap|everything's|stage 1) (?:approved|locked|confirmed)"
+    r"|good to lock|i'm signing off(?: on stage 1)?|you've got my approval(?: for stage 1)?"
+    r"|consider this my approval|i agree that this is ready|agreed on the frame and the numbers"
+    r"|(?:the board and|i checked with legal and) i approve|confirm stage 1 with"
+    r"|(?:yes|go ahead and|let's|you can|i need you to) lock it(?: in)?|i lock the agreed decision and question"
+    r"|correct|yes(?: please)?|simulated_stakeholder_lock", re.I)
+_ACK = re.compile(
+    r"(?:ok(?:ay)?|please|thanks|thank you|exactly|great|nice work|looks (?:good|right)|that's (?:right|the one)"
+    r"|yep|sure|perfect|all good|sounds good|looks good to me|that works|i'm good with this"
+    r"|the recap is right|that's (?:correct|what i want to lock)|(?:let's )?proceed"
+    r"|it does|(?:that )?matches(?: what i want to lock)?|ready when you are|nothing needs to change"
+    r"|we all agreed on this|(?:finance|legal|the board) (?:has )?(?:approved|signed off)(?: the budget| it too)?"
+    r"|i would have approved it last (?:week|month|year)|start the (?:analysis|next stage)|ok to notify \w+"
+    r"|let me know when it's ready|ask \w+ for the data|we can revisit after the pilot"
+    r"|i'll (?:review|send|share) the (?:deck|report|slides)(?: tomorrow| later)?)", re.I)
+_REPEAT = re.compile(r"(?:yes,? )?(?:lock it|approved)(?: at|:) ([$£€]?\d+(?:\.\d+)?%?)(?:, no ([\w ]+))?"
+                     r"|yes,? ([$£€]?\d+(?:\.\d+)?%?) is right[.!] lock it", re.I)
+
+
+def stage1_lock(words):
+    if not text(words):
+        return False
+    s = norm(words).replace("’", "'").strip(" .!")
+    if _REPEAT.fullmatch(s):
+        return True  # The caller binds the repeated value to the current recap.
+    s = STAGE1_NEXT_STAGE_RE.sub("start the next stage", _stage1_text(words)).lower()
+    s = re.sub(r"^stakeholder:\s*", "", s)
+    s = re.sub(r"^(?:approved|lock it|do you agree)\?\s+(?=(?:yes,? )?i )", "", s)
+    s = re.sub(r"\bany questions\?$", "", s)
+    approved = False
+    for part in re.split(r"[,;.!–—]+", s):
+        part = re.sub(r"^(?:then|so|nice work|please) ", "", norm(part))
+        if not part or _ACK.fullmatch(part) or re.fullmatch(r"frame [a-z]", part):
+            continue
+        if not _APPROVAL.fullmatch(part):
+            return False
+        approved = True
+    return approved
+
+
+def affirmative(words):
+    """Return the whole affirmative token, ignoring only surrounding punctuation and space."""
+    if not text(words):
+        return None
+    token = words.lower().strip()
+    start, end = 0, len(token)
+    while start < end and (token[start].isspace() or unicodedata.category(token[start]).startswith("P")):
+        start += 1
+    while end > start and (token[end - 1].isspace() or unicodedata.category(token[end - 1]).startswith("P")):
+        end -= 1
+    token = token[start:end]
+    return token if token in ("yes", "yep", "yeah", "ok", "okay", "sure", "y") else None
+
+
+def lock_question(words, stage):
+    """One explicit question. Only the trailing yes/no prompt is exempt from negation checks."""
+    if not text(words):
+        return False
+    match = re.fullmatch(r"([^?]+)\?(?:\s*yes\s*/\s*no[.!]?)?", norm(words).replace("’", "'"), re.I)
+    if not match:
+        return False
+    q = match[1]
+    if SENTENCE_END_RE.search(q) or lock_mode.SIM_LOCK in q.upper():
+        return False
+    # The capture or command already binds the stage. A named stage must be the current one.
+    if str(stage) == "1" and not STAGE1_LOCK_QUESTION_RE.match(q.strip()) or str(stage) == "1" and re.search(
+            r"\b(?:or|any|anything|chang\w*|edit\w*|revis\w*|review\w*|defer\w*|time|need\w*|wait\w*|first|"
+            r"else|more|before|concerns?|questions?|tomorrow|tonight|later|soon|next|subject to|pending|"
+            r"receipt|report|file|draft|email)\b", q, re.I) or str(stage) == "1" and not _stage1_stages(q) <= {"1"}:
+        # Stage 1: a direct request to lock now, not a question about changes, time, review or alternatives.
+        return False
+    return (LOCK_RE.search(q) is not None and re.findall(r"\bstage\s+(\d+)\b(?!\.\d)", q, re.I) in ([], [str(stage)])
+            and not NEGATION_RE.search(q) and not CONTRARY_RE.search(q)
+            and not re.search(r"\b(nope|avoid|skip|delay|postpone|hold|without|later|instead)\b", q, re.I))
+
+
+STAGE1_LOCK_QUESTION_RE = re.compile(
+    r"(?:(?:ok(?:ay)?|so|great|alright|all right|good)[,\s]+)?"
+    r"(?:(?:can|shall|may|should|could) (?:I|we)\s+|(?:do you|would you like (?:me|us) to|want (?:me|us) to)\s+)?"
+    r"(?:lock|approve|confirm|sign off)\b"
+    r"(?:\s+(?:it|this|that|stage\s*(?:1|one)|(?:this|the) (?:decision|frame|framing|stage)|now|please|as written))*[\s,.!]*$",
+    re.I)
+
+
+# Stage 1 only: a short unconditional reply that adds courtesy or the lock itself to the affirmative.
+STAGE1_PAIR_REPLY_RE = re.compile(
+    r"(?:yes|yep|yeah|yup|ok|okay|sure|y)(?:\W+(?:please|thanks|thank you|lock it|go ahead|approved|confirmed|"
+    r"(?:looks|sounds) (?:good|great|right)|do it|please do|lock it please|please lock it|go ahead and lock it))?", re.I)
+
+
+def pair_answer(words, stage):
+    """The bare affirmative of a confirmation pair. Stage 1 refuses a question ("yes?") and also accepts a short
+    polite or explicit unconditional reply ("yes please", "yes, lock it")."""
+    if not text(words) or "?" in words:
+        return None
+    if str(stage) != "1":
+        return affirmative(words)
+    token = affirmative(words)
+    if token:
+        return token
+    s = norm(words).replace("’", "'").strip(" .!…")
+    return s.lower() if STAGE1_PAIR_REPLY_RE.fullmatch(s) else None
+
+
+# A period inside a number such as 8.5 does not end the sentence.
+SENTENCE_END_RE = re.compile(r"[!?\r\n]|(?<=\w)(?<!\d)\.|\.(?!\d)")
+
+
+# Bind an explicitly named approval target to the recorded choice, which
+# can differ from the recommendation. A bare "approve" has no such target.
+_FRAME_TARGET = re.compile(
+    rf"\b(?:{LOCK_RE.pattern}|go|yes to|choose|pick)\s+(?:(?:on|in|with)\s+)?"
+    r"(?:(?:frame|option|choice)\s+)?(?P<letter>[b-z]|a(?=\s*(?:$|[.,;:!?]|please\b|now\b|as\b|and\b)))\b", re.I)
+
+
+def lock_targets(words):
+    named = re.findall(r"\b(?:frame|option|choice) ([a-z])\b", words, re.I)
+    return {letter.upper() for letter in named} | {m["letter"].upper() for m in _FRAME_TARGET.finditer(words)}
+
+
+def lock_frame_matches(words, round_text):
+    from gates import stage1_advisor as advisor
+    targets = lock_targets(words)
+    repeat = _REPEAT.fullmatch(norm(words).strip(" .!"))
+    if not targets and not repeat:
+        return True
+    blocks = advisor.captured_blocks(round_text or "")
+    if blocks:
+        try:
+            recap = advisor.Recap.read(blocks[-1])
+        except ValueError:
+            return False
+        if repeat:
+            return (advisor.numbers(repeat[1] or repeat[3]) <= recap.values[0]
+                    and (not repeat[2] or repeat[2].lower() == "changes"
+                         or advisor.normalized(repeat[2]) in advisor.scope_items(recap.exclusions)))
+        return targets == {advisor.frame_letter(recap.frame)}
+    if repeat:
+        return False
+    choices = re.findall(r"^\s*Choice ([A-Z]):", round_text or "", re.M)
+    return len(choices) == 1 and targets == {choices[0]}
+
+
+def captured_lock(quote, body, stage=None, round_text=None):
+    if not plain_lock(quote, stage) or not body:
+        return False
+    if str(stage) == "1" and not (stage1_lock(body) and lock_frame_matches(body, round_text)):
+        return False
+    if str(stage) == "1" and affirmative(quote) == "yes" and affirmative(body) != "yes":
+        return False
+    # Preserve line boundaries while allowing the usual whitespace normalization.
+    pattern = r"\s+".join(map(re.escape, quote.split()))
+    for match in re.finditer(pattern, body):
+        before = SENTENCE_END_RE.split(body[:match.start()])[-1]
+        after = SENTENCE_END_RE.split(body[match.end():], maxsplit=1)[0]
+        if str(stage) == "1":
+            # A different affirmative sentence cannot turn a quoted question into a lock.
+            after = body[match.end():match.end() + len(after) + 1]
+        if plain_lock(before + match[0] + after, stage):
+            return True
+    return False
+
+
+def mock_label(label):
+    return "MOCK" in label.upper() or "REHEARSAL" in label.upper()
+
+
+_DIGITS = r"(?<![\w.])[-+]?(?:\d(?:[\d,]*\d)?(?:\.\d+)?|\.\d+)"
 
 
 class Refused(Exception):
@@ -89,7 +348,7 @@ def capture_dir(stage):
 
 
 def lock_rel(stage):
-    return f"artifacts/stage{stage}_owner_lock.json"
+    return f"artifacts/stage{stage}_stakeholder_lock.json"
 
 
 def norm(s):
@@ -98,40 +357,64 @@ def norm(s):
 
 # Number-trace false alarms (v03 ST1-20 '12' vs the brief's 'twelve'; ST1-23 '9:41' read as 9 and 41; slimming review
 # change 1). Clock times are not quantities: H:MM or HH:MM(:SS), hours 0-23, minutes 00-59, optional am/pm. A ratio such
-# as 7:3 (one-digit right side) is still read as numbers. Spelled numbers are read on the brief side only (words=True),
-# so a digit in a statement can trace to a word in the brief; an invented number is still untraced.
+# as 7:3 (one-digit right side) is still read as numbers. Brief and threshold checks opt into spelled numbers.
 CLOCK_RE = re.compile(r"(?<![\w.:])(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?(?:\s?[ap]\.?m\.?)?(?![\w:])", re.I)
 _UNITS = ("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen "
           "seventeen eighteen nineteen").split()
 _TENS = {"twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90}
-NUM_WORDS = dict({w: i for i, w in enumerate(_UNITS)}, **_TENS, hundred=100)
-NUM_WORD_RE = re.compile(r"\b(?:(" + "|".join(_TENS) + r")[-\s](one|two|three|four|five|six|seven|eight|nine)|("
-                         + "|".join(NUM_WORDS) + r"))\b", re.I)
+_SCALES = {"grand": 1000, "hundred": 100, "thousand": 1000, "million": 10**6, "billion": 10**9, "trillion": 10**12}
+NUM_WORDS = dict({w: i for i, w in enumerate(_UNITS)}, **_TENS, **_SCALES)
+_COMPOUND = rf"(?:{'|'.join(_TENS)})[- ](?:{'|'.join(_UNITS[1:10])})"
+_CARDINAL = rf"(?:{_COMPOUND}|{'|'.join(_UNITS + list(_TENS))})"
+_SCALE = rf"(?:{'|'.join(_SCALES)})"
+# Match the entire quantity before looking for standalone tokens. This also
+# keeps a citation for "$40" from matching the start of "$40 thousand".
+COMPOUND_NUMBER = rf"(?:{_DIGITS}|\b(?:a|{_CARDINAL}))\s+{_SCALE}\b|\b{_COMPOUND}\b"
+_NUMBER = re.compile(rf"{COMPOUND_NUMBER}|{_DIGITS}(?:(?:mm|bn|[kmb])?%?(?!\w)|"
+                     r"(?=(?:bps|x|pts?|hrs?|hours?|mins?|days?|wks?|mos?|yrs?|[hdsw]|st|nd|rd|th)\b))|"
+                     rf"\b(?:{_CARDINAL}|{_SCALE})\b", re.I)
+_HUNDREDS = re.compile(rf"\b(a|{'|'.join(_UNITS[1:10])}) hundred(?: and|[- ])?\s*({_CARDINAL})\b", re.I)
+_RANGE = re.compile(rf"({_DIGITS})\s*(to|[-–])\s*([$£€]?\d+(?:\.\d+)?)\s*({_SCALE})\b", re.I)
+_MULTIPLIER = {"k": 1000, "m": 10**6, "mm": 10**6, "b": 10**9, "bn": 10**9}
 
 
-def word_numbers(s):
-    """Spelled-out numbers in s as the same strings numbers() returns ('twelve' -> '12.0', 'twenty-five' -> '25.0')."""
-    out = set()
-    for m in NUM_WORD_RE.finditer(s or ""):
-        if m.group(1):
-            out.add(str(float(_TENS[m.group(1).lower()] + NUM_WORDS[m.group(2).lower()])))
-        else:
-            out.add(str(float(NUM_WORDS[m.group(3).lower()])))
-    return out
+_MONTHS = {month.lower(): n for n, month in enumerate(calendar.month_name) if n}
+_DATE = re.compile(rf"\b({'|'.join(_MONTHS)}) (\d{{1,2}})(?:st|nd|rd|th)?,? (\d{{4}})\b")
+
+
+def _cardinal(raw):
+    return 1 if raw == "a" else sum(NUM_WORDS[w] for w in re.split("[- ]", raw))
 
 
 def numbers(s, words=False):
-    """Numbers written in s (clock times skipped). words=True also reads spelled-out numbers (brief side only)."""
+    """Canonical quantities, skipping clock times. Bare number words are opt-in."""
     out = set()
-    s = CLOCK_RE.sub(" ", s or "")
+    s = CLOCK_RE.sub(" ", s or "").lower()
+    s = _DATE.sub(lambda m: f"{m[3]}-{_MONTHS[m[1]]}-{m[2]}", s)
+    s = _RANGE.sub(r"\1 \4 to \3 \4", s)
     if words:
-        out |= word_numbers(s)
-    for m in NUM_RE.finditer(s):
-        t = m.group(0).replace(",", "").rstrip("%").lstrip("+")
-        try:
-            out.add(str(float(t)))
-        except ValueError:
-            pass
+        s = _HUNDREDS.sub(lambda m: str(100 * _cardinal(m[1]) + _cardinal(m[2])), s)
+        s = re.sub(rf"\b({_CARDINAL}|\d+) and a half\b",
+                   lambda m: (m[1] if m[1].isdigit() else str(_cardinal(m[1]))) + ".5", s)
+        s = re.sub(r"\ba quarter\b|\bquarter(?= of\b)|^quarter$", "0.25", s)
+        s = re.sub(r"\b(?:(?:a|one) )?half\b", "0.5", s)
+    for match in _NUMBER.finditer(s):
+        raw = match[0].lower().rstrip("%").replace(",", "")
+        scale = 1
+        parts = raw.rsplit(None, 1)
+        if len(parts) == 2 and parts[1] in _SCALES:
+            raw, scale = parts[0], _SCALES[parts[1]]
+        if raw[0].isalpha():
+            if not words and scale == 1:
+                continue
+            value = _cardinal(raw)
+        else:
+            if suffix := re.search(r"[a-z]+$", raw):
+                scale = _MULTIPLIER[suffix[0]]
+                raw = raw[:suffix.start()]
+            value = raw
+        canonical = format((Decimal(value) * scale).normalize(), "f")
+        out.add(canonical if "." in canonical else canonical + ".0")
     return out
 
 
@@ -202,9 +485,9 @@ def init(root, stage, brief, persona=None, run_kind="live"):
         if FORBIDDEN_INPUT_RE.search(rel):
             raise Refused(f"{rel}: the Stakeholder may never read this path")
         refs.append(r)
-    if stage == "1" and not persona:
+    if lock_mode.persona_required(root, stage) and not persona:
         raise Refused("Stage 1 needs the persona the parent wrote from the brief")
-    rec = {"stage": stage, "run_kind": run_kind, "brief": refs[0], "persona": refs[1] if persona else None,
+    rec = {"stage": stage, "mode": lock_mode.mode(root), "run_kind": run_kind, "brief": refs[0], "persona": refs[1] if persona else None,
            "stakeholder_inputs": refs, "capture_dir": capture_dir(stage), "captures": [], "opening": None,
            "statements": []}
     _save_record(root, stage, rec)
@@ -308,20 +591,66 @@ def _cited_capture_times(root, stage, subject):
     return out
 
 
-def lock(root, stage, cid, quote, expect_sha256=None):
-    """Write the owner lock. Refuses unless: the capture is the owner's, the quote is in it and is a plain lock; the
+def _question_ref(root, stage, rec, qid, reply, quote, body):
+    """Reconstruct the pair from current captures on both write and replay."""
+    token = pair_answer(quote, stage)
+    if not (text(qid) and reply and token and token == pair_answer(body, stage) and rec.get("stage") == stage):
+        return None
+    captures = rec["captures"]
+    if not isinstance(captures, list) or not all(isinstance(c, dict) for c in captures):
+        return None
+    question = next((c for c in captures if c.get("id") == qid), None)
+    if not question or question.get("speaker") != "lead" or reply.get("speaker") != "stakeholder":
+        return None
+    start, end = (parse_ts(c.get("timestamp")) for c in (question, reply))
+    if not start or not end or start >= end:
+        return None
+    # Ties at either endpoint make adjacency ambiguous. File insertion order is irrelevant.
+    for c in captures:
+        if c is question or c is reply:
+            continue
+        t = parse_ts(c.get("timestamp"))
+        if not t or start <= t <= end:
+            return None
+    for c in (question, reply):
+        if c.get("path") != f"{capture_dir(stage)}/{c['id']}.txt" or not ref_current(root, c):
+            return None
+        with open(os.path.join(root, c["path"]), "rb") as fh:
+            header, words = parse_capture(fh.read())
+        if not header or any(header.get(k) != v for k, v in (
+                ("CAPTURE_ID", c["id"]), ("STAGE", stage), ("SPEAKER", c["speaker"]), ("TIMESTAMP", c["timestamp"]))):
+            return None
+        if (c is question and not lock_question(words, stage)) or (c is reply and words != body):
+            return None
+    return {k: question[k] for k in ("id", "path", "sha256")}
+
+
+def lock(root, stage, cid, quote, expect_sha256=None, question_capture=None):
+    """Require the Stakeholder's own captured plain lock or confirmed reply. Also require that the
     stage receipt passes the structured-receipt precheck (gates/receipt.py: receipt built, view rendered from it);
-    the expected sha256 (from the owner card, never typed) equals the current receipt; and the lock capture is strictly
+    the expected sha256 (from the receipt card, never typed) equals the current receipt; and the lock capture is strictly
     later than every capture the receipt cites (slimming review section 1C and change 3)."""
     from gates import receipt as RC
     rec = _load_record(root, stage)
     c, body = _capture_body(root, rec, cid)
-    if c is None or c.get("speaker") != "owner":
-        raise Refused("a lock cites an owner capture; the Stakeholder's approval is never a lock")
+    if c is None or c.get("speaker") != "stakeholder" or not ref_current(root, c):
+        raise Refused("a lock requires a Stakeholder capture")
+    by = lock_mode.captured_by(quote)
+    try:
+        lock_mode.check(root, stage, by, rec.get("mode"), body)
+    except ValueError as exc:
+        raise Refused(str(exc)) from exc
     if norm(quote) not in norm(body):
         raise Refused(f"the quote is not in capture {cid}")
-    if not plain_lock(quote):
-        raise Refused("the quote is not a plain lock (lock word, not negated or conditional)")
+    if question_capture is not None:
+        question = _question_ref(root, stage, rec, question_capture, c, quote, body)
+        if not question:
+            raise Refused("expected a lead lock question immediately followed by a bare Stakeholder affirmative. "
+                          + (RECAP_RETRY if stage == "1" else ""))
+    else:
+        round_text = read_text(root, "logs/stakeholder/stage1.md") if stage == "1" else None
+        if not captured_lock(quote, body, stage, round_text):
+            raise Refused("the quote is not a plain lock. " + (RECAP_RETRY if stage == "1" else "Expected unconditional approval."))
     p = os.path.join(root, lock_rel(stage))
     if os.path.exists(p):
         raise Refused(f"{lock_rel(stage)} exists; a new lock is a new version (supersede it first)")
@@ -330,16 +659,19 @@ def lock(root, stage, cid, quote, expect_sha256=None):
         raise Refused(f"{SUBJECT[stage]} missing")
     if expect_sha256 is not None and expect_sha256 != subj["sha256"]:
         raise Refused(f"expected sha256 {expect_sha256!r} is not the current {SUBJECT[stage]} ({subj['sha256']}); "
-                      "generate the owner card from the file (python3 -m gates.receipt check)")
+                      "generate the receipt card from the file (python3 -m gates.receipt check)")
     pc = RC.precheck_record(root, stage, [expect_sha256] if expect_sha256 is not None else None)
+    pc["mode"] = rec["mode"]
     if pc["result"] != "PASS":
         raise Refused(f"structured-receipt precheck FAIL for Stage {stage}: {pc['failing']}")
     t = parse_ts(c.get("timestamp"))
     early = [x for x, tx in _cited_capture_times(root, stage, subj) if tx is None or t is None or not t > tx]
     if early:
         raise Refused(f"the lock capture {cid} is not strictly later than cited capture(s) {sorted(set(early))}")
-    obj = {"stage": stage, "subject": subj, "conversation": record_rel(stage), "capture": cid, "quote": quote,
+    obj = {"stage": stage, "mode": rec["mode"], "by": by, "subject": subj, "conversation": record_rel(stage), "capture": cid, "quote": quote,
            "receipt_precheck": pc}
+    if question_capture is not None:
+        obj["lock_question"] = question
     write_json_atomic(obj, p)
     return obj
 
@@ -368,6 +700,7 @@ def conversation_checks(g, stage):
         return None
     root = g.root
     g.add(f"{L}: record stage", str(rec.get("stage")) == stage, f"stage must equal {stage}")
+    g.add(f"{L}: run mode unchanged", rec.get("mode") == lock_mode.mode(root), "must match run start")
     kind = rec.get("run_kind")
     g.add(f"{L}: run kind", kind in ("live", "rehearsal"), "run_kind live | rehearsal")
     brief = rec.get("brief")
@@ -379,7 +712,7 @@ def conversation_checks(g, stage):
     # Stakeholder isolation (rules 32): exactly the brief and the persona, nothing forbidden.
     persona = rec.get("persona")
     inputs = rec.get("stakeholder_inputs")
-    if stage == "1" or persona is not None:
+    if lock_mode.persona_required(root, stage) or persona is not None:
         ok_p = ref_current(root, persona)
         if ok_p:
             g.use(persona["path"])
@@ -407,7 +740,7 @@ def conversation_checks(g, stage):
           + (f"; bad: {shape_bad}" if shape_bad else ""))
     stale, writable, header_bad, label_bad, bodies = [], [], [], [], {}
     for c in caps:
-        if not isinstance(c, dict) or not text(c.get("path")):
+        if not isinstance(c, dict) or not text(c.get("id")) or not text(c.get("path")):
             continue
         if not ref_current(root, c):
             stale.append(c.get("id"))
@@ -424,7 +757,7 @@ def conversation_checks(g, stage):
             continue
         bodies[c["id"]] = body
         lab = h.get("LABEL", "")
-        if (kind == "live" and ("MOCK" in lab.upper() or "REHEARSAL" in lab.upper())) or (kind == "rehearsal" and lab != MOCK_LABEL):
+        if (kind == "live" and mock_label(lab)) or (kind == "rehearsal" and lab != MOCK_LABEL):
             label_bad.append(c["id"])
     g.add(f"{L}: capture hashes generated from the files", not stale,
           "each capture's sha256 equals the file's sha256" + (f"; mismatched or missing: {stale}" if stale else ""))
@@ -464,6 +797,10 @@ def _authorized(conv, s):
             and _in(a.get("quote"), conv.bodies.get(a.get("capture"))))
 
 
+def stakeholder_statement(conv, s):
+    return conv.captures.get(s.get("capture"), {}).get("speaker") == "stakeholder"
+
+
 def statement_checks(g, L, conv):
     sts = conv.rec.get("statements")
     sts = sts if isinstance(sts, list) else None
@@ -483,9 +820,9 @@ def statement_checks(g, L, conv):
                 fact_bad.append(s["id"])
             if PREFERENCE_RE.search(s["quote"]):
                 pref_fact.append(s["id"])
-        if s["kind"] in ("rule_change", "twist") and not _authorized(conv, s):
+        if s["kind"] in ("rule_change", "twist") and not stakeholder_statement(conv, s):
             rule_bad.append(s["id"])
-        if speaker == "stakeholder" and not (s["kind"] in ("rule_change", "twist") and _authorized(conv, s)):
+        if speaker != "stakeholder":
             extra = numbers(s["quote"]) - brief_nums
             if extra:
                 num_bad.append(f"{s['id']}: {sorted(extra)}")
@@ -496,10 +833,10 @@ def statement_checks(g, L, conv):
           "a brief_fact carries a brief_quote found in the brief" + (f"; bad: {fact_bad}" if fact_bad else ""))
     g.add(f"{L}: a stakeholder preference is not a brief fact", not pref_fact,
           "a statement worded as a preference or a gap in the brief is kind preference/clarification" + (f"; bad: {pref_fact}" if pref_fact else ""))
-    g.add(f"{L}: rule, threshold or definition changes need an owner capture", not rule_bad,
-          "a rule_change or twist is the owner's words or authorised_by an owner capture (quote in it)" + (f"; bad: {rule_bad}" if rule_bad else ""))
-    g.add(f"{L}: stakeholder numbers traced to the brief", not num_bad,
-          "every number in a Stakeholder statement is in the brief unless an owner capture authorises the change"
+    g.add(f"{L}: rule, threshold or definition changes need a Stakeholder capture", not rule_bad,
+          "a rule_change or twist quotes the Stakeholder" + (f"; bad: {rule_bad}" if rule_bad else ""))
+    g.add(f"{L}: numbers traced to brief or Stakeholder", not num_bad,
+          "only the Stakeholder supplies new numbers"
           + (f"; untraced: {num_bad}" if num_bad else ""))
 
 
@@ -540,7 +877,7 @@ def source_checks(g, label, sources, convs, brief_text):
             cited_ts.append(parse_ts(conv.captures[st["capture"]]["timestamp"]))
             if use == "fact" and st.get("kind") != "brief_fact":
                 as_fact.append(s["statement"])
-            elif use in ("rule_change", "twist") and (st.get("kind") != use or not _authorized(conv, st)):
+            elif use in ("rule_change", "twist") and (st.get("kind") != use or not stakeholder_statement(conv, st)):
                 use_bad.append(s["statement"])
         elif text(s.get("capture")) and set(s) <= {"capture", "quote", "use"}:
             n_chat += 1
@@ -562,32 +899,48 @@ def source_checks(g, label, sources, convs, brief_text):
           "cited statements and quotes found in a current capture" + (f"; not captured: {uncaptured}" if uncaptured else ""))
     g.add(f"{L}: no preference or chat remark used as a brief fact", not as_fact,
           "use 'fact' only for a brief_fact statement" + (f"; bad: {as_fact}" if as_fact else ""))
-    g.add(f"{L}: rule changes cited only with owner authority", not use_bad,
-          "use rule_change/twist only for an owner-authorised statement of that kind" + (f"; bad: {use_bad}" if use_bad else ""))
+    g.add(f"{L}: rule changes cited only with Stakeholder authority", not use_bad,
+          "use rule_change/twist only for a Stakeholder statement of that kind" + (f"; bad: {use_bad}" if use_bad else ""))
     return [t for t in cited_ts if t is not None]
 
 
 def lock_checks(g, stage, conv, cited_ts):
-    """The owner locks the stage in his own words; Stakeholder approval never counts (rule 35)."""
-    L = f"Stage {stage} owner lock"
+    """Require a captured Stakeholder lock (rule 35)."""
+    L = f"Stage {stage} Stakeholder lock"
     rel = lock_rel(stage)
     lk = g.load(rel, L)
-    if lk is None:
-        g.add(f"{L}: owner's own words captured", False, f"{rel} missing")
+    if not isinstance(lk, dict):
+        g.add(f"{L}: Stakeholder's own words captured", False, f"{rel} missing")
         return
     subj = lk.get("subject")
     g.add(f"{L}: for the current {SUBJECT[stage]}", isinstance(subj, dict) and subj.get("path") == SUBJECT[stage]
           and ref_current(g.root, subj), "subject {path, sha256} = the current file")
     g.add(f"{L}: names this stage's conversation", lk.get("conversation") == record_rel(stage), f"conversation = {record_rel(stage)}")
     cid = lk.get("capture")
+    if not text(cid):
+        g.add(f"{L}: invalid capture", False, "expected a capture id")
+        return
     c = conv.captures.get(cid) if conv else None
     body = conv.bodies.get(cid) if conv else None
-    g.add(f"{L}: owner's own words (Stakeholder approval never counts)", c is not None and c.get("speaker") == "owner",
-          f"capture {cid!r} speaker is {c.get('speaker') if c else 'not captured'}; must be owner")
+    g.add(f"{L}: Stakeholder's own words", c is not None and c.get("speaker") == "stakeholder",
+          f"capture {cid!r} must be from the Stakeholder")
     q = lk.get("quote")
-    g.add(f"{L}: quote is in the owner capture", _in(q, body), "quote found in the capture")
-    g.add(f"{L}: plain lock words", plain_lock(q),
-          "the quote says lock/approve/confirm/agree/go ahead/sign off/accept, not negated or conditional ('no changes' is fine)")
+    try:
+        lock_mode.check(g.root, stage, lk.get("by"), lk.get("mode"), body)
+        g.add(f"{L}: lock mode", lk.get("by") == lock_mode.captured_by(q) and lk.get("stage") == stage,
+              "lock marker and stage must match")
+    except ValueError as exc:
+        g.add(f"{L}: lock mode", False, str(exc))
+    g.add(f"{L}: quote is in the Stakeholder capture", _in(q, body), "quote found in the capture")
+    if "lock_question" in lk:
+        ref = lk["lock_question"]
+        valid = (isinstance(ref, dict) and conv is not None
+                 and ref == _question_ref(g.root, stage, conv.rec, ref.get("id"), c, q, body))
+        g.add(f"{L}: confirmation pair", valid, "current lead lock question immediately followed by a bare affirmative")
+    else:
+        round_text = read_text(g.root, "logs/stakeholder/stage1.md") if stage == "1" else None
+        g.add(f"{L}: plain lock words", captured_lock(q, body, stage, round_text),
+              RECAP_RETRY if stage == "1" else "the quote says lock/approve/confirm/agree/go ahead/sign off/accept, not negated or conditional ('no changes' is fine)")
     t = parse_ts(c.get("timestamp")) if c else None
     late = t is not None and all(t > x for x in cited_ts)
     g.add(f"{L}: after every message it relies on", late,
@@ -595,6 +948,7 @@ def lock_checks(g, stage, conv, cited_ts):
     from gates import receipt as RC
     ok_pc, det_pc = RC.recorded_precheck_ok(g.root, lk, stage)
     g.add(f"{L}: structured receipt checked before the lock", ok_pc, det_pc)
+    return lk
 
 
 # ------------------------------------------------------------------------------------------------ CLI
@@ -633,9 +987,9 @@ def main(argv=None):
                             o.get("authorized_by"), o.get("authorized_quote"))
         else:
             if not text(o.get("expect_sha256")):
-                raise Refused("--expect-sha256 <the receipt sha256 from the owner card> is required for a lock")
-            res = lock(root, stage, o["capture"], o["quote"], o["expect_sha256"])
-    except (Refused, KeyError, FileNotFoundError, FileExistsError) as e:
+                raise Refused("--expect-sha256 <the receipt sha256 from the receipt card> is required for a lock")
+            res = lock(root, stage, o["capture"], o["quote"], o["expect_sha256"], o.get("question_capture"))
+    except (Refused, KeyError, ValueError, OSError) as e:
         print(json.dumps({"result": "REFUSED", "error": f"{type(e).__name__}: {e}"}))
         return 1
     print(json.dumps({"result": "OK", cmd: res}, indent=1))

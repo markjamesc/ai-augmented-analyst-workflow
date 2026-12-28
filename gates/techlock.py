@@ -1,7 +1,7 @@
 """Technical lock for Stages 3 and 4 (FIX_PLAN_v01 item 5: lock split).
 
-The owner locks Stages 1, 2 and 5 with his own captured words (gates.stakeholder lock, gates.approval approve). Stages 3 and 4
-are locked by the Gate Runner with this tool, only after every check passes; no human words are needed and none substitute.
+The Stakeholder locks Stages 1, 2 and 5 with their own captured words (gates.stakeholder lock, gates.approval approve). Stages 3 and 4
+are locked by the Parent with this tool, only after every check passes; no human words are needed and none substitute.
 A note such as "owner already approved" or "all checks passed, Parent locked" is never read: only this receipt counts, and
 the validator recomputes everything it binds.
 
@@ -23,7 +23,7 @@ then appends one runner ledger line naming the receipt hash. A retry after a cra
 retry after a crash earlier starts afresh (the orphan files are never named by a receipt). The reviewed bytes are never
 changed: the receipt is a separate file that binds them by hash.
 
-Receipt: {tool, stage, run, pin {path, sha256, commit}, actor "gate_runner", locked_at_utc, subjects [{path, sha256}]
+Receipt: {tool, stage, run, pin {path, sha256, commit}, actor "parent", locked_at_utc, subjects [{path, sha256}]
 (every file the readiness checks read), reviews [...], attempts [gate records], attempt_records [{path, sha256, gate,
 attempt_id}], lockprecheck, close [close records, one per gate, recorded by the lock],
 stage3_lock (Stage 4), readiness {path, sha256, result, counts, phase}, history {path}}.
@@ -36,11 +36,12 @@ import os
 import secrets
 import sys
 
+from gates import lock_mode
 from gates.common import (FAIL, PASS, gate_record_current, load_json_strict, now_utc, ref_current, ref_of, safe_rel,
                           sha256_bytes, text)
 
 TOOL = "gates.techlock"
-ACTOR = "gate_runner"
+ACTOR = "parent"
 RECEIPT = {"3": "artifacts/stage3_technical_lock.json", "4": "artifacts/stage4_technical_lock.json"}
 DIR = "artifacts/techlock"
 ATTEMPT_GATES = {"3": ("G3S", "G3K"), "4": ("G4a", "G4b", "G4c", "G4d")}
@@ -170,14 +171,14 @@ def _run_id(root, run):
     return H._run_id(root)
 
 
-def _ledger_line_for(ledger, receipt_sha):
+def _ledger_line_for(ledger, receipt_sha, label):
     from gates import handoff as H
     for i, raw in enumerate(H._ledger_lines(ledger), 1):
         try:
             d = json.loads(raw)
         except ValueError:
             continue
-        if isinstance(d, dict) and d.get("actor") == ACTOR and d.get("tool") == TOOL and d.get("receipt_sha256") == receipt_sha:
+        if isinstance(d, dict) and d.get("actor") == ACTOR and d.get("tool") == TOOL and d.get("mode", "REAL") == label and d.get("receipt_sha256") == receipt_sha:
             return i
     return None
 
@@ -230,6 +231,8 @@ def lock(root, stage, expect=None, ledger=None, run=None):
     stage = str(stage)
     if stage not in RECEIPT:
         raise Refused("--stage 3 or 4")
+    label = lock_mode.mode(root)
+    lock_mode.check(root, stage, ACTOR, label)
     led = H.ledger_path(root, ledger)
     rel = RECEIPT[stage]
     full = os.path.join(root, rel)
@@ -237,13 +240,13 @@ def lock(root, stage, expect=None, ledger=None, run=None):
         # crash retry: the receipt was written but the ledger line was not; finish it if the receipt is still valid
         data = _read(full)
         sha = sha256_bytes(data)
-        if _ledger_line_for(led, sha) is None:
+        if _ledger_line_for(led, sha, label) is None:
             v = [x for x in validate(root, stage, need_ledger=False) if not x[1]]
             if v:
                 raise Refused(f"{rel} exists without its ledger line and is not valid: {[n for n, _, _ in v]}; supersede it")
             if expect is not None:
                 H.check_prefix(led, expect)
-            H.append_ledger(led, {"event": f"Stage {stage} technical lock (completed after interruption)", "actor": ACTOR,
+            H.append_ledger(led, {"event": f"Stage {stage} technical lock (completed after interruption)", "actor": ACTOR, "mode": label,
                                   "tool": TOOL, "stage": stage, "receipt": rel, "receipt_sha256": sha})
             return json.loads(data)
         raise Refused(f"{rel} exists; a new lock is a new version (supersede it first)")
@@ -260,7 +263,7 @@ def lock(root, stage, expect=None, ledger=None, run=None):
     from gates import attempt as A
     from gates import close as C
     closes = []
-    for gid in ATTEMPT_GATES[stage]:       # the Gate Runner records each close it relied on (rc2 review B2)
+    for gid in ATTEMPT_GATES[stage]:       # the Parent records each close it relied on (rc2 review B2)
         cc = C.close_check(root, gid)
         if cc["result"] != PASS:
             raise Refused(f"Stage {stage} technical lock refused; close of {gid} not PASS")
@@ -282,7 +285,7 @@ def lock(root, stage, expect=None, ledger=None, run=None):
     pobj, _ = load_json_strict(os.path.join(root, PIN))
     rec = {"tool": TOOL, "stage": stage, "run": _run_id(root, run),
            "pin": dict(pin, commit=(pobj or {}).get("commit") if isinstance(pobj, dict) else None),
-           "actor": ACTOR, "locked_at_utc": t,
+           "actor": ACTOR, "mode": label, "locked_at_utc": t,
            "subjects": [i for i in rd["inputs"] if isinstance(i, dict)],
            "reviews": [ref_of(root, r) for r in REVIEWS[stage]],
            "attempts": [ref_of(root, f"artifacts/gates/{g}.json") for g in ATTEMPT_GATES[stage]],
@@ -300,7 +303,7 @@ def lock(root, stage, expect=None, ledger=None, run=None):
     _crash("after_history")
     _write_once(root, rel, data)
     _crash("after_receipt")
-    H.append_ledger(led, {"event": f"Stage {stage} technical lock", "actor": ACTOR, "tool": TOOL, "stage": stage,
+    H.append_ledger(led, {"event": f"Stage {stage} technical lock", "actor": ACTOR, "mode": label, "tool": TOOL, "stage": stage,
                           "receipt": rel, "receipt_sha256": sha256_bytes(data)})
     return rec
 
@@ -344,6 +347,10 @@ def validate(root, stage, need_ledger=True, ledger=None):
     data = _read(full)
     rec, err = load_json_strict(full)
     rec = rec if isinstance(rec, dict) and not err else {}
+    try:
+        lock_mode.check(root, stage, rec.get("actor"), rec.get("mode"))
+    except ValueError as exc:
+        out.append((f"{L}: run mode and actor", False, str(exc)))
     miss = [k for k in FIELDS if k not in rec]
     ok_shape = (not err and not miss and rec.get("tool") == TOOL and rec.get("actor") == ACTOR and str(rec.get("stage")) == stage
                 and text(rec.get("run")) and (stage != "3" or isinstance(rec.get("lockprecheck"), dict))
@@ -409,13 +416,13 @@ def validate(root, stage, need_ledger=True, ledger=None):
     if need_ledger:
         led = H.ledger_path(root, ledger)
         try:
-            n = _ledger_line_for(led, sha256_bytes(data))
+            n = _ledger_line_for(led, sha256_bytes(data), rec.get("mode"))
         except H.Stop as e:
             n, err2 = None, str(e)
         else:
             err2 = None
         out.append((f"{L}: runner ledger line names the receipt", n is not None,
-                    f"ledger line {n}" if n else (err2 or "no gate_runner line from gates.techlock names this receipt's hash")))
+                    f"ledger line {n}" if n else (err2 or "no parent line from gates.techlock names this receipt's hash")))
     return out
 
 
@@ -547,17 +554,17 @@ def main(argv=None):
             if "expect-ledger" not in o:
                 raise Refused("--expect-ledger LINES:SHA256 is required (from python3 -m gates.handoff request)")
             rec = lock(a[1], stage, expect=H._parse_expect(o["expect-ledger"]), ledger=o.get("ledger"), run=o.get("run"))
-            print(json.dumps({"result": "LOCKED", "receipt": ref_of(a[1], RECEIPT[stage])}, indent=1))
+            print(json.dumps({"mode": rec["mode"], "result": "LOCKED", "receipt": ref_of(a[1], RECEIPT[stage])}, indent=1))
             return 0
         if a[0] == "supersede":
             print(json.dumps({"result": "SUPERSEDED", "moved_to": supersede(a[1], stage, o.get("reason"))}, indent=1))
             return 0
         v = validate(a[1], stage, ledger=o.get("ledger"))
         ok = all(x[1] for x in v)
-        print(json.dumps({"result": PASS if ok else FAIL, "checks": [{"check": n, "result": PASS if k else FAIL, "detail": d}
+        print(json.dumps({"mode": lock_mode.mode(a[1]), "result": PASS if ok else FAIL, "checks": [{"check": n, "result": PASS if k else FAIL, "detail": d}
                                                                        for n, k, d in v]}, indent=1))
         return 0 if ok else 1
-    except (Refused, H.Stop) as e:
+    except (Refused, H.Stop, ValueError) as e:
         print(json.dumps({"result": "REFUSED", "error": str(e)}, indent=1))
         return 1
 

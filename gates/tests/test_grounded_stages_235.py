@@ -17,7 +17,7 @@ from gates.tests import slim_bases as B
 
 
 def refresh_stage2_lock(root):
-    """Re-bind the Stage 2 owner lock to the current framing after a test edit."""
+    """Re-bind the Stage 2 Stakeholder lock to the current framing after a test edit."""
     from gates import stakeholder as SH
     F.render_receipt_views(root, "2")
     path = os.path.join(root, SH.lock_rel("2"))
@@ -217,7 +217,13 @@ def finish_case(tmp, case, flawed):
     summary[0] += ",offered_rate,comparison_rate,assignment,trial_cost,width"
     for i in range(1, len(summary)):
         summary[i] += f",0.6,0.4,manager_selected,{cost},4"
-    with patch.multiple(F, EXTRAS=extras, DELIVERABLES=docs, CSV_SUMMARY="\n".join(summary) + "\n"):
+    limit = decision["limits"][-1]
+    chat = F.CHAT1.copy()
+    chat[0] = (*chat[0][:3], chat[0][3] + " " + limit)
+    chat[-2] = (*chat[-2][:3], chat[-2][3].replace("Above 10", "Above 10; " + limit))
+    with patch.multiple(F, EXTRAS=extras, CHAT1=chat, BRIEF=F.BRIEF + limit + "\n",
+                        ADVISOR_ROUND=F.ADVISOR_ROUND.replace("Above 10", "Above 10; " + limit),
+                        DELIVERABLES=docs, CSV_SUMMARY="\n".join(summary) + "\n"):
         branch = "unaffordable_trial" if keep else "affordable_trial"
         decision_rule = {"id": "D1",
                          "branches": {"affordable_trial": "run trial", "unaffordable_trial": "keep current policy",
@@ -609,7 +615,7 @@ class WorkflowDocs(unittest.TestCase):
         stages = (root / "docs/stages.md").read_text()
         for phrase in ("boundary falls; they never ground it", "real data fields",
                        "all other checks pass", "coverage, completeness or selection assumption",
-                       "every decision-bearing or numeric sentence", "Cut ungrounded sentences", "owner lock record as authority",
+                       "every decision-bearing or numeric sentence", "Cut ungrounded sentences", "Stakeholder lock record as authority",
                        "`causal_design`", "`applies_when_checked`",
                        "randomized assignment and passed balance checks", "reword the claim as associational",
                        "Exploratory subgroups must not become gates", "against the sealed Stage 4 records",

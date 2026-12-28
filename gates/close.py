@@ -19,6 +19,7 @@ import json
 import os
 import sys
 
+from gates import lock_mode
 from gates.common import FAIL, PASS, gate_record_current, load_json_strict, now_utc, sha256_bytes, write_once
 from gates.stage_gates import CHAIN, DEPS
 
@@ -71,7 +72,7 @@ def close_check(root, gate_id):
             and not any(k in p for k in ("superseded_by", "superseded_reason", "superseded_at"))]
     add("No sent packet without an answer", not err and not sent, f"sent, not answered: {sent}" if sent else "none")
     ok = bool(checks) and all(c["result"] == PASS for c in checks)
-    return {"close": gate_id, "result": PASS if ok else FAIL, "checks": checks, "checked_at_utc": now_utc(),
+    return {"mode": lock_mode.mode(root), "close": gate_id, "result": PASS if ok else FAIL, "checks": checks, "checked_at_utc": now_utc(),
             "note": "Seal the stage only when this is PASS. A FAIL here means the stage is not closed."}
 
 

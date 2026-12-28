@@ -199,7 +199,7 @@ class SnapshotBinding(unittest.TestCase):
 
 # ------------------------------------------------------------------------------------------------ known fix 4
 class FinishOrderDocs(unittest.TestCase):
-    ORDER = "owner approves the exact finish package -> R `complete finish` -> G5 -> R `finalize` -> G6"
+    ORDER = "Analyst sign-off -> Stakeholder lock of the exact finish package -> R `complete finish` -> G5 -> R `finalize` -> G6"
 
     def read(self, rel):
         with open(os.path.join(F.PKG, rel), encoding="utf-8") as fh:

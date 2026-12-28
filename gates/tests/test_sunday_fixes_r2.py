@@ -223,7 +223,7 @@ class RepairRound2(unittest.TestCase):
         r = self.copy()
         os.remove(os.path.join(r, SG.FINISH_APPROVAL))
         rec = run_gate("G5", r)
-        self.assertIn("Owner approved the exact finish package before G5", failed(rec))
+        self.assertIn("Stakeholder locked the exact finish package before G5", failed(rec))
 
     def test_g5_requires_r_finish_completion_after_the_approval(self):
         r = self.copy()
@@ -231,12 +231,12 @@ class RepairRound2(unittest.TestCase):
         st["completed_steps"].pop("finish", None)
         F.wj(r, SG.RUN_STATE, st)
         rec = run_gate("G5", r)
-        self.assertIn("R finish step completed after the owner approval", failed(rec))
+        self.assertIn("R finish step completed after the Stakeholder lock", failed(rec))
         r2 = self.copy()
         ap = F.rj(r2, SG.FINISH_APPROVAL)
         ap["approval_timestamp"] = "2099-01-01T00:00:00Z"        # approval recorded after R completed finish
         F.wj(r2, SG.FINISH_APPROVAL, ap)
-        self.assertIn("R finish step completed after the owner approval", failed(run_gate("G5", r2)))
+        self.assertIn("R finish step completed after the Stakeholder lock", failed(run_gate("G5", r2)))
 
     def test_g6_refuses_g5_run_after_r_finalization(self):
         r = self.copy()
@@ -257,8 +257,8 @@ class RoleInstructions(unittest.TestCase):
         readme, stages, handoff = self.read("README.md"), self.read("docs/stages.md"), self.read("docs/handoff.md")
         self.assertNotIn("the parent pins the workflow and checks it at G1", readme)
         self.assertNotIn("The parent pins the workflow and checks it at the start gate G1", stages)
-        self.assertIn("the Gate Runner runs G1", readme)
-        self.assertIn("the Gate Runner runs the start gate G1", stages)
+        self.assertIn("Gate Runner (mechanical gates at each stage end)", readme)
+        self.assertIn("The Gate Runner runs G1 and the advisor checks together once", stages)
         self.assertNotIn("so the SQL Analyst can run independent SELECT-only queries", handoff)
         self.assertNotIn("A reviewer or builder commits and seals its first answer", stages)
         for role in ("docs/roles/second-designer.md", "docs/roles/risk-reviewer.md"):

@@ -23,7 +23,7 @@ ESC = "Owner decision on partly/no"
 def _base(tmp, words):
     old = (F.CHAT2, F.add_live_stakeholder)
     chat = [F.CHAT2[0], ("S2-M02R", "owner", "2026-11-09T10:04:00-06:00", words),
-            ("S2-M03", "owner", "2026-11-09T10:05:00-06:00", "Approved, lock the framing.")]
+            ("S2-M03", "stakeholder", "2026-11-09T10:05:00-06:00", "Approved, lock the framing.")]
 
     def live(root):
         F.wt(root, "inputs/public/brief.md", F.BRIEF)

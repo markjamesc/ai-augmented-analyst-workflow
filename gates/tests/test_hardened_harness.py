@@ -12,6 +12,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from gates import lock_mode
 from gates.common import sha256_file
 from gates.harness import catalog, evidence
 from gates.harness.__main__ import main
@@ -84,10 +85,26 @@ class Harness(unittest.TestCase):
 
     def close(self, stage):
         self.gate(stage)
-        self.cli("lock", stage, "--by", "owner" if stage in (1, 2, 5) else "bot", "--approval", "Approved")
+        if stage == 5:
+            self.assertIn("sign-off", self.cli("lock", 5, "--by", "stakeholder", "--approval", "Approved", code=2))
+            self.cli("signoff", "--file", self.put(self.home / "reply", "signed off"))
+        self.cli("lock", stage, "--by", "stakeholder" if stage in (1, 2, 5) else "parent", "--approval", "Approved")
+
+    def advisor(self, note):
+        # A verbatim copy of the input is a brief citation, not an executive instruction.
+        tag = "[BRIEF] " if note == (self.root / "input/brief.md").read_text() else "[STAKEHOLDER] "
+        value = note.split()[1].rstrip(".") if note.startswith("Use ") else "None"
+        return ("Frame A [BRIEF] Consider waiting.\nRecommend A\nChoice A: Consider waiting.\n"
+                + "\n".join(line if line.startswith("PARAM ") else tag + line
+                            for line in note.splitlines())
+                + f"\nFrame: A — Consider waiting.\nNumbers: {value}\nExclusions: None\n"
+                  "Confirm to lock: Does this match what you want to lock?")
 
     def stakeholder(self, stage):
-        self.cli("stakeholder", stage, "--file", self.note)
+        path = self.note
+        if stage == 1:
+            path = self.put(self.home / "round", self.advisor(self.note.read_text()))
+        self.cli("stakeholder", stage, "--file", path)
 
     def framing(self):
         self.stakeholder(1)
@@ -137,6 +154,45 @@ class Harness(unittest.TestCase):
                 "track_a": {"cmd": ["python3", "stage4/run_track_a.py"], "results": "a.json"},
                 "track_b": {"cmd": ["Rscript", "stage4/track_b.R"], "results": "b.json"}})
 
+    def test_missing_mode_is_real_and_truthy_strings_are_invalid(self):
+        self.assertEqual(lock_mode.mode(self.home), "REAL")
+        self.put(self.home / "run_start.json", {})
+        self.assertEqual(lock_mode.mode(self.home), "REAL")
+        self.put(self.home / "run_start.json", {"simulation_mode": "true"})
+        with self.assertRaisesRegex(ValueError, "boolean"):
+            lock_mode.mode(self.home)
+
+    def test_stage_two_rehearsal_cannot_lock_real_run(self):
+        for stage, kind in (("1", "live"), ("2", "rehearsal")):
+            (self.home / f"artifacts/stage{stage}").mkdir(parents=True)
+            self.put(self.home / f"artifacts/stage{stage}/conversation.json", {"mode": "REAL", "run_kind": kind})
+        with self.assertRaisesRegex(ValueError, "rehearsal"):
+            lock_mode.check(self.home, "2", "stakeholder", "REAL", "Locked")
+
+    def test_stakeholder_go_ahead_lock_passes_advisor(self):
+        self.stakeholder(1)
+        self.gate(1)
+        self.cli("lock", 1, "--by", "stakeholder", "--approval", "Go ahead, locked.")
+
+    def test_simulation_is_fixed_at_init(self):
+        token = "SIMULATED_STAKEHOLDER_LOCK"
+        self.assertIs(read(self.root / "run_start.json")["simulation_mode"], False)
+        self.stakeholder(1)
+        self.gate(1)
+        self.assertIn("forbidden", self.cli("lock", 1, "--by", token, "--approval", "Approved", code=2))
+        self.root = self.home / "test-run"
+        self.cli("init", "--simulation", "--brief", self.note, "--db", self.home / "db", "--case-id", "sim")
+        self.put("stage1/stage1_decision.md", "Consider waiting.")
+        self.stakeholder(1)
+        self.assertEqual(self.gate(1)["mode"], "SIMULATED")
+        self.cli("lock", 1, "--by", "stakeholder", "--approval", "Approved", code=2)
+        self.cli("lock", 1, "--by", token, "--approval", "Approved")
+        self.assertEqual(read(self.root / "stage1/lock.json")["mode"], "SIMULATED")
+        start = self.root / "run_start.json"
+        start.chmod(0o644)
+        self.put(start, dict(read(start), simulation_mode=False)).chmod(0o444)
+        self.cli("verify", 1, code=2)
+
     def test_optional_brief(self):
         for expected in (self.note.read_bytes(), b""):
             if not expected:
@@ -173,12 +229,12 @@ class Harness(unittest.TestCase):
         self.cli("verify", 5)
         self.cli("status")
         self.assertEqual(before, {p: (sha256_file(p), p.stat().st_mtime_ns) for p in evidence.files(self.root)})
-        self.assertEqual(read(self.root / "stage4/lock.json")["lock_kind"], "bot")
+        self.assertEqual(read(self.root / "stage4/lock.json")["lock_kind"], "parent")
         (self.root / "logs/reviews/stage5_claude.stdout").unlink()
         self.assertIn("stage5_*.stdout", self.cli("status", code=1))
 
     def test_attempt_and_lock(self):
-        self.cli("lock", 1, "--by", "owner", "--approval", "Approved", code=2)
+        self.cli("lock", 1, "--by", "stakeholder", "--approval", "Approved", code=2)
         self.gate(1, 1)
         self.stakeholder(1)
         self.gate(1, 0, "--attempt", "abc")
@@ -188,12 +244,12 @@ class Harness(unittest.TestCase):
         self.assertEqual(read(self.root / "gates/attempts/abc.json")["receipt_sha256"], sha256_file(path))
         self.cli("verify", 1, "--attempt", "abc")
         self.cli("gate", 1, "--attempt", "abc", code=2)
-        self.cli("lock", 1, "--by", "owner", "--approval", "Approved")
-        self.cli("lock", 1, "--by", "owner", "--approval", "Approved", code=2)
+        self.cli("lock", 1, "--by", "stakeholder", "--approval", "Approved")
+        self.cli("lock", 1, "--by", "stakeholder", "--approval", "Approved", code=2)
         lock = read(self.root / "stage1/lock.json")
         self.assertEqual(lock["artifacts"], read(path)["inputs"])
         self.assertEqual(lock["receipt"]["sha256"], sha256_file(path))
-        self.put("stage1/stage1_decision_v2.md", "Repair")
+        self.put("stage1/stage1_decision_v2.md", "Repair. Consider waiting.")
         self.close(1)
         self.assertTrue((self.root / "stage1/lock_v2.json").exists())
         self.assertIn("lock_1 ", (self.root / "timings.log").read_text())
@@ -267,7 +323,7 @@ class Harness(unittest.TestCase):
         self.stakeholder(1)
         self.gate(1)
         self.put("stage1/stage1_decision.md", "replacement")
-        self.cli("lock", 1, "--by", "owner", "--approval", "Approved", code=2)
+        self.cli("lock", 1, "--by", "stakeholder", "--approval", "Approved", code=2)
         self.assertIn("in-place", str(self.gate(1, 1)))
 
     def test_review_repair(self):
@@ -279,7 +335,7 @@ class Harness(unittest.TestCase):
         self.gate(3, 1)
         self.review(subjects, 3)
         time.sleep(.005)
-        new = self.put("stage3/stage3_design_v2.md", "new")
+        new = self.put("stage3/stage3_design_v2.md", "new stage4/track_a.sql")
         self.assertIn("must follow", str(self.gate(3, 1)))
         self.review(subjects, 4)
         self.assertIn("missing hash", str(self.gate(3, 1)))
@@ -371,7 +427,7 @@ class Harness(unittest.TestCase):
         self.gate(1)
         with patch("gates.harness.evidence.stage_checks", side_effect=RuntimeError("tool broke")):
             self.gate(1, 2)
-        self.cli("lock", 1, "--by", "owner", "--approval", "Approved", code=2)
+        self.cli("lock", 1, "--by", "stakeholder", "--approval", "Approved", code=2)
 
     def test_structurally_valid_forgery(self):
         rec = self.gate(1, 1)
@@ -385,7 +441,7 @@ class Harness(unittest.TestCase):
         self.put("gates/attempts/forged-1.json", evidence.outcome(self.root, path, rec)).chmod(0o444)
         evidence.history(self.root)
         self.assertIn("stakeholder", self.cli("verify", 1, "--attempt", "forged-1", code=2))
-        self.assertIn("stakeholder", self.cli("lock", 1, "--by", "owner", "--approval", "yes", code=2))
+        self.assertIn("stakeholder", self.cli("lock", 1, "--by", "stakeholder", "--approval", "yes", code=2))
         self.assertIn("replay failed", self.cli("status", code=1))
         self.assertIn("replay failed", str(self.gate(2, 1)))
 
@@ -394,32 +450,32 @@ class Harness(unittest.TestCase):
         self.gate(1)
         with patch("gates.harness.evidence.stage_checks", side_effect=RuntimeError("tool broke")):
             self.assertIn("tool broke", self.cli("verify", 1, code=2))
-            self.cli("lock", 1, "--by", "owner", "--approval", "yes", code=2)
+            self.cli("lock", 1, "--by", "stakeholder", "--approval", "yes", code=2)
 
     def test_locker_roles(self):
         self.stakeholder(1)
         self.gate(1)
         for args in (("--by", "agent-bot"), ("--by", "bot", "--approval", "yes"),
-                     ("--by", "owner"), ("--by", "owner", "--approval", " ")):
+                     ("--by", "stakeholder"), ("--by", "stakeholder", "--approval", " ")):
             self.cli("lock", 1, *args, code=2)
-        self.cli("lock", 1, "--by", "OWNER", "--approval", "yes")
-        self.assertIn("requires --by bot", self.cli("lock", 3, "--by", "owner", code=2))
+        self.cli("lock", 1, "--by", "STAKEHOLDER", "--approval", "Approved")
+        self.assertIn("requires --by parent", self.cli("lock", 3, "--by", "stakeholder", code=2))
 
     def test_parent_lock_alias(self):
         self.stakeholder(1)
         self.gate(1)
-        self.assertIn("requires --by owner", self.cli("lock", 1, "--by", "parent", "--approval", "yes", code=2))
+        self.assertIn("requires --by stakeholder", self.cli("lock", 1, "--by", "parent", "--approval", "yes", code=2))
         self.review(self.design())
         self.gate(3)
         self.cli("lock", 3, "--by", " Parent ")
-        self.assertEqual(read(self.root / "stage3/lock.json")["by"], "bot")
+        self.assertEqual(read(self.root / "stage3/lock.json")["by"], "parent")
         self.cli("verify", 3)
 
     def test_parent_lock_track_parity(self):
         self.tracks()
         self.gate(4)
         self.cli("lock", 4, "--by", "parent")
-        self.assertEqual(read(self.root / "stage4/lock.json")["by"], "bot")
+        self.assertEqual(read(self.root / "stage4/lock.json")["by"], "parent")
         self.cli("verify", 4)
 
     def test_identifiers_and_counts(self):
@@ -456,14 +512,14 @@ class Harness(unittest.TestCase):
         failure = str(self.gate(1, 1))
         self.assertIn("90%", failure)
         self.assertIn("whole PARAM", failure)
-        self.cli("lock", 1, "--by", "owner", "--approval", "ok", code=2)
+        self.cli("lock", 1, "--by", "stakeholder", "--approval", "ok", code=2)
         self.cli("catalog")
         self.put("stage2/stage2_question.md", "Question?")
         self.note.write_text("Require 95% in June 2026.")
         self.stakeholder(2)
         self.gate(2, 1)
-        self.put("stage1/stage1_decision_v2.md", "Use 90%.\nPARAM threshold 90%")
-        self.note.write_text("Owner correction recorded.\nPARAM threshold 90%\n")
+        self.put("stage1/stage1_decision_v2.md", "Consider waiting. Use 90%.\nPARAM threshold 90%")
+        self.note.write_text("Use 90%.\nPARAM threshold 90%\n")
         self.stakeholder(1)
         self.close(1)
         self.close(2)
@@ -473,11 +529,19 @@ class Harness(unittest.TestCase):
         self.put("stage2/stage2_question_v2.md", "Use 90%?")
         for family in ("logs/stakeholder/stage1", "stage1/stage1_decision", "stage1/stage1_framing"):
             with self.subTest(family=family), self.fork_run():
-                self.put(f"{family}_v2.md", "PARAM threshold 90%")
+                self.put("logs/stakeholder/stage1_v2.md", self.advisor("Use 90%." + ("\nPARAM threshold 90%" if family.startswith("logs") else "")))
+                if family.startswith("stage1"):
+                    self.put(f"{family}_v2.md", "Consider waiting.\nPARAM threshold 90%")
+                else:
+                    self.put("stage1/stage1_decision_v2.md", "Consider waiting. Use 90%.")
                 self.close(1)
                 self.assertTrue((self.root / "stage1/lock_v2.json").exists())
                 self.gate(2)
-                self.put(f"{family}_v3.md", "PARAM threshold 88%")
+                self.put("logs/stakeholder/stage1_v3.md", self.advisor("Use 88%." + ("\nPARAM threshold 88%" if family.startswith("logs") else "")))
+                if family.startswith("stage1"):
+                    self.put(f"{family}_v3.md", "Consider waiting.\nPARAM threshold 88%")
+                else:
+                    self.put("stage1/stage1_decision_v3.md", "Consider waiting. Use 88%.")
                 self.close(1)
                 self.assertIn("90%", str(self.gate(2, 1)))
 
@@ -485,12 +549,12 @@ class Harness(unittest.TestCase):
         self.stakeholder(1)
         for family in ("stage1_decision", "stage1_framing"):
             with self.subTest(family=family), self.fork_run():
-                self.put(f"stage1/{family}_v2.md", "Use 90%.")
-                self.put(f"stage1/{family}_v3.md", "Correction recorded.")
+                self.put(f"stage1/{family}_v2.md", "Consider waiting. Use 90%.")
+                self.put(f"stage1/{family}_v3.md", "Correction recorded. Consider waiting.")
                 self.gate(1)
-                self.put(f"stage1/{family}_v4.md", "Use 90%.")
+                self.put(f"stage1/{family}_v4.md", "Consider waiting. Use 90%.")
                 self.assertIn("90%", str(self.gate(1, 1)))
-                self.put("logs/stakeholder/stage1_v2.md", "PARAM threshold 90%")
+                self.put("logs/stakeholder/stage1_v2.md", self.advisor("Use 90%.\nPARAM threshold 90%"))
                 self.close(1)
 
     def test_stage_two_parameter_cannot_authorize_prose(self):
@@ -646,8 +710,8 @@ res = {f['id']: f['expected'] for f in data['fixtures']}
                 self.put(path, {"wins": "54.3%"})
                 self.assertIn("54.3%", str(self.gate(2, 1)))
         self.gate(2)
-        self.assertIn("54.3%", self.cli("lock", 2, "--by", "owner", "--approval", "Win rate 54.3%", code=2))
-        self.cli("lock", 2, "--by", "owner", "--approval", "Approved")
+        self.assertIn("54.3%", self.cli("lock", 2, "--by", "stakeholder", "--approval", "Win rate 54.3%", code=2))
+        self.cli("lock", 2, "--by", "stakeholder", "--approval", "Approved")
         with self.fork_run():
             (self.root / "gates/stage2_lock.json").unlink()
             self.assertIn("unregistered lock", str(self.gate(2, 1)))
@@ -743,9 +807,9 @@ res = {f['id']: f['expected'] for f in data['fixtures']}
         docs = Path(__file__).resolve().parents[2] / "docs"
         for name in ("roles/stakeholder", "roles/lead-designer", "roles/parent", "stages"):
             body = (docs / (name + ".md")).read_text().lower()
-            for phrase in ("collaborative decision framing", "tradeoffs", "action triggers", "owner"):
+            for phrase in ("stakeholder", "stage 1", "decision"):
                 self.assertIn(phrase, body)
-        self.assertIn("PARAM <name> <value>", (docs / "roles/stakeholder.md").read_text())
+        self.assertIn("PARAM <name> <value>", (docs / "hardened_harness.md").read_text())
         for name in ("hardened_harness", "stages", "roles/lead-designer", "roles/parent",
                      "roles/analyst-r-b", "roles/sql-analyst"):
             body = (docs / (name + ".md")).read_text()

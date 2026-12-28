@@ -33,7 +33,7 @@ class PlantedDefects(unittest.TestCase):
                           "25%, within 5 points of the line.")
         F.wj(r, "artifacts/stage2_framing.json", d)
         rec = run_gate("G2", r, record=False)
-        c = check_result(rec, "Framing threshold traced to the brief or an owner capture")
+        c = check_result(rec, "Framing threshold traced to the brief or a Stakeholder capture")
         self.assertEqual((rec["result"], c["result"]), ("FAIL", "FAIL"))
 
     def test_2_refusal_design_approval(self):
@@ -55,14 +55,14 @@ class PlantedDefects(unittest.TestCase):
         F.approve_finish(r, text="Not approved. Do not send this package.")
         rec = run_gate("G5", r, record=False)
         self.assertEqual(rec["result"], "FAIL")
-        self.assertIn("Owner finish approval: plain approval words", failed(rec))
+        self.assertIn("Stakeholder finish lock: plain approval words", failed(rec))
 
     def test_5_finish_approval_2020(self):
         r = self.c.copy()
         F.approve_finish(r, timestamp="2020-01-01T00:00:00-06:00")
         rec = run_gate("G5", r, record=False)
         self.assertEqual(rec["result"], "FAIL")
-        self.assertIn("Owner finish approval: strictly later than the previous stage and not in the future", failed(rec))
+        self.assertIn("Stakeholder finish lock: strictly later than the previous stage and not in the future", failed(rec))
 
 
 if __name__ == "__main__":

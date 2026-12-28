@@ -57,6 +57,8 @@ def record_attempt(root, rec):
     cur = os.path.join(root, GATE_DIR, f"{rec['gate']}.json")
     out = {"attempt_id": rec["attempt_id"], "gate": rec["gate"], "result": rec["result"],
            "checked_at_utc": rec.get("checked_at_utc"), "record_sha256": sha256_file(cur) if os.path.isfile(cur) else None}
+    if "mode" in rec:
+        out["mode"] = rec["mode"]
     if rec.get("error"):
         out["error"] = str(rec["error"])[-500:]
     write_once(attempt_path(root, rec["attempt_id"]), (json.dumps(out, indent=2) + "\n").encode("utf-8"))

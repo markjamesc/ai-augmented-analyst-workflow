@@ -151,6 +151,10 @@ class Gate:
         return obj if err is None and isinstance(obj, dict) else None
 
     def result(self):
+        from gates import lock_mode
+        if os.path.isfile(os.path.join(self.root, "run_start.json")):
+            self.use("run_start.json")
+        self.extra["mode"] = lock_mode.mode(self.root)
         ok = bool(self.checks) and all(c["result"] == PASS for c in self.checks)
         out = {"gate": self.gate_id, "result": PASS if ok else FAIL, "checks": self.checks, "inputs": self.inputs,
                "checked_at_utc": now_utc(), "implementation": "python"}
@@ -187,6 +191,9 @@ def record_inputs_current(root, gate_id, rec):
     """(ok, detail) for an already-read gate record: PASS for this gate and every input it lists still has the recorded hash."""
     if not isinstance(rec, dict) or rec.get("gate") != gate_id or rec.get("result") != PASS:
         return False, f"{gate_id} recorded result is {rec.get('result') if isinstance(rec, dict) else None!r}"
+    from gates import lock_mode
+    if rec.get("mode", "REAL") != lock_mode.mode(root):
+        return False, f"{gate_id} mode differs from run start"
     inputs = rec.get("inputs")
     if not isinstance(inputs, list) or not inputs:
         return False, f"{gate_id} record lists no inputs"

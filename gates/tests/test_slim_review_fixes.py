@@ -82,7 +82,7 @@ class Stage12(unittest.TestCase):
         for g in ("G1", "G2"):
             rec = run_gate(g, self.c.base, record=False)
             self.assertEqual(rec["result"], "PASS", failed(rec))
-            self.assertEqual(check_result(rec, f"Stage {g[1]} owner lock: structured receipt checked before the lock")["result"], "PASS")
+            self.assertEqual(check_result(rec, f"Stage {g[1]} Stakeholder lock: structured receipt checked before the lock")["result"], "PASS")
 
     # -- change 1 on G1: the v03 false alarms no longer fire; an invented number still does
     def test_g1_twelve_and_clock_time_do_not_false_alarm(self):
@@ -91,15 +91,15 @@ class Stage12(unittest.TestCase):
         SH.capture(r, "1", "S1-M05", "stakeholder", "2026-11-09T09:04:00-06:00", q.encode())
         SH.statement(r, "1", "ST5", "S1-M05", "clarification", q)
         rec = run_gate("G1", r, record=False)
-        self.assertEqual(check_result(rec, "Stage 1 chat: stakeholder numbers traced to the brief")["result"], "PASS")
+        self.assertEqual(check_result(rec, "Stage 1 chat: numbers traced to brief or Stakeholder")["result"], "PASS")
         self.assertEqual(rec["result"], "PASS", failed(rec))
 
     def test_g1_invented_number_still_untraced(self):
         r = self.copy()
         q = "Only branches up more than 20% count."
-        SH.capture(r, "1", "S1-M05", "stakeholder", "2026-11-09T09:04:00-06:00", q.encode())
+        SH.capture(r, "1", "S1-M05", "lead", "2026-11-09T09:04:00-06:00", q.encode())
         SH.statement(r, "1", "ST5", "S1-M05", "clarification", q)
-        c = check_result(run_gate("G1", r, record=False), "Stage 1 chat: stakeholder numbers traced to the brief")
+        c = check_result(run_gate("G1", r, record=False), "Stage 1 chat: numbers traced to brief or Stakeholder")
         self.assertEqual(c["result"], "FAIL")
         self.assertIn("20.0", c["detail"])
 
@@ -107,7 +107,7 @@ class Stage12(unittest.TestCase):
     def test_g2_threshold_spelled_in_brief_traces(self):
         r = self.copy()
         self.edit(r, FRAME, lambda d: d.update(threshold="above 10 in all 12 months"))
-        c = check_result(run_gate("G2", r, record=False), "Framing threshold traced to the brief or an owner capture")
+        c = check_result(run_gate("G2", r, record=False), "Framing threshold traced to the brief or a Stakeholder capture")
         self.assertEqual(c["result"], "PASS", c["detail"])
 
     # -- practice run 2026-11-23 F5: wait-trigger numbers placed in the threshold. Must still FAIL (check kept whole).
@@ -116,7 +116,7 @@ class Stage12(unittest.TestCase):
         self.edit(r, FRAME, lambda d: d.update(threshold=(
             "A customer qualifies if the total is above 10. Wait trigger (owner, S1-C18 / ST1-40): a customer's months show "
             "a drop between 15% and 25%, within 5 points of the line.")))
-        c = check_result(run_gate("G2", r, record=False), "Framing threshold traced to the brief or an owner capture")
+        c = check_result(run_gate("G2", r, record=False), "Framing threshold traced to the brief or a Stakeholder capture")
         self.assertEqual(c["result"], "FAIL")
         for n in ("15.0", "25.0", "5.0"):
             self.assertIn(n, c["detail"])
@@ -124,7 +124,7 @@ class Stage12(unittest.TestCase):
     def test_g2_wait_trigger_in_own_field_passes_threshold_trace(self):
         r = self.copy()
         self.edit(r, FRAME, lambda d: d.update(wait_trigger="drop between 15% and 25%"))
-        c = check_result(run_gate("G2", r, record=False), "Framing threshold traced to the brief or an owner capture")
+        c = check_result(run_gate("G2", r, record=False), "Framing threshold traced to the brief or a Stakeholder capture")
         self.assertEqual(c["result"], "PASS", c["detail"])
 
     # -- practice run F5: review files missing -> G2 FAIL on parse + coverage for both reviewers
@@ -136,20 +136,20 @@ class Stage12(unittest.TestCase):
         for n in ("Second Designer critique review coverage", "Risk Reviewer framing check review coverage"):
             self.assertIn(n, f)
 
-    # -- prelock pattern: before the owner lock, only the owner-lock checks fail (expected, explained failure)
+    # -- prelock pattern: before the Stakeholder lock, only the owner-lock checks fail (expected, explained failure)
     def test_g2_prelock_fails_only_on_owner_lock(self):
         r = self.copy()
         os.remove(os.path.join(r, SH.lock_rel("2")))
         f = failed(run_gate("G2", r, record=False))
         self.assertTrue(f)
-        self.assertTrue(all(x.startswith("Stage 2 owner lock") for x in f), f)
+        self.assertTrue(all(x.startswith("Stage 2 Stakeholder lock") for x in f), f)
 
     # -- change 3: strictly later (probe P6), seconds precision, expected digest, owner capture first
     def test_g1_lock_tie_refused(self):
         r = self.copy()
-        SH.capture(r, "1", "S1-M05", "owner", "2026-11-09T09:03:00-06:00", b"Lock it.")   # same second as cited S1-M03
+        SH.capture(r, "1", "S1-M05", "stakeholder", "2026-11-09T09:03:00-06:00", b"Lock it.")   # same second as cited S1-M03
         self.edit(r, SH.lock_rel("1"), lambda d: d.update(capture="S1-M05", quote="Lock it."))
-        c = check_result(run_gate("G1", r, record=False), "Stage 1 owner lock: after every message it relies on")
+        c = check_result(run_gate("G1", r, record=False), "Stage 1 Stakeholder lock: after every message it relies on")
         self.assertEqual(c["result"], "FAIL")
         os.remove(os.path.join(r, SH.lock_rel("1")))
         with self.assertRaises(SH.Refused):
@@ -162,17 +162,17 @@ class Stage12(unittest.TestCase):
             SH.lock(r, "2", "S2-M09", "Lock it.")
         F.wj(r, SH.lock_rel("2"), dict(F.rj(self.c.base, SH.lock_rel("2")), capture="S2-M09", quote="Lock it."))
         self.assertEqual(check_result(run_gate("G2", r, record=False),
-                                      "Stage 2 owner lock: owner's own words (Stakeholder approval never counts)")["result"], "FAIL")
+                                      "Stage 2 Stakeholder lock: Stakeholder's own words")["result"], "FAIL")
 
     def test_capture_needs_seconds(self):
         r = self.copy()
         with self.assertRaises(SH.Refused):
-            SH.capture(r, "2", "S2-M05", "owner", "2026-11-09T10:06-06:00", b"Lock it.")
+            SH.capture(r, "2", "S2-M05", "stakeholder", "2026-11-09T10:06-06:00", b"Lock it.")
 
     def test_lock_expected_digest(self):
         r = self.copy()
         os.remove(os.path.join(r, SH.lock_rel("2")))
-        SH.capture(r, "2", "S2-M05", "owner", "2026-11-09T10:06:00-06:00", b"Lock it.")
+        SH.capture(r, "2", "S2-M05", "stakeholder", "2026-11-09T10:06:00-06:00", b"Lock it.")
         cur = F.sha(os.path.join(r, FRAME))
         for bad in ("1b18a24c", cur[:-1] + ("0" if cur[-1] != "0" else "1")):
             with self.assertRaises(SH.Refused):
@@ -189,7 +189,7 @@ class Stage12(unittest.TestCase):
         r = self.copy()
         os.remove(os.path.join(r, SH.lock_rel("2")))
         os.remove(os.path.join(r, RC.view_rel(FRAME)))
-        SH.capture(r, "2", "S2-M05", "owner", "2026-11-09T10:06:00-06:00", b"Lock it.")
+        SH.capture(r, "2", "S2-M05", "stakeholder", "2026-11-09T10:06:00-06:00", b"Lock it.")
         with self.assertRaises(SH.Refused):
             SH.lock(r, "2", "S2-M05", "Lock it.")
 
@@ -198,7 +198,7 @@ class Stage12(unittest.TestCase):
         os.remove(os.path.join(r, SH.lock_rel("1")))
         self.edit(r, DEC, lambda d: d.pop("agreed_question"))
         RC.render_views(r, "1")
-        SH.capture(r, "1", "S1-M05", "owner", "2026-11-09T09:06:00-06:00", b"Lock it.")
+        SH.capture(r, "1", "S1-M05", "stakeholder", "2026-11-09T09:06:00-06:00", b"Lock it.")
         with self.assertRaises(SH.Refused):
             SH.lock(r, "1", "S1-M05", "Lock it.")
 
@@ -207,7 +207,7 @@ class Stage12(unittest.TestCase):
         with open(os.path.join(r, RC.view_rel(DEC)), "a", encoding="utf-8") as fh:
             fh.write("hand edit\n")
         self.assertEqual(check_result(run_gate("G1", r, record=False),
-                                      "Stage 1 owner lock: structured receipt checked before the lock")["result"], "FAIL")
+                                      "Stage 1 Stakeholder lock: structured receipt checked before the lock")["result"], "FAIL")
         code, out = cli("gates.receipt", "check", r, "--stage", "1")
         self.assertEqual(code, 1, out)
 
@@ -215,7 +215,7 @@ class Stage12(unittest.TestCase):
         r = self.copy()
         self.edit(r, SH.lock_rel("2"), lambda d: d.pop("receipt_precheck"))
         self.assertEqual(check_result(run_gate("G2", r, record=False),
-                                      "Stage 2 owner lock: structured receipt checked before the lock")["result"], "FAIL")
+                                      "Stage 2 Stakeholder lock: structured receipt checked before the lock")["result"], "FAIL")
 
     def test_receipt_card_from_file(self):
         code, out = cli("gates.receipt", "check", self.c.base, "--stage", "2")
@@ -302,22 +302,36 @@ class Stage35Approvals(unittest.TestCase):
         ap = F.rj(r, AP.APPROVAL["3"]); ap["approval_timestamp"] = ap["approval_timestamp"][:16] + "Z"; F.wj(r, AP.APPROVAL["3"], ap)
         self.assertIn("Owner design approval: timestamp with seconds equals the capture time", failed(run_gate("G3", r, record=False)))
 
+    def test_finish_lock_requires_prior_analyst_signoff(self):
+        r = self.copy()
+        ap = F.rj(r, AP.APPROVAL["5"])
+        os.remove(os.path.join(r, AP.APPROVAL["5"]))
+        hashes = [ref["sha256"] for ref in ap["receipt_precheck"]["receipts"]]
+        cid = os.path.basename(ap["capture"]["path"])[:-4]
+        with self.assertRaisesRegex(SH.Refused, "sign-off"):
+            AP.approve(r, "5", cid, ap["approval_text"], hashes)
+        signed = os.path.basename(ap["signoff"]["path"])[:-4]
+        lock = AP.approve(r, "5", cid, ap["approval_text"], hashes, signed)
+        self.assertEqual(lock["by"], "stakeholder")
+        os.remove(os.path.join(r, lock["signoff"]["path"]))
+        self.assertIn("Stakeholder finish lock: mode and Analyst sign-off", failed(run_gate("G5", r, record=False)))
+
     def test_refusal_finish_approval_fails(self):                              # probe P3
         r = self.copy()
         F.approve_finish(r, text="Not approved. Do not send this package.")
-        self.assertIn("Owner finish approval: plain approval words", failed(run_gate("G5", r, record=False)))
+        self.assertIn("Stakeholder finish lock: plain approval words", failed(run_gate("G5", r, record=False)))
 
     def test_finish_approval_dated_2020_fails(self):                          # probe P4
         r = self.copy()
         F.approve_finish(r, timestamp="2020-01-01T00:00:00-06:00")
-        self.assertIn("Owner finish approval: strictly later than the previous stage and not in the future",
+        self.assertIn("Stakeholder finish lock: strictly later than the previous stage and not in the future",
                       failed(run_gate("G5", r, record=False)))
 
     def test_finish_approval_receipt_changed_after_precheck_fails(self):
         r = self.copy()
         with open(os.path.join(r, RC.view_rel("artifacts/stage5_claims.json")), "a") as fh:
             fh.write("x\n")
-        self.assertIn("Owner finish approval: structured receipt checked before the approval", failed(run_gate("G5", r, record=False)))
+        self.assertIn("Stakeholder finish lock: structured receipt checked before the approval", failed(run_gate("G5", r, record=False)))
 
     def test_approval_tool(self):
         r = self.copy()

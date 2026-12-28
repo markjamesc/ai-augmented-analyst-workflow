@@ -1,10 +1,13 @@
 """Verify the append-only evidence chain and bind each lock to a current PASS."""
+import re
 import time
+from pathlib import Path
 
+from gates import lock_mode, stakeholder
 from gates.attempt import attempt_id_problem, attempt_id_shape_problem, new_attempt_id
 from gates.common import sha256_file
 from . import catalog
-from .checks import stage_checks
+from .checks import approval_prose, catalog_root, stage2_skip, stage_checks
 from .files import (base, complexity_mode, files, latest, next_path, numbered, read, ref, require, runner_files,
                     save, stamp, version, versions, workflow)
 
@@ -24,7 +27,7 @@ def frozen(path):
 
 
 def outcome(root, path, rec):
-    return dict(attempt_id=rec["attempt_id"], stage=rec["stage"], result=rec["verdict"],
+    return dict(mode=rec["mode"], attempt_id=rec["attempt_id"], stage=rec["stage"], result=rec["verdict"],
                 checked_at=rec["checked_at"], receipt_path=str(path.relative_to(root)),
                 receipt_sha256=sha256_file(path))
 
@@ -32,7 +35,7 @@ def outcome(root, path, rec):
 def structural(root, path):
     rec = frozen(path)
     require(isinstance(rec, dict) and rec.get("emitted_by") == "gates.harness" and "checked_by" not in rec
-            and rec["artifact_type"] == "stage_gate" and rec["runner_files"] == runner_files()
+            and rec["mode"] == lock_mode.mode(root) and rec["artifact_type"] == "stage_gate" and rec["runner_files"] == runner_files()
             and path == numbered(receipt(root, rec["stage"]), rec["receipt_version"]),
             f"unverified runner or path: {path}")
     require(frozen(attempt(root, rec["attempt_id"])) == outcome(root, path, rec),
@@ -78,7 +81,7 @@ def inputs(root, stage):
     return [dict(**ref(root, p), mtime_ns=p.stat().st_mtime_ns) for p in sorted(paths) if p.is_file()]
 
 
-def current(root, stage):
+def current(root, stage, approval=None):
     path = latest(root / "gates", f"stage{stage}_gate.json")
     rec = structural(root, path)
     require(rec["verdict"] == "PASS" and rec["inputs"] == inputs(root, stage),
@@ -86,8 +89,14 @@ def current(root, stage):
     require(rec["stage"] == stage and rec["version_check"] == "PASS"
             and rec["case_id"] == read(root / "run_start.json")["case_id"]
             and rec["gate_started_epoch_ns"] <= rec["checked_at_epoch_ns"] <= time.time_ns(), "invalid PASS metadata")
+    if stage == 1 and approval is None:
+        locks = versions(root / "stage1/lock.json")
+        if locks:
+            lock = frozen(locks[-1])
+            if lock["receipt"]["attempt_id"] == rec["attempt_id"]:
+                approval = lock["approval"]
     try:
-        stage_checks(root, stage, rec["gate_started_epoch_ns"])
+        stage_checks(root, stage, rec["gate_started_epoch_ns"], approval)
     except Exception as exc:
         raise ValueError(f"stage {stage} replay failed: {exc}") from exc
     require(rec["inputs"] == inputs(root, stage), "inputs changed during replay")
@@ -110,14 +119,68 @@ def validate_run(root, stage):
     prerequisites(root, stage)
 
 
-def kind(stage):
-    return "owner" if stage in (1, 2, 5) else "bot"
+def signoff_path(root, gate):
+    return root / "gates" / f"signoff-{gate['attempt_id']}.json"
 
 
-def locker(stage, by, approval):
-    require(by.strip().lower() == kind(stage), f"stage {stage} requires --by {kind(stage)}")
-    if kind(stage) == "owner":
-        require(isinstance(approval, str) and approval.strip(), "missing owner approval")
+def signoff(root, words):
+    validate_run(root, 5)
+    gate, _ = current(root, 5)
+    require(words.strip().lower().rstrip(".") == "signed off", "expected Analyst reply 'signed off'")
+    return save(signoff_path(root, gate), dict(by="analyst", mode=lock_mode.mode(root), receipt=gate,
+                                              reply=words, signed_at_epoch_ns=time.time_ns()))
+
+
+def locker(root, stage, lock, rec):
+    if stage == 2:
+        paths = {item["path"] for item in rec["inputs"]}
+        rounds = [p for p in versions(root / "logs/stakeholder/stage2.md") if str(p.relative_to(root)) in paths]
+        if rounds and stage2_skip(rounds[-1].read_text()):
+            require(lock["mode"] == lock_mode.mode(root) and lock["by"] == lock["lock_kind"] == "parent"
+                    and lock["approval"] is None, "schema-only skip requires --by parent without approval")
+            return
+    signed = False
+    if stage == 5:
+        path = signoff_path(root, lock["receipt"])
+        if path.is_file():
+            item = frozen(path)
+            signed = (item["by"] == "analyst" and item["receipt"] == lock["receipt"]
+                      and item["mode"] == lock["mode"] and lock["signoff"] == ref(root, path)
+                      and item["reply"].strip().lower().rstrip(".") == "signed off"
+                      and rec["checked_at_epoch_ns"] < item["signed_at_epoch_ns"] < lock["locked_at_epoch_ns"])
+    actor = lock_mode.check(root, stage, lock["by"], lock["mode"], lock["approval"], signed)
+    require(lock["lock_kind"] == actor, "lock kind differs from locker")
+    words = lock["approval"] or ""
+    require(isinstance(words, str), "expected approval text")
+    # Never let the Parent's lock word validate a missing or invalid reply.
+    labelled = re.search(r"^\s*parent\s*:|[\r\n]\s*stakeholder\s*:", words, re.I | re.M)
+    if labelled:
+        pair = re.fullmatch(r"Parent: ([^\r\n]+)\r?\nStakeholder: ([^\r\n]+)", words.strip())
+        require(stage in (1, 2, 5) and actor == "stakeholder" and pair
+                and stakeholder.lock_question(pair[1], stage)
+                and (stakeholder.pair_answer(pair[2], stage)
+                     or (stakeholder.plain_lock(pair[2], stage) and (stage == 1 or _stated_lock(pair[2])))),
+                "invalid Stakeholder confirmation pair. " + (stakeholder.RECAP_RETRY if stage == 1 else ""))
+        words = pair[2]
+    elif stage in (1, 2, 5):
+        # A lock word only inside a question, such as "Lock Stage 1?" alone, is not an approval.
+        # Stage 1 plain_lock also refuses a question for the simulated actor.
+        require(stakeholder.plain_lock(words, stage) and (stage == 1 or actor != "stakeholder" or _stated_lock(words)),
+                "missing explicit unconditional Stakeholder approval. " + (stakeholder.RECAP_RETRY if stage == 1 else ""))
+
+    if stage == 1:
+        # A historical receipt names all log versions present at that lock.
+        paths = {item["path"] for item in rec["inputs"]}
+        logs = [p for p in versions(root / "logs/stakeholder/stage1.md") if str(p.relative_to(root)) in paths]
+        require(logs and stakeholder.lock_frame_matches(words, logs[-1].read_text()),
+                "approval must name the chosen frame. " + stakeholder.RECAP_RETRY)
+
+
+def _stated_lock(words):
+    """True when a lock word occurs outside every question sentence."""
+    parts = re.split(f"({stakeholder.SENTENCE_END_RE.pattern})", words)
+    told = " ".join(s for s, end in zip(parts[0::2], parts[1::2] + [""]) if end != "?")
+    return stakeholder.LOCK_RE.search(told) is not None
 
 
 def prerequisites(root, stage):
@@ -127,8 +190,8 @@ def prerequisites(root, stage):
         frozen(directory / "lock.json")
         path = latest(directory, "lock.json")
         lock = frozen(path)
-        locker(n, lock["by"], lock["approval"])
-        require(lock["stage"] == n and lock["lock_kind"] == kind(n) and lock["receipt"] == gate
+        locker(root, n, lock, rec)
+        require(lock["stage"] == n and lock["receipt"] == gate
                 and lock["artifacts"] == rec["inputs"]
                 and rec["checked_at_epoch_ns"] <= lock["locked_at_epoch_ns"] <= time.time_ns()
                 and path.stat().st_mtime_ns >= (root / gate["path"]).stat().st_mtime_ns,
@@ -147,17 +210,17 @@ def validate_locks(root):
             message = f"invalid or unregistered lock: {path.relative_to(root)}"
             require(path == numbered(first, index) and isinstance(lock, dict) and set(lock) == {
                 "stage", "by", "approval", "lock_kind", "locked_at", "locked_at_epoch_ns",
-                "receipt", "artifacts"}, message)
-            require(frozen(numbered(registry, index)) == ref(root, path), message)
-            locker(stage, lock["by"], lock["approval"])
+                "receipt", "artifacts", "mode"} | ({"signoff"} if stage == 5 else set()), message)
+            require(frozen(numbered(registry, index)) == dict(mode=lock["mode"], **ref(root, path)), message)
             aid = lock["receipt"]["attempt_id"]
             require(aid not in seen, message)
             seen.add(aid)
             target = root / frozen(attempt(root, aid))["receipt_path"]
             require(target in versions(receipt(root, stage)), message)
             rec = structural(root, target)
+            locker(root, stage, lock, rec)
             ns = lock["locked_at_epoch_ns"]
-            require(lock["stage"] == stage and lock["lock_kind"] == kind(stage)
+            require(lock["stage"] == stage
                     and rec["verdict"] == "PASS" and rec["attempt_id"] == aid
                     and lock["receipt"] == dict(**ref(root, target), attempt_id=aid)
                     and lock["artifacts"] == rec["inputs"]
@@ -173,6 +236,8 @@ def integrity(root):
     with (root / "timings.log").open() as log:
         require(log.readline().startswith("run_start ") and log.readline().startswith("version_check "),
                 "missing run_start or version_check in timings.log")
+        require(log.readline().startswith("start_sha256 " + sha256_file(root / "run_start.json") + " "),
+                "run start changed; use a new run to change mode")
     require(start["version_check"] == "PASS" and start["case_id"]
             and start["started_at_epoch_ns"] <= time.time_ns(), "missing passing run start")
     # Compare filesystem times to one another. Kernel file timestamps can
@@ -189,22 +254,28 @@ def integrity(root):
 
 
 def lock(root, stage, by, approval):
-    if kind(stage) == "bot" and by.strip().lower() == "parent":
-        by = "bot"
-    locker(stage, by, approval)
+    by = by.strip()
+    by = by.upper() if by.upper() == lock_mode.SIM_LOCK else by.lower()
+    label = lock_mode.mode(root)
+    if stage != 5 and not (stage == 2 and by == "parent"):
+        lock_mode.check(root, stage, by, label, approval)
     validate_run(root, stage)
-    gate, rec = current(root, stage)
+    gate, rec = current(root, stage, approval)
     if stage <= 3 and approval is not None:
-        catalog.validate(root, stage, approval=approval)
+        catalog.validate(catalog_root(root, stage), stage, approval=approval_prose(approval) if stage == 1 else approval)
     first = root / f"stage{stage}/lock.json"
     if first.exists():
         old = frozen(versions(first)[-1])
         require(old["receipt"] != gate and old["artifacts"] != rec["inputs"], "already locked")
     now = time.time_ns()
-    path = save(next_path(first), dict(stage=stage, by=by, approval=approval, lock_kind=kind(stage),
-                                      locked_at=stamp(now), locked_at_epoch_ns=now,
-                                      receipt=gate, artifacts=rec["inputs"]))
-    save(numbered(root / f"gates/stage{stage}_lock.json", version(path)), ref(root, path))
+    item = dict(stage=stage, by=by, approval=approval, lock_kind=by, mode=label,
+                locked_at=stamp(now), locked_at_epoch_ns=now,
+                receipt=gate, artifacts=rec["inputs"])
+    if stage == 5 and signoff_path(root, gate).is_file():
+        item["signoff"] = ref(root, signoff_path(root, gate))
+    locker(root, stage, item, rec)
+    path = save(next_path(first), item)
+    save(numbered(root / f"gates/stage{stage}_lock.json", version(path)), dict(mode=label, **ref(root, path)))
     return path
 
 
@@ -217,7 +288,7 @@ def gate(root, stage, aid=None):
     path = next_path(first)
     started = time.time_ns()
     checks = []
-    rec = dict(artifact_type="stage_gate", emitted_by="gates.harness", stage=stage, case_id=None,
+    rec = dict(mode=lock_mode.mode(root), artifact_type="stage_gate", emitted_by="gates.harness", stage=stage, case_id=None,
                gate_started_epoch_ns=started, receipt_version=version(path), attempt_id=aid, runner_files=runner_files(),
                verdict="PASS", inputs=[], checks=checks, version_check="TOOL_ERROR")
     if path != first:

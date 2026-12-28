@@ -272,7 +272,7 @@ def load(g):
     lk, err = load_json_strict(os.path.join(root, SH.lock_rel("2")))
     rec, err2 = load_json_strict(os.path.join(root, SH.record_rel("2")))
     if err or err2 or not isinstance(lk, dict) or not isinstance(rec, dict):
-        return True, False, [], "Stage 2 owner lock or conversation record missing"
+        return True, False, [], "Stage 2 Stakeholder lock or conversation record missing"
     g.use(SH.lock_rel("2"))
     g.use(SH.record_rel("2"))
     caps = {c.get("id"): c for c in rec.get("captures", []) if isinstance(c, dict)}
@@ -415,7 +415,7 @@ def owner_decision_checks(root, od):
     approval_text plus a timestamp never counts).
     owner_decision {decision proceed|stop, approval_text, approval_timestamp, capture {path, sha256}}: the capture is under
     captures/stage2F_owner/ (python3 -m gates.approval capture --stage 2F), current, speaker owner, stage 2F; the text is in
-    it; the timestamp has seconds and a zone, equals the capture time, is after the Stage 2 owner lock and not in the
+    it; the timestamp has seconds and a zone, equals the capture time, is after the Stage 2 Stakeholder lock and not in the
     future; "proceed" uses a proceed word, not negated or conditional; "stop" uses a stop word."""
     if not isinstance(od, dict):
         return False, "no owner_decision"
@@ -441,7 +441,7 @@ def owner_decision_checks(root, od):
                and c.get("id") == lk.get("capture")), None) if isinstance(rec, dict) else None
     tl = SH.parse_ts((lc or {}).get("timestamp"))
     if t is None or tl is None or not t > tl or t > datetime.datetime.now(datetime.timezone.utc):
-        probs.append("the decision must be after the Stage 2 owner lock and not in the future")
+        probs.append("the decision must be after the Stage 2 Stakeholder lock and not in the future")
     if dec == "proceed" and not (text(q) and PROCEED_RE.search(q) and not SH.NEGATION_RE.search(q)):
         probs.append("a proceed decision needs a plain proceed word, not negated or conditional")
     if dec == "stop" and not (text(q) and STOP_RE.search(q)):
