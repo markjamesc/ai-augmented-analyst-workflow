@@ -33,6 +33,41 @@ class Records(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, code):
             holds.validate(self.root, self.data)
 
+    def add_locked_text(self, name, body):
+        path = save(self.root / name, body.encode())
+        lock = read(path.parent / "lock.json")
+        lock["artifacts"].append(ref(self.root, path))
+        save(path.parent / "lock_v2.json", lock)
+        return ref(self.root, path)
+
+    def test_optional_stage_two_and_three_sources(self):
+        for n in (2, 3):
+            source = self.add_locked_text(f"stage{n}/stage{n}_design.md",
+                                          "- EXPAND: rate meets the threshold\n- HOLD: otherwise")
+            self.assertEqual(holds.draft(self.root)["holds"], self.data["holds"])
+            optional = dict(self.data["holds"][1], hold_id=f"optional-{n}", scope="otherwise",
+                            source_ref=dict(source, quote="otherwise"))
+            holds.validate(self.root, dict(self.data, holds=self.data["holds"] + [optional]))
+
+    def test_current_framing_replaces_decision(self):
+        self.add_locked_text("stage1/stage1_framing_v2.md", "## Holds\n- Pause if missingness exceeds 20%.")
+        data = holds.draft(self.root)
+        self.assertEqual([r["threshold"] for r in data["holds"]], [20])
+        holds.validate(self.root, data)
+        with self.assertRaisesRegex(ValueError, "HOLD_OMITTED"):
+            holds.validate(self.root, dict(data, holds=[]))
+
+    def test_decimal_threshold_with_unit(self):
+        self.add_locked_text("stage1/stage1_decision_v2.md", "## Holds\n- Pause if cost exceeds 1.5x baseline.")
+        self.data = holds.draft(self.root)
+        row, = self.data["holds"]
+        self.assertEqual((row["operator"], row["threshold"]), (">", 1.5))
+        holds.validate(self.root, self.data)
+        row["threshold"] = 1
+        self.reject("HOLD_THRESHOLD_MISMATCH")
+        self.assertEqual(checks._hold_numbers("80%, 1,000, 0.5, 1.5x, 0.7pp, $2.5M"),
+                         {"80", "1000", "0.5", "1.5", "0.7", "2.5"})
+
     def test_omitted_restatement(self):
         with self.assertRaisesRegex(ValueError, "dropped locked hold"):
             checks.check_stage5_holds_and_limits(self.root)

@@ -385,16 +385,23 @@ def evidence_values(path):
     return json.loads(path.read_bytes(), parse_float=decimal)
 
 
-def report(root):
-    d = declaration(root)
-    tracks = [live_paths(root / "stage4", "track_" + t) for t in "ab"]
+def pre_execution_declaration(root, tracks):
+    # A failed gate can still have exposed live results. Only skip unexecuted attempts.
+    receipts = map(read, versions(root / "gates/stage4_gate.json"))
     first = min([p.stat().st_mtime_ns for paths in tracks for p in paths] +
-                [read(p)["gate_started_epoch_ns"] for p in versions(root / "gates/stage4_gate.json")])
+                [r["gate_started_epoch_ns"] for r in receipts if r["stage4"]["provenance"]["manifests"]])
     original = {}
     for path in versions(root / "stage3/lock.json"):
         lock = read(path)
         if lock["locked_at_epoch_ns"] < first:
             original = read(locked_path(root, lock, "stage3/plausible_ranges.json"))
+    return original
+
+
+def report(root):
+    d = declaration(root)
+    tracks = [live_paths(root / "stage4", "track_" + t) for t in "ab"]
+    original = pre_execution_declaration(root, tracks)
     extra = []
     if versions(root / "stage5/post_hoc_ranges.json"):
         from gates.harness.checks import numeric_parameters

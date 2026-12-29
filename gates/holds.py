@@ -10,7 +10,8 @@ from gates.harness.files import (REPO, base, latest, newest, next_path, read, re
 FIELDS = set("""hold_id case_id kind scope metric operator threshold unit source_ref date status
 trip_condition owner cadence persistence_rule expiry required_response provenance_status predecessor_id""".split())
 UNRESOLVED = ("owner", "cadence", "persistence_rule", "expiry", "required_response")
-NUMBER = re.compile(r"(?<![\w.])[-+]?\d+(?:,\d{3})*(?:\.\d+)?\b")
+NUMBER = re.compile(r"(?<![\w.])[-+]?\d+(?:,\d{3})*(?:\.\d+)?"
+                    r"(?:(?=(?:x|pp|k|m|bn)\b)|\b(?!\.\d))", re.I)
 COMPARATORS = {
     ">=": ("at least", "no less than", "not fall below", ">=", "≥"),
     "<=": ("at most", "no more than", "not exceed", "up to", "<=", "≤"),
@@ -48,10 +49,13 @@ def legacy(case):
 
 def sources(root):
     out = {}
+    decision = latest(root / "stage1", "stage1_decision.md", "stage1_framing.md")
     for n in (1, 2, 3):
         lock = read(latest(root / f"stage{n}", "lock.json"))
         for a in lock["artifacts"]:
             path = root / a["path"]
+            if n == 1 and path != decision:
+                continue
             if (path.parent == root / f"stage{n}" and path.suffix == ".md"
                     and base(path).name not in ("stage3_claude_review.md", "stage3_codex_review.md")
                     and path == versions(base(path))[-1]):
@@ -63,6 +67,8 @@ def restrictions(sources):
     from gates.harness.checks import locked_holds
     result = {}
     for path, (body, digest, day) in sources.items():
+        if not path.startswith("stage1/"):
+            continue
         for quote in locked_holds(body):
             result.setdefault(quote, (dict(path=path, sha256=digest, quote=quote), day))
     return result

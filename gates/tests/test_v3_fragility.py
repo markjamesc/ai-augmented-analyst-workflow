@@ -251,6 +251,32 @@ class Workflow(SyntheticRun, unittest.TestCase):
         self.close(5)
         self.cli("verify", 5)
 
+    def test_unexecuted_attempt_before_design(self):
+        early = self.gate(4, 1)["stage4"]
+        self.assertEqual(early["parity"]["verdict"], "NOT_RUN")
+        self.assertFalse(early["provenance"]["manifests"])
+        report = self.finish("small_flip")
+        self.assertFalse(report["results"][0]["post_hoc"])
+        self.assertEqual(report["overall"], "flip_found")
+
+    def test_failed_execution_before_relock(self):
+        live = json.dumps(fixture()["stage4_result"])
+        self.tracks(PYTHON.replace('{"answer":1}', live, 1), R.replace('{"answer":1}', live, 1))
+        # Both tracks execute, but the saved answers disagree with the live results.
+        failed = self.gate(4, 1)
+        self.assertTrue(failed["stage4"]["provenance"]["manifests"])
+        d = read(self.root / "stage3/plausible_ranges.json")
+        d["ranges"][0]["upper_change"] = 2
+        self.put("stage3/plausible_ranges_v2.json", d)
+        self.review(review_identity.subjects(self.root, 3), n=2)
+        self.close(3)
+        # Use only the corrected files so earlier mtimes cannot mask a skipped receipt.
+        tracks = [[self.put(f"stage4/track_{t}_result_v2.json", live)] for t in "ab"]
+        original = f.pre_execution_declaration(self.root, tracks)
+        report = f.calculate(d, json.loads(live), original=original)
+        self.assertTrue(report["results"][0]["post_hoc"])
+        self.assertEqual(report["overall"], "not_assessable")
+
     def test_flip_and_defects(self):
         report = self.finish("small_flip")
         with self.assertRaisesRegex(ValueError, "FRAG_ACTION_MISMATCH"):
