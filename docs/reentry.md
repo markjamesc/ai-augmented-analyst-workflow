@@ -12,7 +12,7 @@ Keep the original evidence. Append numbered versions and repeat every dependent 
 | Design, assumption or plausible range | Review and lock Stage 3 again, then repeat Stages 4 and 5. |
 | Implementation or dependency | Repeat Stage 4 execution, independent rebuild and lock, then Stage 5. |
 | Conclusion or claim | Repeat Stage 5 critique, Analyst sign-off and Stakeholder lock. |
-| A hold trips | Open a review or a new request. Retain the original locked decision. |
+| A hold trips | Read the [unsigned notice](monitoring.md). Open a review or a new request. Retain the original locked decision. |
 
 ## Stage 2 handoff
 

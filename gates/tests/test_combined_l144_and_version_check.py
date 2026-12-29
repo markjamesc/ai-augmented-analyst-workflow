@@ -132,7 +132,7 @@ class VersionCheck(RepositoryTest):
         for path in ("docs/stage1_advisor.md", "gates/stage1_advisor.py", "gates/harness/checks.py",
                      "gates/harness/__main__.py", "gates/lock_mode.py", "gates/harness/evidence.py",
                      "gates/version.py", "gates/provenance.py", "gates/review_identity.py",
-                     "gates/adversarial.py", "gates/adversarial_oracle.py", "gates/sensitivity.py", "gates/published_output.py",
+                     "gates/adversarial.py", "gates/adversarial_oracle.py", "gates/sensitivity.py", "gates/published_output.py", "gates/monitor.py", "gates/monitor_watchdog.py",
                      "gates/feasibility.py", "gates/fragility.py", "gates/holds.py", "gates/legacy_holds.py", "gates/commitments.py", "gates/project_provenance.py",
                      "gates/harness/isolation.py", "gates/harness/execution.py", "gates/harness/files.py",
                      "docs/reentry.md", "requests/legacy_holds.json", "requests/index.md"):

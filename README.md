@@ -6,6 +6,8 @@ Stage 1 can use an [optional commitment ledger](docs/hardened_harness.md#optiona
 
 Stage 3 locks plausible changes before execution. Stage 5 reports the nearest tested change that would alter the action, preserves the actual decision and registers structured holds after approval. See the [finish procedure](docs/hardened_harness.md#fragility-and-structured-holds).
 
+After lock, the [manual hold monitor](docs/monitoring.md) can open an unsigned review request in a local outbox.
+
 Follow the [re-entry rules](docs/reentry.md) when inputs or decisions change. Legacy holds remain active as `unverified_v2`. Replay V2 slim runs with their recorded workflow commit.
 
 AI models can produce confident but wrong analysis.

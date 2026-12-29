@@ -89,9 +89,9 @@ def _live_checks(root, failures):
 V3_IDENTITY = {
     "WORKFLOW_VERSION": "v3.0.0-dev",
     "SCHEMA_VERSIONS": {"run_start": 3, "stage_gate": 3, "provenance": 1, "lock": 2, "ranges": 1, "fragility": 1, "holds": 1,
-                       "adversarial": 1, "sensitivity": 1, "publication": 1, "commitments": 1},
+                       "adversarial": 1, "sensitivity": 1, "publication": 1, "commitments": 1, "monitor": 1},
     "CAPABILITIES": ("isolated_tracks", "execution_provenance", "independent_parity", "lock_replay", "fragility", "structured_holds",
-                     "adversarial", "sensitivity", "fallback_trace", "publication", "commitment_ledger"),
+                     "adversarial", "sensitivity", "fallback_trace", "publication", "commitment_ledger", "notification_monitor"),
 }
 V3_MODULES = ("version.py", "provenance.py", "review_identity.py", "feasibility.py",
               "adversarial.py", "adversarial_oracle.py", "sensitivity.py",
@@ -103,7 +103,7 @@ def _v3_static(root, failures):
         return (root / "gates" / path).read_text(encoding="utf-8")
 
     for path in [*("gates/" + name for name in V3_MODULES), "gates/harness/isolation.py",
-                 "gates/harness/execution.py", "gates/published_output.py", "docs/reentry.md", "requests/legacy_holds.json"]:
+                 "gates/harness/execution.py", "gates/published_output.py", "gates/monitor.py", "gates/monitor_watchdog.py", "docs/reentry.md", "requests/legacy_holds.json"]:
         if not (root / path).is_file():
             failures.append(f"missing {path}")
 

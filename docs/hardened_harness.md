@@ -290,3 +290,7 @@ Use a separate `--ledger PATH` for simulations. For a written owner decision or 
 | Missing view or incorrect citation | Freeze before lock, correct the log in a numbered version and confirm the corrected recap within the same round. |
 | Intentional refresh | Use `--new` and repeat the Stage 1 gate, lock and dependent stages. |
 | Post-lock append fails | Correct the batch and retry. Identical events add nothing and the run stays locked. |
+
+## Manual monitoring
+
+See [monitoring](monitoring.md) for one registered hold, the local review outbox and the independent missed-run check.
