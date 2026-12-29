@@ -14,46 +14,47 @@ from gates.harness.checks import latest_submission
 from gates.harness.files import latest, next_path, read, ref, require, save
 
 
+def typography(text):
+    return unicodedata.normalize("NFKC", text).translate(str.maketrans({"’": "'", "‘": "'", "`": "", "‐": "-"}))
+
+
 def unwrap(text, hyphen=""):
-    text = unicodedata.normalize("NFKC", text).translate(str.maketrans({"’": "'", "‘": "'", "`": "", "‐": "-"}))
-    return re.sub(r"(?<=\w)-\s*\n\s*(?=\w)", hyphen, text)
+    return re.sub(r"(?<=\w)-\s*\n\s*(?=\w)", hyphen, typography(text))
 
 
 def normalize(text, hyphen=""):
     return " ".join(unwrap(text, hyphen).casefold().split())
 
 
-def action_matches(text, action, choices, quotes):
-    # Consume whole extracted lines, never a prefix of the final line.
-    lines = text.replace("**", "").splitlines()
-    found = False
+# Recognize labels before unwrapping can join them to a preceding word.
+# Allow the same discretionary breaks inside either word as unwrap does.
+BREAK = r"(?:-\s*\n\s*)?"
+LABEL = re.compile(r"^[#\s*+•-]*" + BREAK.join("Operational") + r"\s+" +
+                   BREAK.join("Action") + r"\s*:", re.I | re.M)
+
+
+def action_matches(statement, action, choices, quotes, prose):
+    lines = statement.splitlines()
+    value = ""
     for i, line in enumerate(lines):
-        label = re.match(r"^[#\s*+-]*Operational\s+Action\s*:\s*(.*)", line, re.I)
-        if not label:
-            continue
-        found = True
-        value = f.normalized(label[1])
-        while len(value) < len(action) and i + 1 < len(lines):
-            i += 1
-            value = f.normalized(value + " " + lines[i])
-        if value != action:
-            return False
-        # A wrap may land exactly after a shorter action. Distinguish
-        # continuations from separate fields, quoted evidence and sentences.
-        if i + 1 == len(lines):
-            continue
-        following = lines[i + 1].strip()
-        if not following or re.match(r"^(?:[#*+-]|[\w ]+:|simulat(?:ion|ed)$)", following, re.I):
-            continue
-        rest = " ".join(lines[i + 1:])
-        candidate = action + "_" + f.normalized(rest) + "_"
-        if any(c.startswith(action + "_") and candidate.startswith(c + "_") for c in choices):
-            return False
-        if any(normalize(rest, h).startswith(normalize(q, h)) for q in quotes for h in ("", "-")):
-            continue
-        if not (following[0].isupper() and following.endswith((".", "!", "?"))):
-            return False
-    return found
+        value += " " + line
+        if len(f.normalized(value)) >= len(action):
+            break
+    if f.normalized(value) != action or (prose and normalize(value) not in prose):
+        return False
+    # A wrap may land exactly after a shorter action.
+    following = lines[i + 1].strip() if i + 1 < len(lines) else ""
+    if not following:
+        return True
+    rest = " ".join(lines[i + 1:])
+    candidate = action + "_" + f.normalized(rest) + "_"
+    if any(c.startswith(action + "_") and candidate.startswith(c + "_") for c in choices):
+        return False
+    if re.match(r"^(?:[#*+•-]|[\w ]+:|simulat(?:ion|ed)$|rationale$)", following, re.I):
+        return True
+    if any(normalize(rest, h).startswith(normalize(q, h)) for q in quotes for h in ("", "-")):
+        return True
+    return following[0].isupper() and following.endswith((".", "!", "?"))
 
 
 def extract(data, tool):
@@ -80,7 +81,13 @@ def compare(text, lock, submission, holds, rule):
     trace = submission.get("decision_trace")
     reason = trace.get("reason") if isinstance(trace, dict) else None
     quotes = restrictions + ([reason] if f.text(reason) else [])
-    if not action or not any(action_matches(unwrap(text, h), action, choices, quotes) for h in ("", "-")):
+    prose = set()
+    if action and "decision_action" not in submission:
+        prose = {normalize(submission["decision"], h) for h in ("", "-")}
+    statements = LABEL.split("\n".join(typography(text).replace("**", "").splitlines()))[1:]
+    if not action or not statements or not all(
+            any(action_matches(unwrap(statement, h), action, choices, quotes, prose) for h in ("", "-"))
+            for statement in statements):
         errors.append("PUB_ACTION_MISMATCH")
     # A line-end hyphen can be discretionary or part of the original word.
     bodies = [normalize(text, h) for h in ("", "-")]

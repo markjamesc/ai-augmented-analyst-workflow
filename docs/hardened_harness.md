@@ -237,7 +237,7 @@ Give locked conditions priority over favorable metrics. Model certification as a
 {"decision_action":"hold","decision_trace":{"action":"hold","applied_branch":0,"rejected_alternative":"expand","decisive_inputs":["roster_status"],"reason":"The site roster was not certified complete."}}
 ```
 
-Run `harness holds "$run"` before critique to surface warnings. After sign-off and the final lock, publish the locked content outside the run. Include an explicit operational action line, every active restriction verbatim, the trace reason and a simulation label for simulated work. Check the PDF with `python3 -B -m gates.published_output "$run" --pdf "$pdf" --out "$receipts"`. The external numbered receipt binds the lock and PDF digest. Use pdftotext for normal PDFs. The built-in reader supports only simple uncompressed literal text. Inspect layout and meaning independently.
+Run `harness holds "$run"` before critique to surface warnings. After sign-off and the final lock, publish the locked content outside the run. Include an explicit operational action line, every active restriction verbatim, the trace reason and a simulation label for simulated work. Put only the locked action after the label and leave a blank line after it so a wrapped paragraph cannot be mistaken for an action continuation. Check the PDF with `python3 -B -m gates.published_output "$run" --pdf "$pdf" --out "$receipts"`. The external numbered receipt binds the lock and PDF digest. Use pdftotext for normal PDFs. The built-in reader supports only simple uncompressed literal text. Inspect layout and meaning independently.
 
 | Signal | Recovery |
 |---|---|
@@ -249,7 +249,7 @@ Run `harness holds "$run"` before critique to surface warnings. After sign-off a
 | SENS_THRESHOLD_RELOCK | Version the Stage 1 decision and obtain a new Stakeholder lock. Repeat downstream stages. |
 | FALLBACK_ACTION_LINE, FALLBACK_TRACE_REQUIRED, FALLBACK_TRACE_MISMATCH | Correct the conclusion or submission in a new version and repeat the existing critique. |
 | PUB_NOT_LOCKED | Restore a current approved package through normal re-entry. |
-| PUB_ACTION_MISMATCH | If the locked submission lacks a text decision, re-enter Stage 5, supply the decision and repeat review, sign-off and locking. Otherwise correct the PDF to match the locked action. |
+| PUB_ACTION_MISMATCH | If the locked submission lacks a text decision, re-enter Stage 5, supply the decision and repeat review, sign-off and locking. Otherwise put only the locked action after each Operational Action label in the PDF and leave a blank line after it. |
 | Other PUB errors | Correct the external PDF or extraction tool and check again. Leave the lock intact. |
 
 A numeric unit and value removed since the last declared Stage 3 lock requires a newer Stage 1 lock. Added sourced values and operator changes appear for review. This comparison cannot detect swapping thresholds between inputs of the same unit. An unassessable rule cannot independently establish the correct action.

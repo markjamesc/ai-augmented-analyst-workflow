@@ -116,6 +116,48 @@ class Publication(SyntheticRun, unittest.TestCase):
         self.put("stage5/stage5_conclusion_v2.md", "Operational Action: Expand")
         self.assertEqual(read(pub.check(self.root, pdf, out))["signals"], ["PUB_NOT_LOCKED"])
 
+    def test_partial_condition_fixture(self):
+        self.root = self.home/"partial"
+        self.note.write_text("Require 95% in June 2026. Require 80%.")
+        self.cli("init", "--brief", self.note, "--db", self.home/"db", "--case-id", "partial")
+        self.put("stage1/stage1_decision.md", "Consider waiting. Required field: id")
+        self.live = dict(rate=85, roster_status="failed", action="hold")
+        subjects = self.design()
+        rows = read(subjects[1])
+        rows.append(dict(id="partial", inputs=[2], expected=dict(rate=85, action="hold")))
+        subjects[1].write_text(json.dumps(rows))
+        subjects[-2] = Path(self.cli("sensitivity").strip())
+        self.review(subjects)
+        self.assertEqual(self.gate(3)["verdict"], "PASS")
+
+    def test_hidden_action_labels(self):
+        valid = "Operational Action: Hold\n\n"
+        for extra in ("Operational Ac-\ntion: Expand", "word-\nOperational Action: Expand",
+                      "Operational Action: Ex-\npand", "word-\nOper-\national Action: Expand"):
+            self.assertEqual(pub.compare(valid + extra, {"mode": "REAL"}, {"decision_action": "hold"},
+                                         [], {}), ["PUB_ACTION_MISMATCH"], extra)
+
+    def test_action_layout(self):
+        paragraph = "The evidence supports the current\nstaffing level."
+        for following, expected in (("Rationale\nDetails", []), ("• Preserve staffing floors.", []),
+                                    ("\n" + paragraph, []), ("The current\nstaffing levels.", ["PUB_ACTION_MISMATCH"]),
+                                    ("Steady", ["PUB_ACTION_MISMATCH"])):
+            errors = pub.compare("Operational Action: Hold\n" + following, {"mode": "REAL"},
+                                 {"decision_action": "hold"}, [], {"otherwise": "hold_steady"})
+            self.assertEqual(errors, expected, following)
+        self.assertFalse(pub.compare("Operational Action: Hold\n" + paragraph, {"mode": "REAL"},
+                                     dict(decision_action="hold", decision_trace=dict(reason=paragraph)), [], {}))
+        self.assertEqual(pub.compare("Operational Action: Hold steady today", {"mode": "REAL"},
+                                     {"decision_action": "hold_steady"}, [], {}), ["PUB_ACTION_MISMATCH"])
+
+    def test_decision_symbols(self):
+        for value in ("> +5.2%", "< +5.2%", "> -5.2%", "> +5.2", "> +5,2%"):
+            errors = pub.compare("Operational Action: Expand if\nvacancy " + value, {"mode": "REAL"},
+                                 {"decision": "Expand if vacancy > +5.2%"}, [], {})
+            self.assertEqual(errors, [] if value == "> +5.2%" else ["PUB_ACTION_MISMATCH"], value)
+        self.assertFalse(pub.compare("Operational Action: Hold steady", {"mode": "REAL"},
+                                     {"decision_action": "hold_steady"}, [], {}))
+
     def test_line_normalization(self):
         for text in ("Operational Action: Hold steady", "Operational Action: Hold steady today"):
             self.assertEqual(list(pub.f.action_lines(text, {"hold", "hold_steady"})), ["hold_steady"])
