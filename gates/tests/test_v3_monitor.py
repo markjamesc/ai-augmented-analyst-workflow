@@ -250,6 +250,27 @@ class Monitor(unittest.TestCase):
         (self.mon / row["alert_ref"]["path"]).unlink()
         self.assertIn("runs/" + row["run_id"] + ".json", self.watch(1)["ignored"])
 
+    def test_missed_run_with_reused_deadline(self):
+        first = self.watch(1)
+        old = Path(first["alert_ref"]["path"]).stem
+        self.check("absent", "job_failed")
+        self.assertEqual(self.status()["alerts"][old], ["missed_run", "recovered"])
+
+        self.configure()
+        second = self.watch(1)
+        self.assertEqual(second["due"], first["due"])
+        new = Path(second["alert_ref"]["path"]).stem
+        self.assertNotEqual(new, old)
+        self.assertEqual(self.watch(1)["alert_ref"], second["alert_ref"])
+        alerts = self.status()["alerts"]
+        self.assertEqual(alerts[old], ["missed_run", "recovered"])
+        self.assertEqual(alerts[new], ["missed_run", "open"])
+
+        # A later completion under another config cannot recover this miss.
+        self.configure()
+        self.check("absent", "job_failed")
+        self.assertEqual(self.status()["alerts"][new], ["missed_run", "open"])
+
     def test_damaged_records(self):
         save(self.mon / "runs/broken.json", b"{")
         save(self.mon / "alerts/broken.json", b"{")

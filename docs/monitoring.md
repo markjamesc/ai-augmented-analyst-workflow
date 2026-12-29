@@ -2,7 +2,7 @@
 
 One invocation checks one registered hold against one approved frozen SQLite snapshot. Every result is **UNSIGNED**. A confirmed trip opens a review request in the local outbox. Read that request and follow [re-entry](reentry.md). A revised conclusion still requires Analyst sign-off and Stakeholder lock. No monitor command edits the analytical run, hold, decision, index or ledger.
 
-The owner chooses the real hold, responsible person, source, cadence, freshness limit, persistence, grace period, expiry, response and eventual alert destination. This build only writes local files. Scheduling and external delivery require separate owner authorization after manual acceptance. Nothing watches the watchdog.
+Before choosing a hold, the owner should confirm that the locked metric's date window includes new data. The owner chooses the real hold, responsible person, source, cadence, freshness limit, persistence, grace period, expiry, response and eventual alert destination. This build only writes local files. Scheduling and external delivery require separate owner authorization after manual acceptance. Nothing watches the watchdog.
 
 ## Set up
 

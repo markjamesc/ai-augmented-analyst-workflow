@@ -134,7 +134,9 @@ def check(directory):
                 result="missed_run" if missed else "on_time", last_result=last and last["result"],
                 ignored=ignored, alert_ref=None)
     if missed:
-        key = "missed-" + sha256_bytes(item["due"].encode())[:24]
+        # Numbered configs can have identical contents, so include the path and digest.
+        identity = json.dumps([cfg["config_ref"], item["due"]], sort_keys=True)
+        key = "missed-" + sha256_bytes(identity.encode())[:24]
         while True:
             path = local(directory, f"alerts/{key}.json")
             try:
@@ -144,7 +146,8 @@ def check(directory):
             except FileExistsError:
                 try:
                     existing = read(path)
-                    require(existing["due"] == item["due"] and existing["result"] == "missed_run", "alert")
+                    require(existing["config_ref"] == cfg["config_ref"] and existing["due"] == item["due"]
+                            and existing["result"] == "missed_run", "alert")
                     item["alert_ref"] = ref(directory, path)
                     break
                 except ERRORS:

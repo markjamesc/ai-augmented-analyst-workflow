@@ -320,8 +320,11 @@ def history(directory, cfg):
                 except log.ERRORS:
                     ignored.append(str(path.relative_to(directory)))
         else:
-            observations = runs if kind == "missed_run" else valid
-            if observations and log.instant(observations[-1]["completed_at"]) > log.instant(item["created_at"]):
+            if kind == "missed_run":
+                last = next((r for r in reversed(runs) if r["config_ref"] == item.get("config_ref")), None)
+            else:
+                last = valid[-1] if valid else None
+            if last and log.instant(last["completed_at"]) > log.instant(item["created_at"]):
                 item["status"] = "recovered"
     # A settings correction restarts persistence without reopening recovered alerts.
     runs = [r for r in runs if r["config_ref"] == cfg["config_ref"]]
