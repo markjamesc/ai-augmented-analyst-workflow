@@ -279,11 +279,27 @@ def baseline(rule, data, fixture=False):
     return values, action, "rounding_changes_baseline" if decide(rule, exact) != action else None
 
 
+def check_conditions(rule, data, fixture=False):
+    for branch in rule["branches"]:
+        for c in branch["when"]:
+            spec = rule["inputs"][c["input"]]
+            if spec["unit"] == "category" and c["threshold"] == "met" and "pointer" in spec:
+                try:
+                    status = resolve(data, spec["pointer"])
+                except KeyError:
+                    if fixture:  # Partial fixtures can still be skipped by baseline.
+                        continue
+                    raise
+                signal = "FRAG_RULE_FIXTURE_MISMATCH" if fixture else "FRAG_ACTION_MISMATCH Stage 4 action"
+                require(status in ("met", "failed", "unknown"), signal + " requires condition status")
+
+
 def check_design(root, fixtures):
     d = declaration(root)
     if d["status"] == "declared":
         exercised = False
         for row in fixtures.values():
+            check_conditions(d["rule"], row, fixture=True)
             _, action, _ = baseline(d["rule"], row, fixture=True)
             exercised |= action is not None and "action_pointer" in d["rule"]
         if not exercised:

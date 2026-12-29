@@ -28,6 +28,16 @@ def generated(seed):
 
 
 class Examples(unittest.TestCase):
+    def test_numeric_parity(self):
+        expected = {"eligible": 5, "groups": [{"rate": [1, 5], "reversal": False}]}
+        observed = {"eligible": 5.0, "groups": [{"rate": [1.0, 5.0], "reversal": False}]}
+        self.assertIsNone(adv.difference(expected, observed))
+        for value in (True, 1.01, "1"):
+            observed["groups"][0]["rate"][0] = value
+            self.assertEqual(adv.difference(expected, observed), "groups[0].rate[0]")
+        self.assertEqual(adv.difference([False], [0.0]), "[0]")
+        self.assertEqual(adv.difference([5], [5, 0]), "$")
+
     def test_anchors(self):
         self.assertEqual(len(list(anchors())), 26)
         for row, case in anchors():

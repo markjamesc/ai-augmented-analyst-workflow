@@ -14,12 +14,46 @@ from gates.harness.checks import latest_submission
 from gates.harness.files import latest, next_path, read, ref, require, save
 
 
-def unwrap(text):
-    return re.sub(r"(?<=\w)[-‐]\s*\n\s*(?=\w)", "", unicodedata.normalize("NFKC", text))
+def unwrap(text, hyphen=""):
+    text = unicodedata.normalize("NFKC", text).translate(str.maketrans({"’": "'", "‘": "'", "`": "", "‐": "-"}))
+    return re.sub(r"(?<=\w)-\s*\n\s*(?=\w)", hyphen, text)
 
 
-def normalize(text):
-    return " ".join(unwrap(text).casefold().split())
+def normalize(text, hyphen=""):
+    return " ".join(unwrap(text, hyphen).casefold().split())
+
+
+def action_matches(text, action, choices, quotes):
+    # Consume whole extracted lines, never a prefix of the final line.
+    lines = text.replace("**", "").splitlines()
+    found = False
+    for i, line in enumerate(lines):
+        label = re.match(r"^[#\s*+-]*Operational\s+Action\s*:\s*(.*)", line, re.I)
+        if not label:
+            continue
+        found = True
+        value = f.normalized(label[1])
+        while len(value) < len(action) and i + 1 < len(lines):
+            i += 1
+            value = f.normalized(value + " " + lines[i])
+        if value != action:
+            return False
+        # A wrap may land exactly after a shorter action. Distinguish
+        # continuations from separate fields, quoted evidence and sentences.
+        if i + 1 == len(lines):
+            continue
+        following = lines[i + 1].strip()
+        if not following or re.match(r"^(?:[#*+-]|[\w ]+:|simulat(?:ion|ed)$)", following, re.I):
+            continue
+        rest = " ".join(lines[i + 1:])
+        candidate = action + "_" + f.normalized(rest) + "_"
+        if any(c.startswith(action + "_") and candidate.startswith(c + "_") for c in choices):
+            return False
+        if any(normalize(rest, h).startswith(normalize(q, h)) for q in quotes for h in ("", "-")):
+            continue
+        if not (following[0].isupper() and following.endswith((".", "!", "?"))):
+            return False
+    return found
 
 
 def extract(data, tool):
@@ -42,17 +76,23 @@ def compare(text, lock, submission, holds, rule):
     errors = []
     action = f.normalized(submission.get("decision_action", submission.get("decision")))
     choices = {action, rule.get("otherwise", ""), *(b["action"] for b in rule.get("branches", []))}
-    lines = list(f.action_lines(unwrap(text), choices - {""}))
-    if not action or not lines or any(a != action for a in lines):
-        errors.append("PUB_ACTION_MISMATCH")
-    body = normalize(text)
-    if any(normalize(h["source_ref"]["quote"]) not in body for h in holds if h["status"] == "active"):
-        errors.append("PUB_HOLD_MISSING")
+    restrictions = [h["source_ref"]["quote"] for h in holds if h["status"] == "active"]
     trace = submission.get("decision_trace")
-    if "decision_trace" in submission and (not isinstance(trace, dict) or not f.text(trace.get("reason"))
-                                            or normalize(trace["reason"]) not in body):
+    reason = trace.get("reason") if isinstance(trace, dict) else None
+    quotes = restrictions + ([reason] if f.text(reason) else [])
+    if not action or not any(action_matches(unwrap(text, h), action, choices, quotes) for h in ("", "-")):
+        errors.append("PUB_ACTION_MISMATCH")
+    # A line-end hyphen can be discretionary or part of the original word.
+    bodies = [normalize(text, h) for h in ("", "-")]
+
+    def contains(quote):
+        return any(normalize(quote, h) in body for h in ("", "-") for body in bodies)
+
+    if any(not contains(q) for q in restrictions):
+        errors.append("PUB_HOLD_MISSING")
+    if "decision_trace" in submission and (not f.text(reason) or not contains(reason)):
         errors.append("PUB_REASON_MISSING")
-    if lock["mode"] == "SIMULATED" and not re.search(r"\b(simulated|simulation)\b", body):
+    if lock["mode"] == "SIMULATED" and not re.search(r"\b(simulated|simulation)\b", bodies[0]):
         errors.append("PUB_MODE_MISSING")
     return errors
 

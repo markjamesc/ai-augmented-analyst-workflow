@@ -213,12 +213,7 @@ def run_tracks(root, aid, replay=False):
         rule_spec = declaration["rule"]
         for track, result in saved.items():
             try:
-                for branch in rule_spec["branches"]:
-                    for c in branch["when"]:
-                        spec = rule_spec["inputs"][c["input"]]
-                        if spec["unit"] == "category" and c["threshold"] == "met" and "pointer" in spec:
-                            require(fragility.resolve(result, spec["pointer"]) in ("met", "failed", "unknown"),
-                                    "FRAG_ACTION_MISMATCH Stage 4 action requires condition status")
+                fragility.check_conditions(rule_spec, result)
                 if track == "track_a":  # B may straddle a reviewed numeric tolerance.
                     fragility.baseline(rule_spec, result)
             except (KeyError, ValueError) as exc:

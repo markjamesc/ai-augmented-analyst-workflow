@@ -123,6 +123,33 @@ class Publication(SyntheticRun, unittest.TestCase):
                                      {"decision_action": "expand"}, [], {}))
         self.assertEqual(pub.normalize("Staﬃng   re-\nstriction"), "staffing restriction")
 
+    def test_wrapped_decision(self):
+        decision = "Keep current staffing levels until the site roster is certified"
+        wrapped = "Keep current staffing\nlevels until the site roster\nis certified"
+        lock = {"mode": "REAL"}
+        for value in (wrapped, "\n" + wrapped, wrapped + " for all sites", "Do not " + wrapped,
+                      wrapped.replace("current", "reduced"), wrapped + "\nfor all sites",
+                      wrapped + "\nFor All Sites"):
+            text = "Operational Action: " + value
+            extracted = pub.extract(pdf_renderer.render(text), None)
+            expected = [] if value.strip() == wrapped else ["PUB_ACTION_MISMATCH"]
+            self.assertEqual(pub.compare(extracted, lock, {"decision": decision}, [], {}), expected, value)
+        for value in ("Hold steady", "Hold\nsteady", "Do not hold"):
+            self.assertEqual(pub.compare("Operational Action: " + value, lock, {"decision_action": "hold"},
+                                         [], {"otherwise": "hold_steady"}), ["PUB_ACTION_MISMATCH"])
+        self.assertEqual(pub.compare("Operational Action: Hold", lock, {}, [], {}), ["PUB_ACTION_MISMATCH"])
+
+    def test_quote_typography(self):
+        source = ("Keep the site's `on-call` team.", "The team's `cross-check` failed.")
+        printed = ("Keep the site’s on-\ncall team.", "The team’s cross‐\ncheck failed.")
+        for (hold, reason), (quote, why) in ((source, printed), (printed, source)):
+            holds = [dict(status="active", source_ref=dict(quote=hold))]
+            submission = dict(decision_action="hold", decision_trace=dict(reason=reason))
+            text = f"Operational Action: Hold\n{quote}\n{why}"
+            for body, errors in ((text, []), (text.replace("Keep", "Release"), ["PUB_HOLD_MISSING"]),
+                                 (text.replace("failed", "passed"), ["PUB_REASON_MISSING"])):
+                self.assertEqual(pub.compare(body, {"mode": "REAL"}, submission, holds, {}), errors)
+
     def test_real(self):
         self.exercise(False)
 

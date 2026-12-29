@@ -8,6 +8,13 @@ from gates.tests.test_hardened_harness import SyntheticRun
 from gates.tests.test_v3_fragility import fixture
 
 
+def add_priority_hold(d):
+    rule = d["rule"]
+    rule["inputs"]["roster"] = dict(unit="category", pointer="/roster")
+    rule["branches"].insert(0, dict(action="hold", when=[
+        dict(input="roster", operator="!=", threshold="met")]))
+
+
 class Sweep(unittest.TestCase):
     def setUp(self):
         self.d = fixture()["declaration"]
@@ -29,6 +36,15 @@ class Sweep(unittest.TestCase):
         self.d["rule"]["branches"].insert(0, dict(action="expand", when=[
             dict(input="rate", operator="<", threshold=79.5)]))
         self.assertEqual(len(self.sweep()["unexpected_transitions"]), 1)
+
+    def test_constant_priority_hold(self):
+        add_priority_hold(self.d)
+        self.rows["edge"].update(roster="failed", action="hold")
+        result = self.sweep()
+        self.assertFalse(result["branch_transitions"])
+        self.assertEqual(result["unexpected_transitions"][0]["to"], "hold")
+        self.order.insert(0, "hold")
+        self.assertFalse(self.sweep()["unexpected_transitions"])
 
     def test_coarse(self):
         self.d["ranges"][0].update(lower_change=-1, upper_change=.9999, step=.0001)
@@ -53,6 +69,18 @@ class Replay(SyntheticRun, unittest.TestCase):
         self.d = fixture()["declaration"]
         self.put("stage3/plausible_ranges.json", self.d)
         self.put("stage3/fixtures.json", {"edge": fixture()["stage4_result"]})
+
+    def test_condition_vocabulary_before_lock(self):
+        add_priority_hold(self.d)
+        self.put("stage3/plausible_ranges_v2.json", self.d)
+        rows = {"edge": dict(rate=85, roster="not_met", action="hold")}
+        self.put("stage3/fixtures_v2.json", rows)
+        self.assertIn("FRAG_RULE_FIXTURE_MISMATCH requires condition status", str(self.gate(3, 1)))
+        rows["edge"]["roster"] = "unknown"
+        self.put("stage3/fixtures_v3.json", rows)
+        self.cli("sensitivity")
+        self.review(review_identity.subjects(self.root, 3))
+        self.close(3)
 
     def test_missing_and_unexpected(self):
         with self.fork_run():

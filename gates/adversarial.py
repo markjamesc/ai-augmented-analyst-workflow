@@ -76,7 +76,17 @@ def difference(left, right, path=""):
             diff = difference(left[k], right[k], field)
             if diff:
                 return diff
-    elif json.dumps(left, sort_keys=True) != json.dumps(right, sort_keys=True):
+    elif isinstance(left, list) and isinstance(right, list):
+        if len(left) != len(right):
+            return path or "$"
+        for i, (a, b) in enumerate(zip(left, right)):
+            diff = difference(a, b, f"{path}[{i}]")
+            if diff:
+                return diff
+    elif type(left) in (int, float) and type(right) in (int, float):
+        if left != right:
+            return path or "$"
+    elif type(left) is not type(right) or left != right:
         return path or "$"
 
 
