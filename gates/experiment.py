@@ -240,10 +240,11 @@ def contracts(d, exp, p):
         for item in (by_name[name], fx[fid]):
             require(item["keys"] == keys, f"Check {name} keys")
             tol = item.get("tolerance", {})
-            if not tol and name == SUMMARY and all(m["kind"] == "binary" for m in measures(p)):
+            continuous = name == SUMMARY and any(m["kind"] == "continuous" for m in measures(p))
+            if not tol and name == SUMMARY and not continuous:
                 continue
             require(set(tol["fields"]) == set(fields) and 0 <= tol["absolute_tolerance"] <= 1e-9
-                    and tol.get("relative_tolerance", 0) == 0, f"Check {name} tolerance")
+                    and 0 <= tol.get("relative_tolerance", 0) <= (1e-12 if continuous else 0), f"Check {name} tolerance")
     return fx["F-EXP-S"]["applies_when_fails"] is True
 
 
@@ -285,21 +286,23 @@ def project_design(g, d, mode, valid):
     check(g, "Experiment: outputs and R-only comparisons bounded", contracts, d, exp, p)
 
 
-def first_lock(g, ref):
+def design_locks(g, ref):
     current = PP.document(g.root, PP.LOCK)
     require(ref == current["experiment_plan"] and ref in current["subjects"] and g.use(PP.LOCK)["sha256"], "Current lock must bind this plan")
     candidates = []
     for path in (Path(g.root) / "artifacts/techlock/history").glob("stage3_*.json"):
         rel = path.relative_to(g.root).as_posix()
         r = PP.document(g.root, rel)
-        if (r.get("history") == {"path": rel} and r.get("stage") == "3" and r.get("run") == current["run"]
-                and r.get("mode") == current["mode"] and r.get("experiment_plan") == ref and ref in r.get("subjects", [])
-                and techlock._ledger_line_for(handoff.ledger_path(g.root), sha256_file(path), r["mode"])):
-            candidates.append((timestamp(r["locked_at_utc"]), rel))
-    require(candidates, "No completed Stage 3 lock binds these commitments")
-    when, rel = min(candidates)
-    g.use(rel)
-    return when
+        if (r.get("history") != {"path": rel} or r.get("stage") != "3" or r.get("run") != current["run"]
+                or r.get("mode") != current["mode"]):
+            continue
+        line = techlock._ledger_line_for(handoff.ledger_path(g.root), sha256_file(path), r["mode"])
+        if line:
+            g.use(rel)
+            binds = r.get("experiment_plan") == ref and ref in r.get("subjects", [])
+            candidates.append((timestamp(r["locked_at_utc"]), line, binds))
+    require(any(binds for _, _, binds in candidates), "No completed Stage 3 lock binds these commitments")
+    return candidates
 
 
 def external_assignments(g, p, outputs):
@@ -475,14 +478,16 @@ def imbalance(pair, balance):
             and (not se or math.erfc(diff/(math.sqrt(2)*se)) < balance["alpha"]/len(balance["covariates"])))
 
 
-def evaluate(p, account_data, rows, times, locked, outputs):
+def evaluate(p, account_data, rows, times, locks, outputs):
     counts, retained, stats, start, end, enrollment = account_data
     reasons, breaches = [], []
     s = p["stopping"]
     level = p["analysis"]["interval_level"]
     minimum = p["sample_size"]["minimum_per_arm"]
     early, late = timestamp(s["planned_start"]), timestamp(s["planned_end"])
-    peek = times[-1] < end or start < early or end > late or times[0] < start
+    if start < early or end > late:
+        reasons.append("assignment_outside_window")
+    peek = times[-1] < end or times[0] < start
     if s["kind"] == "sequential":
         plan = s["looks"]
         look = plan[min(len(times), len(plan))-1]
@@ -492,7 +497,10 @@ def evaluate(p, account_data, rows, times, locked, outputs):
         peek |= any(min(seen.values()) < step["min_units"] for seen, step in zip(enrollment, plan))
     else:
         peek |= len(times) != 1 or (s["kind"] == "fixed_duration" and times[0] < late)
-    if p["timing"] == "already_run" or locked >= min(start, times[0]):
+    # A later pre-launch lock can withdraw a plan. Ledger order breaks timestamp ties.
+    cutoff = min(start, times[0])
+    last = max((lock for lock in locks if lock[0] < cutoff), default=None)
+    if p["timing"] == "already_run" or not last or not last[2]:
         reasons.append("design_locked_late")
     if peek:
         reasons.append("peeked")
@@ -559,14 +567,14 @@ def compute(g, d, outputs):
     p = PP.document(g.root, ref["path"])
     prefix = "Experiment run: "
     times = check(g, prefix+"looks recorded", looks, outputs)
-    locked = check(g, prefix+"first design lock found", first_lock, g, ref)
+    locks = check(g, prefix+"design lock history found", design_locks, g, ref)
     tables = check(g, prefix+"locked metrics and segments only", read_tables, g, p, outputs)
     if not tables:
         return
     data, rows = tables
     counted = check(g, prefix+"every assigned unit accounted for", account, g, p, outputs, data)
-    if times and locked and counted:
-        state = check(g, prefix+"effect and interval recomputed", evaluate, p, counted, rows, times, locked, outputs)
+    if times and locks and counted:
+        state = check(g, prefix+"effect and interval recomputed", evaluate, p, counted, rows, times, locks, outputs)
         if state:
             return p, rows, state
 
@@ -634,8 +642,9 @@ def findings(claims, rule, rows, primary, state, evidence):
 
 def disclosures(p, state, texts):
     body = "\n".join(t or "" for t in texts.values()).lower()
+    lines = {line.strip() for line in body.splitlines()}
     return (all(re.search(r"(?<!\w)"+re.escape(r.lower())+r"(?!\w)", body) for r in state["reasons"])
-            and all(any(m["label"].lower() in line and "breach" in line for line in body.splitlines())
+            and all(f"breach: {m['label'].lower()}" in lines
                     for m in guards(p) if m["id"] in state["breaches"])
             and (p["timing"] != "already_run" or "locked after the experiment ran" in body))
 

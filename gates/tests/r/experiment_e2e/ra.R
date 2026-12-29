@@ -4,9 +4,16 @@ source("config.R")
 ## Load ####
 units <- read_csv(cfg$source, col_types = cols(
   id = col_integer(), arm = col_character(), purchase = col_integer(),
-  refund = col_integer(), prior = col_integer()
+  refund = col_integer(), prior = col_double()
 )) %>% janitor::clean_names()
 stopifnot(!anyDuplicated(units$id), !anyNA(units), setequal(units$arm, cfg$arms))
+
+example <- read_csv(cfg$example, col_types = cols(
+  arm = col_character(), measure = col_character(), segment = col_character(),
+  total = col_integer(), units_known = col_integer(), amount = col_integer()
+)) %>% janitor::clean_names()
+stopifnot(!anyNA(example), identical(sort(example$arm), cfg$arms),
+          all(example$measure == cfg$primary), all(example$total <= example$units_known))
 
 ## Group ####
 summarize_measure <- function(data, name) {
@@ -16,7 +23,7 @@ summarize_measure <- function(data, name) {
     mutate(segment = "all", measure = name)
 }
 counts <- cfg$measures %>% map(~ summarize_measure(units, .x)) %>% list_rbind()
-stopifnot(all(counts$total == counts$sum_squares), nrow(counts) == 6)
+stopifnot(all(counts$measure == cfg$covariate | counts$total == counts$sum_squares), nrow(counts) == 6)
 
 ## Estimate ####
 # prop.test subtracts the second group from the first.
@@ -29,7 +36,7 @@ estimate_effect <- function(data) {
 }
 results <- function(data) {
   data %>%
-    filter(measure != "prior") %>%
+    filter(measure != cfg$covariate) %>%
     group_by(measure, segment) %>%
     group_modify(~ estimate_effect(.x)) %>%
     ungroup() %>%
@@ -50,12 +57,12 @@ allocation <- unequal %>%
   rename(purchase = amount) %>%
   summarize_measure(cfg$primary)
 
+effects <- results(counts)
+worked <- results(example)
+stopifnot(nrow(effects) == 2, all(effects$lower <= effects$upper), nrow(worked) == 1)
+
 ## Deliver ####
 write_csv(allocation, cfg$unequal_result)
-example <- read_csv(cfg$example, col_types = cols(
-  arm = col_character(), measure = col_character(), segment = col_character(),
-  total = col_integer(), units_known = col_integer(), amount = col_integer()
-)) %>% janitor::clean_names()
 write_csv(counts, cfg$summary)
-write_csv(results(counts), cfg$result)
-write_csv(results(example), cfg$example_result)
+write_csv(effects, cfg$result)
+write_csv(worked, cfg$example_result)

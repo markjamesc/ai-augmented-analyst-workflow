@@ -8,7 +8,7 @@ Keep the original evidence. Append numbered versions and repeat every dependent 
 | Objective, options or Stakeholder threshold | Obtain a fresh Stage 1 lock and repeat all later stages. |
 | Meaning of a term or framing | Return to Stage 2 for approval, rerun feasibility and repeat dependent stages. |
 | Schema only, with meanings unchanged | Repeat feasibility and replace affected downstream evidence. |
-| Planned experiment reaches its outcome snapshot | Keep the first Stage 3 plan and receipt history. Repeat G2F, G3S and G3K, refresh reviews, supersede and relock before Stage 4. A changed plan needs a new version and takes fallback if locked after assignment. |
+| Planned experiment reaches its outcome snapshot | Keep the plan in force at first assignment and the complete Stage 3 receipt history. Repeat G2F, G3S and G3K, refresh reviews, supersede and relock before Stage 4. A changed plan needs a new version and takes fallback if locked after assignment. |
 | Approved snapshot | Initialize a fresh run, repeat source checks and feasibility, and rerun dependent execution. Keep the original run start. |
 | Design, assumption or plausible range | Review and lock Stage 3 again, then repeat Stages 4 and 5. |
 | Implementation or dependency | Repeat Stage 4 execution, independent rebuild and lock, then Stage 5. |

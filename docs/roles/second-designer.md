@@ -45,7 +45,7 @@ Owner approval 2026-12-02, 12:27 CT (workflow role review v01).
 - Search and open only the input paths listed in the packet; never widen a search to neighbouring files or a directory-wide glob. If you open an unlisted file, report the exposure in your reply separately from any claim that you did not use it.
 - In `PRODUCED FILES:`, write each path exactly as the packet's EXPECTED OUTPUT spells it: relative to the project root, never an absolute path.
 
-Decide independently in the blind design whether the locked question needs an experiment. Compare that choice, check the agreement and pre-launch commitments, and record the verdict and reason in experiment_review.
+Decide independently in the blind design whether the locked question needs an experiment. Compare that choice, check the agreement and pre-launch commitments, and record the verdict and reason in experiment_review. Review srm_alpha, balance.alpha and balance.max_smd against the planned sample size and allocation. Reject limits that effectively disable either check.
 
 ## Grounded stage reviews
 

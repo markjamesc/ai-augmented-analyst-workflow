@@ -8,20 +8,27 @@ records <- read_csv(cfg$source, col_types = cols(
 )) %>% janitor::clean_names()
 stopifnot(n_distinct(records$id) == nrow(records), !anyNA(records))
 
+example <- read_csv(cfg$example, col_types = cols(
+  measure = col_character(), segment = col_character(), arm = col_character(),
+  units_known = col_integer(), amount = col_integer(), total = col_integer()
+)) %>% janitor::clean_names()
+stopifnot(!anyNA(example), identical(sort(example$arm), cfg$arms),
+          all(example$measure == cfg$primary), all(example$total <= example$units_known))
+
 ## Group ####
 counts <- records %>%
   pivot_longer(all_of(cfg$measures), names_to = "measure", values_to = "event") %>%
   summarise(units_assigned = n_distinct(id), units_excluded = 0L, units_known = sum(!is.na(event)),
-            total = sum(event == 1), sum_squares = sum(event * event), .by = c(arm, measure)) %>%
+            total = sum(event), sum_squares = sum(event * event), .by = c(arm, measure)) %>%
   mutate(segment = "all")
 stopifnot(sum(counts$units_known) == nrow(records) * length(cfg$measures),
-          all(counts$total <= counts$units_known))
+          all(counts$measure == cfg$covariate | counts$total <= counts$units_known))
 
 ## Estimate ####
 # Use separate arm variances for the difference in proportions.
 compare_arms <- function(data) {
   data %>%
-    filter(measure %in% c(cfg$primary, "refund")) %>%
+    filter(measure %in% c(cfg$primary, cfg$guardrail)) %>%
     transmute(measure, segment, arm, rate = total / units_known,
               variance = rate * (1 - rate) / units_known) %>%
     pivot_wider(names_from = arm, values_from = c(rate, variance)) %>%
@@ -48,14 +55,12 @@ allocation <- unequal %>%
             total = sum(amount == 1), sum_squares = sum(amount^2), .by = arm) %>%
   mutate(segment = "all", measure = cfg$primary)
 
+effects <- compare_arms(counts)
+worked <- compare_arms(example)
+stopifnot(nrow(effects) == 2, all(effects$lower <= effects$upper), nrow(worked) == 1)
+
 ## Deliver ####
 write_csv(allocation, cfg$unequal_result)
-worked <- read_csv(cfg$example, col_types = cols(
-  measure = col_character(), segment = col_character(), arm = col_character(),
-  units_known = col_integer(), amount = col_integer(), total = col_integer()
-)) %>% janitor::clean_names()
-effects <- compare_arms(counts)
-stopifnot(nrow(effects) == 2, all(effects$lower <= effects$upper))
-write_csv(effects, cfg$result)
 write_csv(counts, cfg$summary)
-write_csv(compare_arms(worked), cfg$example_result)
+write_csv(effects, cfg$result)
+write_csv(worked, cfg$example_result)

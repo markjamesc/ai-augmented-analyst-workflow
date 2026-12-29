@@ -20,6 +20,8 @@ PLAN = "artifacts/stage3/experiment_design.json"
 RESULT_KEYS = ["measure", "segment"]
 SUMMARY_KEYS = ["arm", "segment", "measure"]
 TOL = dict(fields=E.FIELDS, absolute_tolerance=1e-9, relative_tolerance=0, rounding_reason="Interval arithmetic")
+SUM_TOL = dict(fields=["total", "sum_squares"], absolute_tolerance=1e-9, relative_tolerance=1e-12,
+               rounding_reason="Independent floating-point summation")
 SUMMARY_HEADER = SUMMARY_KEYS + ["units_assigned", "units_excluded", "units_known", "total", "sum_squares"]
 METHOD = "wald_unpooled"
 ACTIONS = dict(win="expand", loss="hold", fallback="hold")
@@ -41,7 +43,7 @@ def plan():
                                  minimum_per_arm=dict.fromkeys(E.ARMS, 1700)),
                 stopping=dict(kind="fixed_sample", planned_start=(now()-timedelta(days=1)).isoformat(),
                               planned_end=(now()+timedelta(days=1)).isoformat()),
-                analysis=dict(method=METHOD, interval_level=.95), balance=dict(covariates=[dict(id="prior", kind="binary")],
+                analysis=dict(method=METHOD, interval_level=.95), balance=dict(covariates=[dict(id="prior", kind="continuous")],
                               max_smd=.1, alpha=.001), exclusions=dict(policy="itt"),
                 decision_bar=dict(win=dict(lower_above="ZERO"), loss=dict(upper_below="ZERO")),
                 thresholds=dict(ZERO=0), actions=ACTIONS)
@@ -51,8 +53,6 @@ def design(root):
     F.add_stage3(root)
     d = F.rj(root, ML.DESIGN_REL)
     protocol = plan()
-    if lock_mode.mode(root) == "SIMULATED":
-        protocol["sample_size"]["minimum_per_arm"] = dict.fromkeys(E.ARMS, 2200)
     d["experiment"] = dict(mode="randomized", design=F.wj(root, PLAN, protocol), effect_rule="J2", r_only=E.R_ONLY)
     d["review_subjects"].append(PLAN)
     d["plausible_ranges"] = dict(
@@ -65,7 +65,7 @@ def design(root):
     d["interval_methods"] = [dict(id="primary_effect", estimate="purchase", method=METHOD)]
     d["decision_rule"].update(branches=ACTIONS, inputs=E.FIELDS)
     d["decision_thresholds"].append(dict(id="ZERO", value=0, statement="Require a positive lower bound"))
-    d["reconciliation"]["outputs"].extend([dict(name=E.SUMMARY, keys=SUMMARY_KEYS),
+    d["reconciliation"]["outputs"].extend([dict(name=E.SUMMARY, keys=SUMMARY_KEYS, tolerance=SUM_TOL),
                                            dict(name=E.RESULT, keys=RESULT_KEYS, tolerance=TOL)])
     example = "arm,measure,segment,total,units_known,amount\ncontrol,purchase,all,10,100,10\ntreatment,purchase,all,20,100,20\n"
     expected = ("measure,segment,estimate,lower,upper,method,interval_level,status,bar_result\n"
@@ -76,7 +76,7 @@ def design(root):
     d["fixtures"].extend([
         dict(id="F-EXP-R", keys=RESULT_KEYS, tolerance=TOL, input=F.wt(root, "fixtures/example.csv", example),
              worked_answer=F.wt(root, "fixtures/effect.csv", expected)),
-        dict(id="F-EXP-S", keys=SUMMARY_KEYS, applies_when_fails=True,
+        dict(id="F-EXP-S", keys=SUMMARY_KEYS, tolerance=SUM_TOL, applies_when_fails=True,
              input=ref_of(root, "fixtures/unequal.csv"),
              worked_answer=F.wt(root, "fixtures/counts.csv", unequal))])
     rule = deepcopy(d["judgment_rules"][0])
@@ -96,17 +96,18 @@ def design(root):
         mode="randomized", verdict="accepted", reason="The expansion decision needs a randomized comparison")))
 
 
-def freeze(root):
+def freeze(root, treatment_n):
     snap = root / "data/snapshot.sqlite"
     at = now().isoformat()
     with closing(sqlite3.connect(snap)) as db:
-        db.execute("CREATE TABLE assignments(id INTEGER PRIMARY KEY, arm TEXT, assigned_at TEXT, prior INT)")
+        db.execute("CREATE TABLE assignments(id INTEGER PRIMARY KEY, arm TEXT, assigned_at TEXT, prior REAL)")
         db.execute("CREATE TABLE outcomes(id INTEGER PRIMARY KEY, purchase INT, refund INT)")
         for i, arm in enumerate(E.ARMS):
+            n = treatment_n if i else 2000
             db.executemany("INSERT INTO assignments VALUES (?,?,?,?)",
-                           [(j+2000*i, arm, at, j % 2) for j in range(2000)])
+                           [(j+2000*i, arm, at, (j % 2) * 100.00001) for j in range(n)])
             db.executemany("INSERT INTO outcomes VALUES (?,?,?)",
-                           [(j+2000*i, j < 200+60*i, j < 40+4*i) for j in range(2000)])
+                           [(j+2000*i, j < round(n * (.13 if i else .10)), j < 40+4*i) for j in range(n)])
         db.commit()
     manifest = F.rj(root, E.MANIFEST)
     manifest["database"]["snapshot"].update(sha256=F.sha(snap))
@@ -212,15 +213,30 @@ def prepare(root):
     framing["sources"].append(dict(statement="ST4", use="clarification"))
     F.build_r_project(str(root), last=3, extras=extras)
     shutil.copytree(root, root.parent/"simulation")
-    first = through_review(root, extras)
+    shutil.copytree(root, root.parent/"srm")
+    through_review(root, extras)
     checked(root, "G4d")
     lock(root, "4")
     ledger(root)
     checked(root, "G5P")
-    return first
 
 
-def through_review(root, extras=None):
+def select_plan(root, ref):
+    d = F.rj(root, ML.DESIGN_REL)
+    d["review_subjects"].remove(d["experiment"]["design"]["path"])
+    d["review_subjects"].append(ref["path"])
+    d["experiment"]["design"] = ref
+    F.wj(root, ML.DESIGN_REL, d)
+    for path in techlock.REVIEWS["3"][:2]:
+        review = F.rj(root, path)
+        review["subjects"] = [ref_of(root, f) for f in d["review_subjects"]]
+        F.wj(root, path, review)
+    checked(root, "G3K")
+    lock(root, "3")
+    checked(root, "G3")
+
+
+def through_review(root, extras=None, treatment_n=2000):
     reply = "I agree to randomize the offer before we decide whether to expand."
     chat = F.CHAT2[:1] + [("ask", "lead", "2026-11-09T10:01:00-06:00", "May we randomize the offer?"),
                          ("yes", "stakeholder", "2026-11-09T10:02:00-06:00", reply)] + F.CHAT2[1:]
@@ -230,9 +246,14 @@ def through_review(root, extras=None):
     design(root)
     for gid in ("G1", "G2", "G2F", "G3S", "G3K"):
         checked(root, gid)
-    first = lock(root, "3")
+    lock(root, "3")
     checked(root, "G3")
-    freeze(root)
+    if lock_mode.mode(root) == "SIMULATED":
+        techlock.supersede(str(root), "3", "Raise the minimum before assignment")
+        p = F.rj(root, PLAN)
+        p["sample_size"]["minimum_per_arm"] = dict.fromkeys(E.ARMS, 2200)
+        select_plan(root, F.wj(root, PLAN.replace(".json", "_v2.json"), p))
+    freeze(root, treatment_n)
     techlock.supersede(str(root), "3", "Freeze outcomes under unchanged plan")
     for gid in ("G2F", "G3S", "G3K"):
         checked(root, gid)
@@ -249,7 +270,6 @@ def through_review(root, extras=None):
     review["experiment_review"] = dict(verdict="accepted", reason="Independent scripts, allocation and locked measures checked")
     F.wj(root, ML.REVIEW_REL, review)
     checked(root, "G4c")
-    return first
 
 
 class Experiment(unittest.TestCase):
@@ -258,7 +278,7 @@ class Experiment(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(tmp.cleanup)
         cls.root = Path(tmp.name)/"trial"
-        cls.first = prepare(cls.root)
+        prepare(cls.root)
 
     def test_win(self):
         review = F.rj(self.root, "artifacts/gates/G4c.json")
@@ -269,7 +289,9 @@ class Experiment(unittest.TestCase):
             for key, expected in zip(E.FIELDS, (.03, .01024904703, .04975095297)):
                 self.assertAlmostEqual(values[track][key], expected, places=10)
         self.assertEqual(state, dict(state="win", reasons=[], breaches=[]))
-        self.assertEqual(E.first_lock(Gate("G4c", self.root), ref_of(self.root, PLAN)), E.timestamp(self.first["locked_at_utc"]))
+        with open(self.root/"outputs/sql/experiment.csv") as stream:
+            prior = next(r for r in csv.DictReader(stream) if r["measure"] == "prior")
+        self.assertAlmostEqual(float(prior["sum_squares"]), 1000 * 100.00001**2, delta=1e-5)
         for stage in ("3", "4"):
             self.assertTrue(all(ok for _, ok, _ in techlock.validate(str(self.root), stage)))
 
@@ -305,6 +327,11 @@ class Experiment(unittest.TestCase):
         d = F.rj(self.root, ML.DESIGN_REL)
         p = F.rj(self.root, PLAN)
         self.assertTrue(E.contracts(d, d["experiment"], p))
+        summary = next(x for x in d["reconciliation"]["outputs"] if x["name"] == E.SUMMARY)
+        summary["tolerance"]["relative_tolerance"] = 1e-8
+        with self.assertRaises(ValueError):
+            E.contracts(d, d["experiment"], p)
+        summary["tolerance"] = SUM_TOL
         d["experiment"]["r_only"]["outputs"].append(E.SUMMARY)
         with self.assertRaises(ValueError):
             E.contracts(d, d["experiment"], p)
@@ -316,34 +343,21 @@ class Experiment(unittest.TestCase):
         with self.assertRaises(ValueError):
             E.complete(p, "A")
 
-    def test_relock_after_outcomes_cannot_restore_a_win(self):
+    def test_only_launch_plan_can_restore_a_win(self):
         root = self.copy()
         techlock.supersede(str(root), "4", "Revisit primary definition")
         techlock.supersede(str(root), "3", "Change primary definition after results")
-        d = F.rj(root, ML.DESIGN_REL)
         p = F.rj(root, PLAN)
         p["primary_metric"]["definition"] = "Any purchase during the study"
         newer = PLAN.replace(".json", "_v2.json")
         ref = F.wj(root, newer, p)
-        d["review_subjects"].remove(PLAN)
-        d["review_subjects"].append(newer)
-        d["experiment"]["design"] = ref
-        F.wj(root, ML.DESIGN_REL, d)
-        for path in techlock.REVIEWS["3"][:2]:
-            review = F.rj(root, path)
-            review["subjects"] = [ref_of(root, f) for f in d["review_subjects"]]
-            F.wj(root, path, review)
-        checked(root, "G3K")
-        lock(root, "3")
-        checked(root, "G3")
-        locked = E.first_lock(Gate("G4c", root), ref)
-        self.assertGreaterEqual(locked, E.timestamp(self.first["locked_at_utc"]))
-        o = F.rj(root, PP.OUTPUTS)
-        g = Gate("G4c", root)
-        data, rows = E.read_tables(g, p, o)
-        state = E.evaluate(p, E.account(g, p, o, data), rows, E.looks(o), locked, o)
-        self.assertEqual(state["reasons"], ["design_locked_late"])
-        self.assertEqual(state["state"], "fallback")
+        select_plan(root, ref)
+        state = SG.g4c(str(root))["experiment"]
+        self.assertEqual(state, dict(state="fallback", reasons=["design_locked_late"], breaches=[]))
+
+        techlock.supersede(str(root), "3", "Restore the plan in force at first assignment")
+        select_plan(root, ref_of(root, PLAN))
+        self.assertEqual(SG.g4c(str(root))["experiment"]["state"], "win")
 
     def test_metric_change_breaks_lock(self):
         root = self.copy()
@@ -405,7 +419,7 @@ class Experiment(unittest.TestCase):
         counts = E.account(g, p, o, data)
         rows["purchase", "all"]["upper"] = 1
         with self.assertRaisesRegex(ValueError, "interval differs"):
-            E.evaluate(p, counts, rows, E.looks(o), E.timestamp(self.first["locked_at_utc"]), o)
+            E.evaluate(p, counts, rows, E.looks(o), E.design_locks(g, ref_of(self.root, PLAN)), o)
         p["arms"][1]["value"] = "other"
         with self.assertRaisesRegex(ValueError, "Unknown arm"):
             E.assignments(g, p, o)
@@ -431,7 +445,17 @@ class Experiment(unittest.TestCase):
             self.assertEqual("Experiment run: external census reviewed" in T.failing(g.result()), not approved)
             self.assertEqual(g.extra["experiment_assignment_source"], "reviewed_sql")
 
-    def test_simulated_manifests(self):
+    def test_srm_rejects_causal_win(self):
+        root = self.root.parent/"srm"
+        through_review(root, treatment_n=1700)
+        result = F.rj(root, "artifacts/gates/G4c.json")
+        self.assertEqual(result["experiment"], dict(state="fallback", reasons=["srm"], breaches=[]))
+        ledger(root)
+        failed = T.failing(SG.g5p(str(root)))
+        self.assertIn("Experiment finish: recommendation follows the experiment state", failed)
+        self.assertIn("Experiment finish: findings use the locked primary result", failed)
+
+    def test_simulated_withdrawn_plan_cannot_win_after_results(self):
         root = self.root.parent/"simulation"
         F.wj(root, "run_start.json", dict(simulation_mode=True))
         capture = F.add_conversation
@@ -456,6 +480,11 @@ class Experiment(unittest.TestCase):
         E.finish_checks(gate, d, claims, dict(report="The study was underpowered."))
         self.assertEqual(gate.result()["result"], "PASS", T.failing(gate.result()))
 
+        techlock.supersede(str(root), "3", "Restore the withdrawn lower minimum after results")
+        select_plan(root, ref_of(root, PLAN))
+        state = SG.g4c(str(root))["experiment"]
+        self.assertEqual(state, dict(state="fallback", reasons=["design_locked_late"], breaches=[]))
+
 
 def scenario(p, sizes=(2000, 2000), events=(200, 260), refunds=(40, 44), prior=None,
              missing=0, looks=1, late=False):
@@ -478,7 +507,7 @@ def scenario(p, sizes=(2000, 2000), events=(200, 260), refunds=(40, 44), prior=N
     o = dict(decision_inputs=dict.fromkeys(("ra", "rb"), rows["purchase", "all"]))
     times = [start+timedelta(seconds=i) for i in range(looks)]
     return E.evaluate(p, (counts, counts, stats, start, start, [counts]*(looks-1)), rows, times,
-                      now() if late else start-timedelta(days=1), o)
+                      [(now() if late else start-timedelta(days=1), 1, True)], o)
 
 
 class Decisions(unittest.TestCase):
@@ -493,6 +522,11 @@ class Decisions(unittest.TestCase):
                 self.assertEqual(scenario(plan(), **change), dict(state="fallback", reasons=[reason], breaches=[]))
         self.assertEqual(scenario(dict(plan(), timing="already_run"))["state"], "fallback")
 
+    def test_assignment_outside_window_is_not_peeking(self):
+        p = plan()
+        p["stopping"]["planned_start"] = now().isoformat()
+        self.assertEqual(scenario(p)["reasons"], ["assignment_outside_window"])
+
     def test_guardrails_and_disclosure(self):
         p = plan()
         result = scenario(p, refunds=(40, 70))
@@ -501,7 +535,8 @@ class Decisions(unittest.TestCase):
         result = scenario(p, refunds=(40, 70))
         self.assertEqual(result["state"], "win")
         self.assertFalse(E.disclosures(p, result, dict(report="Win")))
-        self.assertTrue(E.disclosures(p, result, dict(report="Refunds breached the limit")))
+        self.assertFalse(E.disclosures(p, result, dict(report="No breach in Refunds")))
+        self.assertTrue(E.disclosures(p, result, dict(report="Breach: Refunds")))
         self.assertFalse(scenario(p, refunds=(240, 260))["breaches"])
 
     def test_loss_direction_and_small_imbalance(self):

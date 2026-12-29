@@ -3,5 +3,5 @@ cfg <- list(
   unequal = "unequal.csv", unequal_result = "srm.csv",
   example = "example.csv", example_result = "example_result.csv",
   measures = c("purchase", "refund", "prior"), arms = c("control", "treatment"),
-  primary = "purchase", level = 0.95, bar = 0, digits = 12
+  primary = "purchase", guardrail = "refund", covariate = "prior", level = 0.95, bar = 0, digits = 12
 )
