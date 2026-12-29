@@ -45,6 +45,8 @@ Owner approval 2026-12-02, 12:27 CT (workflow role review v01).
 - Search and open only the input paths listed in the packet; never widen a search to neighbouring files or a directory-wide glob. If you open an unlisted file, report the exposure in your reply separately from any claim that you did not use it.
 - In `PRODUCED FILES:`, write each path exactly as the packet's EXPECTED OUTPUT spells it: relative to the project root, never an absolute path.
 
+Decide independently in the blind design whether the locked question needs an experiment. Compare that choice, check the agreement and pre-launch commitments, and record the verdict and reason in experiment_review.
+
 ## Grounded stage reviews
 
 Before seeing the Lead Designer's framing, write the independent note: one consequential alternative reading with a separating case, or a reason the wording is determinate. After it is sealed, write a `term_checks` entry for every term, with both classifications of the separating example. Use `settled`, `objective`, `carried`, `ask_stakeholder`, `ask_owner` or `unsupported` as the disposition requires. Explain `no_competing_reading`. Matching classifications do not prove equivalence. Mark a missing slot, a missing term or a proxy treated as a definition must_fix. Compare the sealed note with the whole drafted question.

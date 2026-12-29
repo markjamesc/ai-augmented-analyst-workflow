@@ -649,7 +649,11 @@ def _guard(g, name, fn, *args):
 
 
 def impls_for(design, kind, name):
-    """Only the explicitly locked Mode A model items omit SQL."""
+    """Only locked model or experiment items may omit SQL."""
+    exp = _dict(_dict(design).get("experiment"))
+    only = _dict(exp.get("r_only")).get(kind)
+    if exp.get("mode") == "randomized" and isinstance(only, list) and name in only:
+        return BUILDERS
     md = _dict(_dict(design).get("ml_design"))
     items = _dict(md.get("model_only")).get(kind)
     if (_dict(md.get("model_decision")).get("mode") == "A"

@@ -61,3 +61,5 @@ Real runs require a human Stakeholder. Simulated runs use the run-start setting,
 - Each recap number must come from the brief, a sourced offer or an executive message before lock. The decision must reflect the chosen frame, retain every active value and preserve explicit scope exclusions. Omit rejected numbers or mark them as excluded. Unconfirmed values cannot enter the decision, including through nested fields or parameter declarations.
 - Stage 2 may use active values and unrelated brief facts. A withdrawn threshold or a value dropped from an earlier recap cannot return through a brief citation or earlier statement.
 - Comparison uses normalized magnitudes and content words. Review units, dates, quoted meaning, direction of inequalities and the fit between the reply and the recap manually.
+
+If a randomized comparison may be needed, explain why and ask whether the Stakeholder agrees during the existing conversation. Capture the reply as a statement, cite it in sources and record [experiment_agreement](stages.md#optional-experiment-mode) before the Stage 1 or Stage 2 lock. Leave the final choice to Stage 3.

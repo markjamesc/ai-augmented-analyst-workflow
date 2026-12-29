@@ -171,7 +171,8 @@ class EndToEnd(unittest.TestCase):
             root = cls.base / mode
             if mode == "None":
                 # Create the lock with the pre-M7 check list, then replay with the hooks enabled.
-                with patch.object(ML, "project_design"), patch.object(ML, "impls_for", return_value=SG.IMPLS):
+                with (patch.object(ML, "project_design"), patch.object(ML, "impls_for", return_value=SG.IMPLS),
+                      patch.object(SG.EXP, "project_design"), patch.object(SG.EXP, "agreement_checks")):
                     settings = prepare(root, mode)
             else:
                 settings = prepare(root, mode)
@@ -275,9 +276,14 @@ class EndToEnd(unittest.TestCase):
 
     def test_none_replays_without_any_additional_checks(self):
         root = str(self.base / "None")
-        for gate in (SG.g3, SG.g4a, SG.g4b, SG.g4c):
+        for path, body in F.DELIVERABLES.items():
+            F.wt(root, path, body)
+        F.claims_ledger(root)
+        for gate in (SG.g1, SG.g2, SG.g3, SG.g4a, SG.g4b, SG.g4c, SG.g5p):
             actual = gate(root)
             with (patch.object(ML, "project_design"), patch.object(ML, "project_execution"),
+                  patch.object(SG.EXP, "project_design"), patch.object(SG.EXP, "agreement_checks"),
+                  patch.object(SG.EXP, "project_execution"), patch.object(SG.EXP, "finish_checks"),
                   patch.object(ML, "review_subjects", return_value=[]),
                   patch.object(ML, "impls_for", return_value=SG.IMPLS)):
                 legacy = gate(root)

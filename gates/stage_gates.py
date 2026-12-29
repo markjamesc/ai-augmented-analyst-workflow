@@ -26,6 +26,7 @@ from gates import feasibility_ruling as FR
 from gates import decision_fit as DF
 from gates import design_inputs as DI
 from gates import project_provenance as PP
+from gates import experiment as EXP
 from gates import methodology as M
 from gates import procedure as P
 from gates import guards, reconcile, repair, sql_select_only
@@ -138,6 +139,7 @@ def stage1_conversation_checks(g, d):
     ts = SH.source_checks(g, "Decision document", d.get("sources"), [conv] if conv else [], conv.brief_text if conv else "")
     lock = SH.lock_checks(g, "1", conv, ts)
     stage1_advisor.project_check(g, d, conv, lock or {}, advisor_view(g))
+    EXP.agreement_checks(g, d, conv, lock)
 
 
 # ------------------------------------------------------------------------------------------------ G2 question lock
@@ -204,8 +206,9 @@ def stage2_conversation_checks(g, f):
     g.add("Framing threshold traced to the brief or a Stakeholder capture", bool(th_nums) and not extra,
           "every threshold number must trace to the brief or active Stage 1 evidence"
           + (f"; untraced: {extra}" if extra else ""))
-    SH.lock_checks(g, "2", c2, ts)
+    lock = SH.lock_checks(g, "2", c2, ts)
     stage2_term_checks(g, f, convs)
+    EXP.agreement_checks(g, f, c2, lock)
 
 
 def _obj(value):
@@ -768,6 +771,7 @@ def g3_core_checks(g):
     CC.adversarial_checks(g, d)
     g.add("ML mode explicit", M.is_list(s3) and M.dollar(s3, "ml_mode") in ("None", "A", "B"), "ml_mode None | A | B")
     ML.project_design(g, M.dollar(s3, "ml_mode") if M.is_list(s3) else None, d)
+    EXP.project_design(g, d, M.dollar(s3, "ml_mode") if M.is_list(s3) else None, _valid_causal_design)
     fx = d.get("fixtures")
     ok = isinstance(fx, list) and len(fx) > 0
     fids = []
@@ -1497,6 +1501,8 @@ def g4c_core_checks(g):
                 files.append(r["path"])
     corr = corrections_checks(g, root)
     design = _plain(GROK_DESIGN, g) or {}
+    if EXP.active(design):
+        files.append(OUTPUTS)
     mode = _obj(_plain(ML.LOCKED_REL, g)).get("ml_mode")
     review = review_checks(g, ML.REVIEW_REL, "risk_reviewer", files + corr, "Risk Reviewer post-reconciliation",
                            subject_refs=ML.review_subjects(g, mode, design))
@@ -1505,6 +1511,7 @@ def g4c_core_checks(g):
     # gates/interval-and-inputs-v01: the Stage 4 results name the designed interval method and print every decision input.
     DI.stage4_checks(g, design, o)
     ML.project_execution(g, mode, design, review)
+    EXP.project_execution(g, design, o, review)
 
 
 CORRECTIONS = "artifacts/stage4/corrections.json"
@@ -1875,6 +1882,7 @@ def claim_checks(g, root, c, dpaths):
           "claims: non-empty list with unique ids (every material claim in the deliverables)")
     sealed = sealed_evidence(root)
     texts = {pth: _read_text(root, pth) for pth in dpaths if text(pth)}
+    EXP.finish_checks(g, design, claims, texts)
     ledger = _index(claims)
     covered = set()
     for x in claims:

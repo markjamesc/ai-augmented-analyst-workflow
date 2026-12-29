@@ -80,6 +80,8 @@ Agreement between builders is not evidence of validity. At Stage 3 challenge the
 - Check independent entry scripts, reruns, bootstrap seed, paired resampling, omitted draws, interval, threshold sensitivity, subgroup coverage, fallback and disclosure. Challenge causal wording and any diagnostic changing a decision through interpretation. Treat leakage, unsupported lift or altered decisions as must-fix findings.
 - Include both the receipt and provenance for every builder in review subjects. In `risk_reviewer_g4c.json`, write `model_review.reviewer` with tool `claude` and model, `validity` with verdict and reason, and `assumptions` with id, verdict and reason for each locked assumption. Use accepted, uncertain or rejected. Include `model_review.disclosure` for uncertainty. Rejection blocks release.
 
+For experiments, check assignment, balance, outcome coverage, independent builds, exclusions and look history. Verify that measures and segments stayed fixed. Record experiment_review at G4c and check the branch and all breaches at Stage 5.
+
 ## Grounded stage reviews
 
 Open each source at its locator. Confirm whose attribute or statement it records and when. A tag establishes that a ticket was tagged. A customer message establishes what the customer said.

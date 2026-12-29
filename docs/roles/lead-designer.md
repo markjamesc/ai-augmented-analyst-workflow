@@ -100,6 +100,8 @@ Owner approval 2026-12-02, 12:27 CT (workflow role review v01).
 - Search and open only the input paths listed in the packet; never widen a search to neighbouring files or a directory-wide glob. If you open an unlisted file, report the exposure in your reply separately from any claim that you did not use it.
 - In `PRODUCED FILES:`, write each path exactly as the packet's EXPECTED OUTPUT spells it: relative to the project root, never an absolute path.
 
+Raise any need for an experiment with the Stakeholder before the decision or framing lock. In Stage 3 choose from the locked decision and question and lock the [experiment plan](../stages.md#optional-experiment-mode) before assignment.
+
 ## Grounded stage reviews
 
 Write `question_sentence` and the slot map. Record `terms[].term`, `meaning`, `source` and `other_readings`. The source names `kind`, `doc`, `locator`, `records`, `relation` (`defines` or `proxies`) and, for a field, code or event, `produced_by` and `set_when`. For competing readings supply two inside examples, one outside example and `differs_by`. In `settled_by`, record `source`, `usage`, `objective` (verbatim Stage 1 quote), `carried` (at most two pairs), `asked` (captured Stakeholder or owner clarification) or `unsupported`. A proxy cannot be settled by `source`. Do not treat the lock message as a settlement.

@@ -212,3 +212,13 @@ In A, R-A and R-B independently fit from the locked specification before G4a. Ne
 7. Give the Risk Reviewer each receipt and provenance file. G4c recomputes metrics, checks row access, split, leakage and rerun, and compares A's row-level inputs. The reviewer checks helper calls, bootstrap generation, model validity, assumption evidence and prior_period or locked_rule baseline derivations. Project provenance compares records without executing code. Consistent fabrication can escape.
 
 For a bad run preserve v1, write new evidence under e.g. `ra/v2/`, replace the active receipt, log old and new hashes in `artifacts/stage4/corrections.json`, disclose any second test look and repeat affected gates and reviews. For a wrong commitment use `gates.techlock supersede`, re-review and relock. Move stray ML folders out of a None project and rerun the gate. See [project model verification](gates.md#project-model-verification) for legacy lock replay.
+
+### Optional experiment mode
+
+Project runs default to off. If the decision may need a randomized test, raise it in the normal Stakeholder conversation before the Stage 1 or Stage 2 lock. Cite the reply in that receipt's `sources` and record `"experiment_agreement": {"agreed": true, "statement": "ST4"}`. Record a refusal with `false`. The latest recorded answer governs. If agreement is missing, revisit the framing and obtain a fresh lock before proceeding.
+
+In Stage 3 the Lead Designer chooses from the locked decision and question. The Second Designer makes an independent choice before comparing. After agreement, record either a reasoned `none` or a complete `randomized` design. Use the [Stage 3 randomized ITT premise](#stage-3--one-rule-per-kind-of-judgment) and [Stage 5 claim rules](#stage-5--what-the-evidence-warrants-and-which-action-the-locked-rule-selects). See the [experiment contract](gates.md#project-experiment-verification) for fields and checks.
+
+Lock the plan on eligible units before assignment or access to outcomes. After collection, freeze the outcome snapshot, repeat G2F, G3S and G3K, refresh reviews and supersede the Stage 3 lock. Preserve the original plan bytes. For a correction before launch, version the plan and repeat the lock. A post-launch change takes fallback unless the original plan is restored. An experiment that already ran can be described with `already_run` and a disclosed fallback.
+
+Stage 4 reconciles two independent effect and interval builds and checks assignment, balance and outcome coverage. Correct faulty builds in the corrections log and repeat from G4a. Stage 5 follows the computed branch, discloses all fallback reasons and reports every guardrail breach, including report-only breaches.
