@@ -13,12 +13,17 @@ first-patch or decisive condition. Require design_inputs.stage4_checks and impor
 C: live derivability probes, declared_forward / FORWARD, fallback_taken with
 names_other_branch, and no conditional ban on "MISSING INPUT: none.".
 V2: Stage 1 advisor checks in both layouts and a real-by-default run switch.
+V3: runner identity, execution evidence, independent review and feasibility.
 """
 import argparse
+import ast
+from contextlib import closing
 import json
 from pathlib import Path
 import re
+import sqlite3
 import tempfile
+import time
 
 from gates import derivability
 from gates.common import sha256_file
@@ -81,10 +86,165 @@ def _live_checks(root, failures):
             failures.append("superseded/active reply selection")
 
 
+V3_IDENTITY = {
+    "WORKFLOW_VERSION": "v3.0.0-dev",
+    "SCHEMA_VERSIONS": {"run_start": 3, "stage_gate": 3, "provenance": 1, "lock": 2},
+    "CAPABILITIES": ("isolated_tracks", "execution_provenance", "independent_parity", "lock_replay"),
+}
+V3_MODULES = ("version.py", "provenance.py", "review_identity.py", "feasibility.py",
+              "legacy_holds.py", "project_provenance.py")
+
+
+def _v3_static(root, failures):
+    def source(path):
+        return (root / "gates" / path).read_text(encoding="utf-8")
+
+    for path in [*("gates/" + name for name in V3_MODULES), "gates/harness/isolation.py",
+                 "gates/harness/execution.py", "docs/reentry.md", "requests/legacy_holds.json"]:
+        if not (root / path).is_file():
+            failures.append(f"missing {path}")
+
+    # Inspect the supplied tree without executing its Python files.
+    declarations = {}
+    for node in ast.parse(source("version.py")).body:
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name) and target.id in V3_IDENTITY:
+                    declarations[target.id] = ast.literal_eval(node.value)
+    if declarations != V3_IDENTITY:
+        failures.append("unexpected V3 version, schemas or capabilities")
+
+    runner = next(node for node in ast.parse(source("harness/files.py")).body
+                  if isinstance(node, ast.FunctionDef) and node.name == "runner_files")
+    literals = {node.value for node in ast.walk(runner) if isinstance(node, ast.Constant)}
+    for name in (*V3_MODULES, "*.py"):
+        if name not in literals:
+            failures.append(f"runner_files missing {name}")
+    if "_check_skip_data" in source("harness/checks.py"):
+        failures.append("obsolete _check_skip_data")
+    evidence = source("harness/evidence.py")
+    for call in ("review_identity.validate(", "feasibility.validate("):
+        if call not in evidence:
+            failures.append(f"missing evidence check {call}")
+
+
+def _probe_provenance(failures):
+    from gates import provenance
+
+    digest, changed = "a" * 64, "b" * 64
+    lock = dict(path="stage3/lock.json", sha256=digest)
+    identity = dict(execution_id="probe", mode="real", stage3_lock=lock,
+                    workflow_version=V3_IDENTITY["WORKFLOW_VERSION"])
+    expected = dict(identity, sources={"main.py": digest}, snapshot_sha256=digest,
+                    outputs={"fixture": digest, "live": digest})
+    source = dict(path="main.py", reviewed_sha256=digest, staged_sha256=digest, after_sha256=digest)
+    snapshot = dict(path="input/data.sqlite", unchanged=True, expected_sha256=digest,
+                    before_sha256=digest, after_sha256=digest, opened_sha256=digest)
+    invocations = {
+        mode: dict(timed_out=False, complete=True, written=True, matches=True, reads=[], blocked=[],
+                   trace=dict(path=mode + ".trace"), output=dict(path=mode + ".json", sha256=digest))
+        for mode in expected["outputs"]}
+    live = invocations["live"]
+    live["reads"] = [{"class": "snapshot", "path": snapshot["path"]}]
+    manifest = dict(identity, track="track_a", end_lock=lock, sources=[source],
+                    snapshot=snapshot, invocations=invocations)
+    if provenance.evaluate(manifest, expected) != []:
+        failures.append("clean provenance rejected")
+
+    # Vary one observation at a time, keeping both answers identical.
+    for code, target, key, value in (
+        ("SNAPSHOT_MISMATCH", snapshot, "before_sha256", changed),
+        ("SOURCE_MISMATCH", source, "staged_sha256", changed),
+        ("LOCK_MISMATCH", manifest, "end_lock", dict(lock, sha256=changed)),
+        ("TRACE_INCOMPLETE", live, "complete", False),
+        ("NO_SNAPSHOT_OPEN", live, "reads", []),
+        ("UNAUTHORIZED_READ", live, "blocked", [{"class": "unauthorized", "path": "other"}]),
+        ("OUTPUT_MISMATCH", live["output"], "sha256", changed),
+    ):
+        original = target[key]
+        target[key] = value
+        signals = provenance.evaluate(manifest, expected)
+        target[key] = original
+        if [signal["code"] for signal in signals] != ["PROV_" + code]:
+            failures.append(f"expected only PROV_{code}")
+
+    trace = 'execve("/bin/probe", [], []) = 0\nopenat(AT_FDCWD, "/input", O_RDONLY) = 3\n'
+    for parts, complete in (({}, False), ({"1": ""}, False), ({"1": trace}, False),
+                            ({"1": trace + "+++ exited with 0 +++\n"}, True)):
+        if provenance.parse_traces(parts, "/bin/probe")["complete"] is not complete:
+            failures.append(f"expected trace complete={complete}")
+
+
+def _probe_review(root, failures):
+    from gates import review_identity
+    from gates.harness.files import save
+
+    save(root / "run_start.json", dict(case_id="probe"))
+    meta = root / "logs/reviews/stage3_codex.json"
+    prompt = save(meta.with_suffix(".prompt"), b"Review")
+    output = save(meta.with_suffix(".stdout"), b"VERDICT: PASS")
+    save(meta.with_suffix(".stderr"), b"")
+    save(meta, dict(tool="codex", cmd=["codex"], model="reviewer", effort="high", exit_code=0,
+                    stdout=output.name, stderr=meta.with_suffix(".stderr").name,
+                    prompt_sha256=sha256_file(prompt), stdout_sha256=sha256_file(output)))
+    save(root / "stage3/design.md", b"Design")
+    record = review_identity.build(root, 3, "claude", "builder", "session", time.time_ns())
+    path = root / "gates/reviews/stage3.json"
+    save(path, record)
+    review_identity.validate(root, 3, time.time_ns())
+    for field, value in (("builder_model", "reviewer"), ("builder_model", ""),
+                         ("builder_session", str(meta.relative_to(root)))):
+        path.unlink()
+        save(path, dict(record, **{field: value}))
+        try:
+            review_identity.validate(root, 3, time.time_ns())
+        except ValueError:
+            continue
+        failures.append(f"accepted invalid review {field}={value!r}")
+
+
+def _probe_reentry(root, failures):
+    from gates import feasibility
+    from gates.harness.files import save
+
+    snapshot = root / "input/data.sqlite"
+    snapshot.parent.mkdir()
+    with closing(sqlite3.connect(snapshot)) as db:
+        db.executescript("CREATE TABLE t (value TEXT); INSERT INTO t VALUES (NULL), ('ok');")
+    save(root / "run_start.json", dict(case_id="probe", inputs={"data.sqlite": sha256_file(snapshot)}))
+    save(root / "stage1/stage1_decision.md", b"Required fields: value")
+    save(root / "stage2/stage2_question.md", b"Consider value?")
+    save(root / "stage2/stage2_catalog.json", {"tables": {"t": ["value"]}})
+    save(root / "stage2/lock.json", dict(locked_at_epoch_ns=1))
+    _, reopen = feasibility.compute(root, 2)
+    if reopen != [dict(term="value", failure_type="field_incomplete")]:
+        failures.append("unexpected feasibility reopen payload")
+
+
+def _v3_checks(root, failures):
+    _v3_static(root, failures)
+    from gates import legacy_holds
+    from gates.common import ToolError
+    from gates.harness import isolation
+
+    _probe_provenance(failures)
+    with tempfile.TemporaryDirectory(dir=root) as folder:
+        _probe_reentry(Path(folder), failures)
+        _probe_review(Path(folder) / "review", failures)
+        try:
+            isolation.tool(str(Path(folder) / "missing-tool"))
+        except ToolError:
+            pass
+        else:
+            failures.append("unresolved tool accepted")
+    if legacy_holds.validate(root / "requests") is not True:
+        failures.append("invalid legacy holds")
+
+
 def check_repo(root=ROOT):
     """Return a JSON-ready result with failures grouped by pillar."""
     root = Path(root)
-    errors = {"A": [], "B": [], "C": [], "V2": []}
+    errors = {"A": [], "B": [], "C": [], "V2": [], "V3": []}
 
     def read(path, pillar):
         try:
@@ -157,6 +317,10 @@ def check_repo(root=ROOT):
         _live_checks(root, errors["C"])
     except Exception as exc:
         errors["C"].append(f"derivability probe failed: {exc}")
+    try:
+        _v3_checks(root, errors["V3"])
+    except Exception as exc:
+        errors["V3"].append(f"V3 probe failed: {exc}")
     return {"result": "FAIL" if any(errors.values()) else "PASS", "failures": errors}
 
 

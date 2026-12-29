@@ -1,5 +1,6 @@
 """L144 reply handling and combined workflow startup checks."""
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -7,7 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from gates import derivability as gd, packet, version_check
+from gates import derivability as gd, feasibility, packet, provenance, review_identity, version_check
 from gates.common import sha256_file
 
 
@@ -129,7 +130,11 @@ class VersionCheck(RepositoryTest):
         self.write("docs/roles/parent.md", PROFILE)
         self.write("docs/judgment_checks.md", GROUNDED.replace("decisive condition", "first-patch"))
         for path in ("docs/stage1_advisor.md", "gates/stage1_advisor.py", "gates/harness/checks.py",
-                     "gates/harness/__main__.py", "gates/lock_mode.py", "gates/harness/evidence.py"):
+                     "gates/harness/__main__.py", "gates/lock_mode.py", "gates/harness/evidence.py",
+                     "gates/version.py", "gates/provenance.py", "gates/review_identity.py",
+                     "gates/feasibility.py", "gates/legacy_holds.py", "gates/project_provenance.py",
+                     "gates/harness/isolation.py", "gates/harness/execution.py", "gates/harness/files.py",
+                     "docs/reentry.md", "requests/legacy_holds.json", "requests/index.md"):
             self.write(path, (version_check.ROOT / path).read_text())
         self.write("gates/design_inputs.py", "def stage4_checks(g, d, o): pass")
         self.write("gates/stage_gates.py", "from gates import design_inputs as DI\n"
@@ -144,6 +149,60 @@ class VersionCheck(RepositoryTest):
     def test_complete(self):
         report = version_check.check_repo(self.root)
         self.assertEqual(report["result"], "PASS", report)
+
+    def test_v3_identity(self):
+        path = "gates/version.py"
+        original = (self.root / path).read_text()
+        for marker in ("v3.0.0-dev", "stage_gate", "execution_provenance"):
+            with self.subTest(marker=marker):
+                self.write(path, original.replace(marker, "wrong"))
+                self.assert_failure("V3")
+
+    def test_missing_v3_module(self):
+        (self.root / "gates/harness/isolation.py").unlink()
+        self.assert_failure("V3")
+
+    def test_v3_runner_inventory(self):
+        path = self.root / "gates/harness/files.py"
+        path.write_text(path.read_text().replace('"project_provenance.py",', ''))
+        self.assert_failure("V3")
+
+    def test_skip_data_reintroduced(self):
+        path = self.root / "gates/harness/checks.py"
+        path.write_text(path.read_text() + "\ndef _check_skip_data(): pass\n")
+        self.assert_failure("V3")
+
+    def test_invalid_legacy_holds(self):
+        self.write("requests/legacy_holds.json", "[]")
+        self.assert_failure("V3")
+
+    def test_provenance_mutations(self):
+        for signals in ([], [{"code": "PROV_SNAPSHOT_MISMATCH"}]):
+            with self.subTest(signals=signals), patch.object(provenance, "evaluate", return_value=signals):
+                self.assert_failure("V3")
+
+    def test_trace_always_complete(self):
+        with patch.object(provenance, "parse_traces", return_value={"complete": True}):
+            self.assert_failure("V3")
+
+    def test_review_always_accepted(self):
+        with patch.object(review_identity, "validate", return_value=None):
+            self.assert_failure("V3")
+
+    def test_feasibility_leak(self):
+        compute = feasibility.compute
+
+        def leak(*args):
+            record, reopen = compute(*args)
+            return record, [dict(row, count=1) for row in reopen]
+
+        with patch.object(feasibility, "compute", side_effect=leak):
+            self.assert_failure("V3")
+
+    def test_no_sandbox_tools(self):
+        with patch.dict(os.environ, PATH=""), patch("shutil.which", return_value=None):
+            report = version_check.check_repo(self.root)
+            self.assertEqual(report["result"], "PASS", report)
 
     def test_simulation_must_default_off(self):
         path = self.root / "gates/lock_mode.py"
@@ -192,7 +251,22 @@ class VersionCheck(RepositoryTest):
         for code in (0, 1):
             if code:
                 self.write("docs/stages.md", GROUNDED)
-            run = subprocess.run([sys.executable, "-m", "gates.version_check", str(self.root), "--json"],
+            run = subprocess.run([sys.executable, "-B", "-m", "gates.version_check", str(self.root), "--json"],
                                  cwd=version_check.ROOT, capture_output=True, text=True)
             self.assertEqual(run.returncode, code, run.stdout + run.stderr)
+            if not code:
+                self.assertEqual(run.stdout.splitlines()[0], "Combined workflow PASS")
             self.assertEqual(json.loads(run.stdout.splitlines()[-1]), version_check.check_repo(self.root))
+
+
+class Manifest(unittest.TestCase):
+    def test_tracked_files_and_digests(self):
+        root = version_check.ROOT
+        tracked = subprocess.check_output(["git", "ls-files", "-z"], cwd=root, text=True).split("\0")
+        expected = sorted(path for path in tracked if path and path != "MANIFEST.sha256")
+        lines = (root / "MANIFEST.sha256").read_text().splitlines()
+        entries = [line.split("  ", 1) for line in lines]
+        self.assertEqual([path for digest, path in entries], expected)
+        for digest, path in entries:
+            with self.subTest(path=path):
+                self.assertEqual(sha256_file(root / path), digest)
