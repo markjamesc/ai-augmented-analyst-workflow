@@ -131,7 +131,7 @@ holds.json: <sha256 of holds.json>
 post_hoc_ranges.json: <sha256 if present, otherwise omit this line>
 - Then give blocking defects, non-blocking observations and a scope note. If any required evidence is missing from this packet, say so and do not treat the unverified claim as checked.
 
-Independently recompute the decisive boundary or check the tested range. Check denominator consistency, withdrawn ranges, post hoc disclosure, certainty claims and each hold against its source. Keep the locked action unchanged.
+Independently recompute the decisive boundary or check the tested range. For each reported pair, check both moves together, including dependent ratios and priority holds. For a flip, recompute both `each_alone` actions and check any infeasible move. Check directional range shares, grid resolution, ties and whether the wording limits the finding to tested points. Check denominator consistency, withdrawn ranges, post hoc disclosure, certainty claims and each hold against its source. Keep the locked action unchanged.
 
 === LOCKED STAGE 3 RULE AND RANGES ===
 <design and plausible_ranges.json, including any original pre-execution declaration>

@@ -4,6 +4,8 @@ All notable changes to this design draft are recorded here. Dates are America/Ch
 
 ## Unreleased
 
+- V3 Milestone 6 adds optional Stage 3 input pairs and bounded Stage 5 joint fragility checks. Reports retain single-input results and the locked action. The full-cap calculation took 1.295 seconds for ten pairs and 100,000 tested joint points.
+
 - V3 Milestone 5 adds a manual, notification-only hold monitor and independent missed-run check. The selected locked track runs in isolation on a fresh snapshot. Unsigned results and local review requests stay outside the run.
 
 - V3 Milestone 4 adds an optional append-only commitment ledger, domain filtering and frozen Stage 1 citations. The owner retains the five-column index. Historical proposals require confirmation in the existing round. Rejected cited values and dates no longer trigger disclosure errors in replies. Runner identity adds the commitments schema and capability. The copied runner inventory in `test_combined_l144_and_version_check.py` includes `commitments.py`. No existing assertion changed.

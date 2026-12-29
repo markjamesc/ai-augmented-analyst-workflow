@@ -1,0 +1,51 @@
+{
+  "declaration": {
+    "schema_version": 1, "status": "declared", "rule_id": "expansion",
+    "rule": {
+      "inputs": {
+        "rate": {"unit": "percent", "pointer": "/rate"},
+        "volume": {"unit": "count", "pointer": "/volume"}
+      },
+      "action_pointer": "/action",
+      "branches": [
+        {"action": "expand", "when": [{"input": "rate", "operator": ">=", "threshold": 80}]},
+        {"action": "expand", "when": [{"input": "volume", "operator": ">=", "threshold": 100}]}
+      ],
+      "otherwise": "hold_steady"
+    },
+    "ranges": [
+      {"id": "rate", "kind": "input", "unit": "percentage_points", "lower_change": -1,
+       "upper_change": 1, "step": 0.1, "basis": "Rate correction", "source_ref": "Quality note", "constraints": []},
+      {"id": "volume", "kind": "input", "unit": "count", "lower_change": -20,
+       "upper_change": 20, "step": 1, "basis": "Late records", "source_ref": "Volume note", "constraints": []}
+    ],
+    "combination_policy": "one_at_a_time_and_pairs",
+    "pairs": [["rate", "volume"]]
+  },
+  "stage4_result": {"rate": 80.3, "volume": 103, "action": "expand"},
+  "expected": {
+    "baseline_action": "expand", "result": "no_flip_in_range",
+    "combined": {
+      "overall": "flip_found", "withdrawn": [],
+      "results": [{
+        "pair": ["rate", "volume"],
+        "baseline_values": {"rate": "80.3", "volume": "103"},
+        "units": {"rate": "percentage_points", "volume": "count"},
+        "tested_range": {"rate": ["-1", "1"], "volume": ["-20", "20"]},
+        "resolution": {"rate": "0.1", "volume": "1"},
+        "full_grid": true, "tested_points": 800, "skipped_points": 0,
+        "nearest_flip": {
+          "changes": {"rate": "-0.4", "volume": "-4"},
+          "values": {"rate": "79.9", "volume": "99"},
+          "range_shares": {"rate": "2/5", "volume": "1/5"},
+          "largest_share": "2/5"
+        },
+        "alternative_action": "hold_steady",
+        "each_alone": {"rate": "expand", "volume": "expand"},
+        "tied_flips": [], "binding_condition": ["rate >= 80", "volume >= 100"],
+        "result": "flip_found", "post_hoc": false,
+        "limitations": ["smallest tested joint change, not a proven minimum"]
+      }]
+    }
+  }
+}

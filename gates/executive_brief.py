@@ -111,6 +111,30 @@ def key_numbers(data):
     return numbers[:3]
 
 
+def pair_limit(row):
+    pair = row["pair"]
+    names = " and ".join(map(plain, pair))
+    label = "Post hoc. " if row["post_hoc"] else ""
+    if row["result"] == "not_assessable":
+        return f"{label}Could not assess {names} together due to {plain(row['reason'])}."
+    if not row["nearest_flip"]:
+        scope = "within the tested range" if row["full_grid"] else "at the tested points"
+        return f"{label}No action change for {names} together {scope}."
+    changes = row["nearest_flip"]["changes"]
+    moves = " and ".join(f"{plain(k)} by {changes[k]} {plain(row['units'][k])}" for k in pair)
+    action = row["alternative_action"]
+    notes = []
+    for key in pair:
+        alone = row["each_alone"][key]
+        if alone is None:
+            notes.append(f"The change to {plain(key)} is infeasible alone.")
+        elif alone == action:
+            notes.append(f"The change to {plain(key)} does so alone.")
+    return (f"{label}Moving {moves} together would select {plain(action)}. "
+            + (" ".join(notes) or "Neither change does so alone.")
+            + " Smallest tested joint change. This is an evidence limit.")
+
+
 def finish_limits(directory):
     from gates.holds import UNRESOLVED
     if versions(directory / "fragility.json"):
@@ -132,6 +156,11 @@ def finish_limits(directory):
                 yield f"{label}No action change for {name} within the tested range."
             else:
                 yield f"{label}Could not assess {name} due to {plain(row['reason'])}."
+        combined = record.get("combined")
+        if combined:
+            for pair in combined["withdrawn"]:
+                yield "Post hoc revision. The pair " + " and ".join(map(plain, pair)) + " was withdrawn or changed."
+            yield from map(pair_limit, combined["results"])
     if versions(directory / "holds.json"):
         for row in read(latest(directory, "holds.json"))["holds"]:
             unresolved = [plain(k) for k in (*UNRESOLVED, "metric", "unit", "date") if row[k] == "unknown"]

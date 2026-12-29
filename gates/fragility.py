@@ -1,4 +1,4 @@
-"""Evaluate the locked, ordered decision rule on an exact one-input grid."""
+"""Evaluate the locked, ordered decision rule on exact single-input and optional pair grids."""
 import json
 import math
 import operator
@@ -9,6 +9,9 @@ from fractions import Fraction
 from gates.harness.files import (base, latest, newest, next_path, read, ref, require,
                                  save, versions)
 from gates.harness.tracks import is_live_result, live_paths
+
+MAX_PAIRS = 10
+MAX_AXIS = 101
 
 DEFAULT = {"schema_version": 1, "status": "not_assessable",
            "reason": "No quantitative range applies to this decision."}
@@ -79,9 +82,10 @@ def validate(declaration, allowed=None):
         fields(d, "schema_version status reason")
         valid(text(d["reason"]), "reason")
         return
-    fields(d, "schema_version status rule_id rule ranges combination_policy")
+    fields(d, "schema_version status rule_id rule ranges combination_policy", "pairs")
     valid(d["status"] == "declared" and identifier(d["rule_id"])
-          and d["combination_policy"] == "one_at_a_time", "status, rule or policy")
+          and d["combination_policy"] in ("one_at_a_time", "one_at_a_time_and_pairs"),
+          "status, rule or combination_policy")
     rule = d["rule"]
     fields(rule, "inputs branches otherwise", "action_pointer")
     valid(identifier(rule["otherwise"]) and pointer_ok(rule.get("action_pointer", "")), "action")
@@ -112,6 +116,23 @@ def validate(declaration, allowed=None):
             valid(c["operator"] in (("==", "!=") if unit == "category" else tuple(OPS)), "operator")
             parameter(c["threshold"], unit, allowed)
     validate_ranges(d["ranges"], inputs, allowed)
+    pairs = d.get("pairs")
+    if d["combination_policy"] == "one_at_a_time":
+        valid("pairs" not in d, f"remove pairs {pairs} or set combination_policy to one_at_a_time_and_pairs")
+        return
+    valid(isinstance(pairs, list) and 1 <= len(pairs) <= MAX_PAIRS,
+          f"declare 1 to {MAX_PAIRS} pairs or use one_at_a_time, got {pairs}")
+    ids = {r["id"] for r in d["ranges"]}
+    seen = set()
+    for pair in pairs:
+        valid(isinstance(pair, list) and len(pair) == 2 and pair[0] != pair[1]
+              and all(identifier(k) and k in ids for k in pair), f"pair {pair} needs two distinct range ids")
+        valid(frozenset(pair) not in seen, f"duplicate pair {pair}")
+        seen.add(frozenset(pair))
+        for key in pair:
+            valid(inputs[key]["unit"] != "category", f"{pair} categories are tested alone")
+            valid(not set(pair).intersection(inputs[key].get("ratio_of", [])),
+                  f"{pair} pair the two counts instead")
 
 
 def validate_ranges(ranges, inputs, allowed):
@@ -302,8 +323,26 @@ def check_design(root, fixtures):
             check_conditions(d["rule"], row, fixture=True)
             _, action, _ = baseline(d["rule"], row, fixture=True)
             exercised |= action is not None and "action_pointer" in d["rule"]
-        if not exercised:
-            return "rule not exercised by fixtures"
+        notes = [] if exercised else ["rule not exercised by fixtures"]
+        grids = [r for r in d["ranges"] if r["kind"] != "category"]
+        paired = {key for pair in d.get("pairs", []) for key in pair}
+        if len(grids) >= 2 and not paired:
+            notes.append("no pairs declared, joint changes will not be tested")
+        if any(number(r["upper_change"]) - number(r["lower_change"]) >= MAX_AXIS * number(r["step"])
+               for r in grids if r["id"] in paired):
+            notes.append("pair grid will be coarser than the declared step")
+        return "; ".join(notes) or None
+
+
+def binding_conditions(rule, values, trial):
+    conditions = []
+    for branch in rule["branches"]:
+        for c in branch["when"]:
+            k, op, t = c["input"], c["operator"], c["threshold"]
+            cat = rule["inputs"][k]["unit"] == "category"
+            if matches(values[k], op, t, cat) != matches(trial[k], op, t, cat):
+                conditions.append(f"{k} {op} {t}")
+    return conditions
 
 
 def search(rule, r, values, action, reason, post_hoc):
@@ -342,12 +381,7 @@ def search(rule, r, values, action, reason, post_hoc):
         if result["nearest_flip"] is None:
             best = delta
             result.update(nearest_flip=flip, alternative_action=other, result="flip_found")
-            for branch in rule["branches"]:
-                for c in branch["when"]:
-                    k, op, t = c["input"], c["operator"], c["threshold"]
-                    cat = rule["inputs"][k]["unit"] == "category"
-                    if matches(values[k], op, t, cat) != matches(trial[k], op, t, cat):
-                        result["binding_condition"].append(f"{k} {op} {t}")
+            result["binding_condition"] = binding_conditions(rule, values, trial)
         elif not category and abs(delta) == abs(best):
             result["tied_flip"] = dict(flip, alternative_action=other)
     if skipped:
@@ -359,6 +393,88 @@ def search(rule, r, values, action, reason, post_hoc):
     return result
 
 
+def pair_axis(rule, r, x):
+    """Return nonzero changes, regular spacing and coverage. Keep ratio checks joint."""
+    key = r["id"]
+    step = number(r["step"])
+    lower, upper = (number(r[k]) for k in ("lower_change", "upper_change"))
+    lo, hi = lower // step, upper // step
+    stride = 1
+    positions = {lo, 0, hi}
+    if hi - lo >= MAX_AXIS:
+        neighbours = set()
+        for branch in rule["branches"]:
+            for c in branch["when"]:
+                if c["input"] == key and x is not None:
+                    n = (number(c["threshold"]) - x) // step
+                    neighbours.update(i for i in (n-1, n, n+1) if lo <= i <= hi)
+        positions.update(sorted(neighbours, key=lambda i: (abs(i), i))[:40])
+        stride = math.ceil(Fraction(hi - lo, MAX_AXIS - len(positions)))
+    positions.update(range(0, lo - 1, -stride))
+    positions.update(range(0, hi + 1, stride))
+    moves = []
+    if x is not None:
+        for i in sorted(positions - {0}):
+            change = i * step
+            value = x + change
+            if feasible(rule["inputs"][key]["unit"], value) and all(
+                    matches(value, c["operator"], c["value"]) for c in r["constraints"]):
+                moves.append((change, value, change / (lower if i < 0 else upper)))
+    return moves, plain(stride * step), len(positions) - 1
+
+
+def search_pair(rule, pair, ranges, values, action, reason, post_hoc):
+    axes = [pair_axis(rule, ranges[k], values.get(k)) for k in pair]
+    bounds = {k: [plain(number(ranges[k][field])) for field in ("lower_change", "upper_change")]
+              for k in pair}
+    full = all(size == (number(ranges[k]["upper_change"]) - number(ranges[k]["lower_change"]))
+               / number(ranges[k]["step"]) for k, (_, _, size) in zip(pair, axes))
+    row = dict(pair=pair, baseline_values={k: plain(values.get(k)) for k in pair},
+               units={k: ranges[k]["unit"] for k in pair}, tested_range=bounds,
+               resolution={k: axis[1] for k, axis in zip(pair, axes)}, full_grid=full,
+               tested_points=0, skipped_points=0, nearest_flip=None, alternative_action=None,
+               each_alone=None, tied_flips=[], binding_condition=[], result="not_assessable",
+               post_hoc=post_hoc, limitations=["smallest tested joint change, not a proven minimum"])
+    if reason:
+        return dict(row, reason=reason)
+
+    a, b = pair
+    best = None
+    winners = []
+    for da, va, sa in axes[0][0]:
+        for db, vb, sb in axes[1][0]:
+            trial = {**values, a: va, b: vb}
+            if not ratios(rule, trial, a) or not ratios(rule, trial, b):
+                continue
+            row["tested_points"] += 1
+            other = decide(rule, trial)
+            if other == action:
+                continue
+            distance = max(sa, sb), sa + sb
+            if best is None or distance < best:
+                best = distance
+                winners.clear()
+            if distance == best:
+                flip = dict(changes={a: plain(da), b: plain(db)}, values={a: plain(va), b: plain(vb)},
+                            range_shares={a: str(sa), b: str(sb)}, largest_share=str(best[0]))
+                winners.append(((sa, da > 0, db > 0), flip, other, trial))
+
+    row["skipped_points"] = axes[0][2] * axes[1][2] - row["tested_points"]
+    if not row["tested_points"]:
+        return dict(row, reason="no_feasible_points")
+    if not winners:
+        return dict(row, result="no_flip_in_range" if full else "no_flip_at_tested_points")
+    winners.sort(key=lambda w: w[0])
+    _, flip, other, trial = winners[0]
+    alone = {}
+    for key in pair:
+        single = {**values, key: trial[key]}
+        alone[key] = decide(rule, single) if ratios(rule, single, key) else None
+    return dict(row, result="flip_found", nearest_flip=flip, alternative_action=other, each_alone=alone,
+                binding_condition=binding_conditions(rule, values, trial),
+                tied_flips=[dict(f, alternative_action=alt) for _, f, alt, _ in winners[1:]])
+
+
 def calculate(d, a, b=None, original=None, extra=()):
     original = d if original is None else original
     same = (d.get("rule_id") == original.get("rule_id") and identical(d.get("rule"), original.get("rule")))
@@ -367,6 +483,13 @@ def calculate(d, a, b=None, original=None, extra=()):
     withdrawn = [r for r in prior if r["id"] not in retained]
     report = dict(baseline_action=None, overall="not_assessable", reason="declared_not_assessable",
                   results=[], withdrawn=withdrawn)
+    pairs = d.get("pairs", [])
+    old_pairs = original.get("pairs", [])
+    if pairs or old_pairs:
+        kept = {frozenset(p) for p in pairs if retained.issuperset(p)} & set(map(frozenset, old_pairs))
+        combined = dict(overall="not_assessable", results=[],
+                        withdrawn=[p for p in old_pairs if frozenset(p) not in kept])
+        report["combined"] = combined
     if d["status"] != "declared":
         return dict(report, limitations=[d["reason"]])
     rule = d["rule"]
@@ -378,6 +501,16 @@ def calculate(d, a, b=None, original=None, extra=()):
         _, other, problem = baseline(comparison, b)
         if action and other != action:
             reason = problem if other is None else "tracks_disagree"
+    if pairs:
+        ranges = {r["id"]: r for r in d["ranges"]}
+        combined["results"] = [search_pair(rule, p, ranges, values, action, reason, frozenset(p) not in kept)
+                               for p in pairs]
+        statuses = {r["result"] for r in combined["results"] if not r["post_hoc"]}
+        if "flip_found" in statuses:
+            combined["overall"] = "flip_found"
+        elif statuses and "not_assessable" not in statuses:
+            combined["overall"] = ("no_flip_at_tested_points" if "no_flip_at_tested_points" in statuses
+                                   else "no_flip_in_range")
     rows = [search(rule, r, values, action, reason, r["id"] not in retained)
             for r in [*d["ranges"], *extra]]
     outcomes = {r["result"] for r in rows if not r["post_hoc"]}
@@ -471,7 +604,7 @@ CLAIM = re.compile(r"\b(guarantee[sd]?|with certainty|certain to|cannot flip|wil
                    r"\b(robust|insensitive|not sensitive|does not flip)\b", re.I)
 
 
-def check_claims(body, overall):
+def check_claims(body, overall, combined=None):
     for line in re.split(r"(?<=[.!?])\s+|\n", body.lower()):
         if not re.search(r"\b(decision|action|recommendation|conclusion|rule)\b", line):
             continue
@@ -480,6 +613,10 @@ def check_claims(body, overall):
                 continue
             require(m[2] and overall == "no_flip_in_range" and re.search(r"\b(tested|declared range)\b", line),
                     "FRAG_UNSUPPORTED_CLAIM " + line)
+            if combined and any(r["result"] != "no_flip_in_range" for r in combined["results"]):
+                require(re.search(r"\b(alone|individually|one at a time|single-input)\b", line),
+                        "FRAG_UNSUPPORTED_CLAIM limit to inputs moving alone, individually, "
+                        "one at a time or single-input changes")
 
 
 def check_finish(root, conclusion, submission):
@@ -496,7 +633,8 @@ def check_finish(root, conclusion, submission):
     submitted = submission.get("decision_action", submission.get("decision"))
     if data["baseline_action"] and normalized(submitted) != data["baseline_action"]:
         errors.append("FRAG_ACTION_MISMATCH set decision_action to the locked action")
-    if data["withdrawn"] or any(r["post_hoc"] for r in data["results"]):
+    if any(block["withdrawn"] or any(r["post_hoc"] for r in block["results"])
+           for block in (data, data.get("combined")) if block):
         if not re.search(r"\bpost[-_ ]hoc\b", conclusion, re.I):
             errors.append("FRAG_POST_HOC_UNDISCLOSED")
     try:
@@ -504,7 +642,7 @@ def check_finish(root, conclusion, submission):
     except ValueError as exc:
         errors.append(str(exc))
     try:
-        check_claims(conclusion + "\n" + "\n".join(strings(submission)), data["overall"])
+        check_claims(conclusion + "\n" + "\n".join(strings(submission)), data["overall"], data.get("combined"))
     except ValueError as exc:
         errors.append(str(exc))
     require(not errors, "\n".join(errors))

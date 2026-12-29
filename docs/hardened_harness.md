@@ -199,6 +199,37 @@ Run `harness holds "$run"` and inspect the draft. Use a numbered successor for e
 
 Include the current files in the same critique, then record identity, gate, Analyst sign-off and Stakeholder lock. Gate 5 recomputes the report and checks the hold records independently of the prose restatement. The lock registers the approved records in `gates/holds/registered.json` with mode and evidence hashes. If status reports missing or outdated registration, run `harness register-holds "$run"`. This appends a replacement if needed. Earlier restrictions continue until replaced. Registration performs no monitoring or automatic expiry.
 
+### Optional joint changes
+
+To add pairs, use these fields in the Stage 3 declaration. See the hand-worked [joint flip](../gates/tests/data/v3/fragility/pair_flip.json) and [no joint flip](../gates/tests/data/v3/fragility/pair_no_flip.json) examples.
+
+```json
+{
+  "combination_policy": "one_at_a_time_and_pairs",
+  "pairs": [["rate", "volume"]]
+}
+```
+
+List 1–10 distinct pairs of numeric input or assumption ids from `ranges`. Reversing a pair counts as a duplicate. Test categories alone. A derived rate cannot be paired with either of its own counts. Pair the numerator and denominator to test joint count corrections. Both moves must be nonzero and satisfy their units and constraints. The runner applies both before checking dependent ratios and evaluating the ordered rule, including priority holds.
+
+Each axis uses up to 101 positions including zero. Longer grids retain zero, endpoints and up to 40 nearby positions around rule thresholds, favoring those closest to zero. A regular stride anchored at zero fills out the grid. The report gives that spacing in input units, full-grid coverage, and tested and skipped counts. At most 10,000 joint points per pair and 100,000 per report are considered. A coarse grid can miss flips between tested points.
+
+For each move, divide its magnitude by the declared extent in that direction. Minimize the larger share, then the sum. Ties favor a smaller first share, then negative changes in listed order. The report includes the other tied flips. This distance depends on the declared ranges and has no probability interpretation. Report only the smallest tested joint change. The grid cannot establish a global minimum. For a flip, `each_alone` shows what each move would select separately, with null for an infeasible move.
+
+The top-level `overall` still describes single changes. Read `combined.overall` separately. A full grid can support `no_flip_in_range`. A coarse grid supports only `no_flip_at_tested_points` when no flip is found. If any pair lacks a full-grid no-flip result, qualify any supported robustness claim, for example “The decision is robust within the tested range when inputs move alone.” Keep the locked action in the submission.
+
+A pair survives relock if the original rule, both range records and the pair match, in either order. Disclose post hoc additions, changes and withdrawals in the conclusion. Only retained pairs contribute to the combined finding. Additional Stage 5 ranges remain single-input only. The Stage 3 sensitivity sweep stays single-input, but its hash binds the whole declaration. Rerun `harness sensitivity "$run"` after any pair edit to a declared design.
+
+| Situation | Recovery |
+|---|---|
+| Invalid or unwanted pair before lock | Save a numbered `plausible_ranges` successor, rerun sensitivity, review and gate again. To remove all pairs, omit `pairs` and restore `one_at_a_time`. |
+| Missing pair after lock, before execution | Follow the same steps and relock Stage 3 before execution. The pair counts as predeclared. |
+| Pair added after execution | Follow normal review, relock and downstream re-entry. Report the addition as post hoc. |
+| Stale or edited report | Rerun `harness fragility "$run"` and review the current report. |
+| Grid too coarse | Before execution, justify a narrower range or larger step and repeat the design checks. |
+
+Gate and verify earlier runs at their recorded `workflow_commit`. The runner identity remains pinned.
+
 ## Adversarial coverage and synthetic sensitivity
 
 Preserve all hand-worked fixtures. Before the existing design review, write `stage3/adversarial.json`. For a design with no applicable classes, explain why in the short form.
