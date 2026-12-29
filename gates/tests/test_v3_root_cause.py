@@ -366,6 +366,18 @@ class RootCause(unittest.TestCase):
             F.claims_ledger(root, claims)
             self.assertIn(RC.FINISH+"no causal overclaim", T.failing(SG.g5p(str(root))))
 
+    def test_threshold_keys(self):
+        d = F.rj(self.root, ML.DESIGN_REL)
+        bar = next(row for row in d["decision_thresholds"] if row["id"] == "BAR")
+        value = bar.pop("value")
+        for key in ("value", "number"):
+            bar[key] = value
+            self.assertEqual(RC.checklist(Gate("G3", self.root), d, d["root_cause"]["design"]), plan())
+            del bar[key]
+        bar["number"] = .03
+        with self.assertRaisesRegex(ValueError, "positive decision threshold"):
+            RC.checklist(Gate("G3", self.root), d, d["root_cause"]["design"])
+
     def test_design_checks(self):
         root = self.copy()
         d = F.rj(root, ML.DESIGN_REL)
@@ -424,13 +436,53 @@ class Arithmetic(unittest.TestCase):
 
     def test_language(self):
         for quote in ("This does not prove the release caused the drop.", "Root-cause analysis of conversion.",
-                      "These are not proven causes."):
+                      "These are not proven causes.", "Mobile was not the main driver.",
+                      "Mobile was not responsible for the drop.", "It didn't drive conversion.",
+                      "There is no evidence that the release caused the drop.",
+                      "The root cause review does not establish why conversion fell."):
             self.assertFalse(RC.asserted(RC.CAUSE, quote))
         for word in ("due to", "because of", "drove", "driven by", "led to", "resulted in", "root cause"):
             self.assertTrue(RC.asserted(RC.CAUSE, "No evidence of release effects. Traffic "+word+" the change."))
 
         self.assertTrue(RC.asserted(RC.CAUSE, "It does not matter, the release caused the drop."))
-        self.assertFalse(RC.asserted(RC.LIKELY, "Mobile is not a likely contributor."))
+        for quote in ("Conversion fell because mobile checkout broke.", "Mobile drives conversion.",
+                      "Mobile is the main driver.", "Mobile was responsible for the decline.",
+                      "There is no evidence of seasonality and the release caused the drop."):
+            self.assertTrue(RC.asserted(RC.CAUSE, quote), quote)
+
+    def test_contributor_labels(self):
+        mobile = ("device", "mobile")
+        table = {mobile: "locked", ("device", "desktop"): "locked"}
+
+        def check(quote, contributors, value="mobile"):
+            claim = dict(type="descriptive", quote=quote, evidence=["result"],
+                         result_rows=[dict(dimension="device", value=value)])
+            return RC.findings([claim], set(), table, contributors, ["result"])
+
+        for quote in ("Mobile is not a likely contributor.", "Mobile was not the main contributor.",
+                      "No contributors met the bar.", "There is no evidence mobile was a contributor."):
+            self.assertTrue(check(quote, set()))
+        for quote in ("Mobile was the main contributor at -0.03.", "Mobile was a contributor.",
+                      "Mobile is a likely contributor and desktop is the main contributor."):
+            for contributors in (set(), {mobile}):
+                with self.assertRaisesRegex(ValueError, "likely contributor"):
+                    check(quote, contributors)
+        self.assertTrue(check("Mobile is a likely contributor.", {mobile}))
+        with self.assertRaisesRegex(ValueError, "verified contributors"):
+            check("Desktop is a likely contributor.", {mobile}, "desktop")
+
+    def test_bar_applies_to_each_effect(self):
+        p = plan()
+        p["min_contribution"]["value"] = .04
+        summary = {k: dict(minimum=100, volume=100, unknown=0, n=n, d=100)
+                   for k, n in (("baseline", 15), ("comparison", 8))}
+        table = {RC.ALL: [15, 100, 8, 100], ("device", "mobile"): [5, 50, 3, 75],
+                 ("device", "desktop"): [10, 50, 5, 25]}
+        mix, rate, contribution = RC.effects(table["device", "mobile"], table[RC.ALL])
+        self.assertAlmostEqual(rate, -.0375)
+        self.assertAlmostEqual(mix, -.01125)
+        self.assertLess(contribution, -.04)
+        self.assertEqual(RC.evaluate(p, summary, table, True, False)["reasons"], ["no_contributor"])
 
     def test_causal_ground(self):
         p = plan()

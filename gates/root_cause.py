@@ -96,7 +96,8 @@ def checklist(g, d, ref):
                 and e["predicts"] and all(x["dimension"] in dims and text(x["value"])
                                           and x["component"] in ("mix", "rate") for x in e["predicts"]), "Predict locked cells")
     bar, q, c = p["min_contribution"], p["data_checks"], p["causal_claim"]
-    threshold, = [r["value"] for r in d["decision_thresholds"] if r["id"] == bar["threshold"]]
+    threshold, = [r.get("value", r.get("number")) for r in d["decision_thresholds"]
+                  if r["id"] == bar["threshold"]]
     require(testable and text(bar["threshold"]) and number(bar["value"]) and number(threshold)
             and threshold == bar["value"] > 0,
             "Lock a positive decision threshold and a testable explanation")
@@ -419,41 +420,49 @@ def keys(c):
     return {(x["dimension"], x["value"]) for x in rows}
 
 
-LIKELY = re.compile(r"\blikely contributors?\b", re.I)
-CAUSE = re.compile(r"\b(causes?|caused|causing|due to|because of|drove|driven by|led to|resulted in|root[- ]causes?)\b", re.I)
+CONTRIBUTOR = re.compile(r"\b(?P<likely>likely\s+)?contributors?\b", re.I)
+CAUSE = re.compile(
+    r"\b(causes?|caused|causing|due to|because|drives?|drivers?|drove|driven by|responsible for|"
+    r"led to|resulted in|root[- ]causes?)\b", re.I)
 LIMIT = re.compile(
-    r"\b(?:(?:does not|did not|cannot|can't|doesn't|could not|not enough evidence to)"
+    r"\b(?:(?:does not|did not|cannot|can't|doesn't|didn't|could not|not enough evidence to)"
     r"(?: (?:prove|establish|show|conclude|infer|determine|say|confirm)\b[^,]*)?"
-    r"|no evidence\b[^,]*|not(?: a| the)?(?: proven| established)?|no)\s*$", re.I)
+    r"|no evidence\b[^,]*|(?:not|isn't|wasn't|aren't|weren't|no)(?: a| the)?"
+    r"(?: proven| established| main| primary| key| major| sole| direct)?)\s*$", re.I)
 
 
-def asserted(pattern, quote):
-    for clause in re.split(r"[.;!?]|\b(?:but|however|yet)\b", quote, flags=re.I):
+def assertions(pattern, quote):
+    for clause in re.split(r"[.;!?]|\b(?:and|but|however|yet)\b", quote, flags=re.I):
         clause = re.sub(r"\broot[- ]cause (?:analysis|mode|review|plan|checklist)\b", "", clause, flags=re.I)
         for match in pattern.finditer(clause):
             if not LIMIT.search(clause[:match.start()]):
-                return True
-    return False
+                yield match
+
+
+def asserted(pattern, quote):
+    return any(assertions(pattern, quote))
 
 
 def findings(claims, ruleset, table, contributors, evidence):
     reported = set()
     for c in claims:
-        likely = asserted(LIKELY, c["quote"])
-        if c["type"] == "recommendation":
-            require(not likely or contributors, "No verified contributor")
+        labels = list(assertions(CONTRIBUTOR, c["quote"]))
+        if c["type"] != "causal":
+            require(all(m.group("likely") for m in labels), "Use likely contributor for descriptive attribution")
+        if c["type"] == "recommendation" and not labels:
             continue
         cites = any(r in c.get("evidence", []) for r in evidence)
-        if not (likely or cites or "result_rows" in c or c.get("rule") in ruleset
+        if not (labels or cites or "result_rows" in c or c.get("rule") in ruleset
                 or c.get("ground", {}).get("ref") in ruleset or c["type"] == "causal"):
             continue
         rows = keys(c)
         require(cites and rows <= table.keys(), "Cite verified rows")
         if any(table[k] == "exploratory" for k in rows):
             require(re.search(r"\bexploratory\b", c["quote"], re.I), "Label exploratory results")
-        if likely or c["type"] == "causal":
+        if labels or c["type"] == "causal":
             require(rows <= contributors, "Label only verified contributors")
-            reported.update(rows)
+            if c["type"] != "recommendation":
+                reported.update(rows)
     return reported == contributors
 
 
