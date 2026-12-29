@@ -572,7 +572,7 @@ def latest_submission(directory):
     return latest(directory, *names)
 
 
-def stage_checks(root, stage, gate_time, approval=None):
+def stage_checks(root, stage, gate_time, approval=None, *, aid=None, replay=False):
     directory = root / f"stage{stage}"
     for p in files(directory):
         if p.suffix == ".json" and p == versions(base(p))[-1]:
@@ -627,10 +627,20 @@ def stage_checks(root, stage, gate_time, approval=None):
                     and p == versions(base(p))[-1]]
         review(root, stage, "review", subjects, gate_time)
     if stage == 4:
-        return run_tracks(root)
+        return run_tracks(root, aid, replay)
     if stage == 5:
         submission = latest_submission(directory)
         data = read(submission)
         require(isinstance(data, dict) and data, "empty or invalid submission")
         check_stage5_holds_and_limits(root)
         review(root, stage, "critique", [latest(directory, "stage5_conclusion.md"), submission], gate_time)
+
+
+def execution_checks(result):
+    parity, provenance = result["parity"], result["provenance"]
+    yield "parity", parity["verdict"], parity["detail"]
+    codes = sorted({s["code"] for s in provenance["signals"]})
+    detail = ", ".join(codes)
+    if "PROV_OUTPUT_MISMATCH" in codes:
+        detail += " (live replay)"
+    yield "provenance", provenance["verdict"], detail or provenance["verdict"]

@@ -24,6 +24,7 @@ from pathlib import Path
 assert not Path("stage3").exists()
 assert not Path("stage4/track_a_result.json").exists()
 if len(sys.argv) == 1:
+    assert Path("input/data.sqlite").read_bytes().startswith(b"SQLite")
     assert "HARNESS_FIXTURES" not in os.environ
     Path(os.environ["HARNESS_LIVE_OUT"]).write_text('{"answer":1}')
     sys.exit()
@@ -38,6 +39,7 @@ Path('scratch-marker').touch()
 R = """
 args <- commandArgs(trailingOnly=TRUE)
 if (!length(args)) {
+    stopifnot(length(readBin("input/data.sqlite", "raw", n=1)) == 1)
     writeLines('{"answer":1}', Sys.getenv("HARNESS_LIVE_OUT"))
     quit()
 }
@@ -48,7 +50,7 @@ writeLines('[{"id":"edge","answer":1}]', file.path(args[4], "b.json"))
 """
 
 
-class Harness(unittest.TestCase):
+class SyntheticRun:
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -85,10 +87,11 @@ class Harness(unittest.TestCase):
 
     def close(self, stage):
         self.gate(stage)
+        actor = lock_mode.SIM_LOCK if lock_mode.mode(self.root) == "SIMULATED" else "stakeholder"
         if stage == 5:
-            self.assertIn("sign-off", self.cli("lock", 5, "--by", "stakeholder", "--approval", "Approved", code=2))
+            self.assertIn("sign-off", self.cli("lock", 5, "--by", actor, "--approval", "Approved", code=2))
             self.cli("signoff", "--file", self.put(self.home / "reply", "signed off"))
-        self.cli("lock", stage, "--by", "stakeholder" if stage in (1, 2, 5) else "parent", "--approval", "Approved")
+        self.cli("lock", stage, "--by", actor if stage in (1, 2, 5) else "parent", "--approval", "Approved")
 
     def advisor(self, note):
         # A verbatim copy of the input is a brief citation, not an executive instruction.
@@ -130,8 +133,10 @@ class Harness(unittest.TestCase):
                      "--model", "fake", "--effort", "high", "--", self.home / tool, body)
         return self.put(f"stage{stage}/stage{stage}_{tool}_{label}{suffix}.md", body)
 
-    def tracks(self, python=PYTHON, r=R, manifest=True):
+    def tracks(self, python=PYTHON, r=R, manifest=True, tolerance=False):
         subjects = self.design()
+        if tolerance:
+            subjects[0].write_text(subjects[0].read_text() + "\nTOLERANCE answer 0.01 rounding")
         self.review(subjects)
         self.close(3)
         self.put("stage4/track_a.sql", "SELECT 1")
@@ -154,6 +159,18 @@ class Harness(unittest.TestCase):
                 "track_a": {"cmd": ["python3", "stage4/run_track_a.py"], "results": "a.json"},
                 "track_b": {"cmd": ["Rscript", "stage4/track_b.R"], "results": "b.json"}})
 
+    @contextlib.contextmanager
+    def fork_run(self):
+        original = self.root
+        with tempfile.TemporaryDirectory(dir=self.home) as tmp:
+            self.root = shutil.copytree(original, Path(tmp) / "branch")
+            try:
+                yield
+            finally:
+                self.root = original
+
+
+class Harness(SyntheticRun, unittest.TestCase):
     def test_missing_mode_is_real_and_truthy_strings_are_invalid(self):
         self.assertEqual(lock_mode.mode(self.home), "REAL")
         self.put(self.home / "run_start.json", {})
@@ -216,9 +233,31 @@ class Harness(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "symlink"):
             list(evidence.files(directory))
 
+    def test_simulation_end_to_end(self):
+        self.root = self.home / "simulation"
+        self.cli("init", "--simulation", "--brief", self.note, "--db", self.home / "db", "--case-id", "sim")
+        self.put("stage1/stage1_decision.md", "Consider waiting.")
+        self.test_end_to_end()
+        self.assertEqual(read(self.root / "stage5/lock.json")["mode"], "SIMULATED")
+
+    def test_declared_tolerance(self):
+        self.tracks(r=R.replace('answer":1', 'answer":1.005'), tolerance=True)
+        self.put("stage4/track_b_result.json", {"answer": 1.005})
+        self.close(4)
+
+    def test_symlinked_gate_directories(self):
+        for name in ("provenance", "reviews", "feasibility"):
+            path = self.root / "gates" / name
+            path.symlink_to(self.home)
+            self.assertIn("symlink", self.cli("status", code=2))
+            path.unlink()
+
     def test_end_to_end(self):
         self.tracks()
         self.close(4)
+        stage4 = read(self.root / "gates/stage4_gate.json")["stage4"]
+        for key in ("parity", "provenance"):
+            self.assertEqual(stage4[key]["verdict"], "PASS")
         self.assertFalse((self.root / "scratch-marker").exists())
         subjects = [self.put("stage5/stage5_conclusion.md", "Wait."),
                     self.put("stage5/stage5_submission.json", {"decision": "wait"})]
@@ -301,16 +340,6 @@ class Harness(unittest.TestCase):
                 data["objects"][0][key] = 10
                 self.put("stage2/stage2_profile.json", data)
                 self.assertIn("differs from schema", str(self.gate(2, 1)))
-
-    @contextlib.contextmanager
-    def fork_run(self):
-        original = self.root
-        with tempfile.TemporaryDirectory(dir=self.home) as tmp:
-            self.root = shutil.copytree(original, Path(tmp) / "branch")
-            try:
-                yield
-            finally:
-                self.root = original
 
     def test_disclosure(self):
         self.framing()

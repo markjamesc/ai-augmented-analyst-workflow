@@ -12,10 +12,10 @@ import time
 from pathlib import Path
 
 from gates import executive_brief, lock_mode
-from gates.common import sha256_bytes, sha256_file
+from gates.common import ToolError, sha256_bytes, sha256_file
 from . import catalog, evidence
 from .checks import record_stage2_no_surprise_skip
-from .files import (capture_metadata, complexity_mode, latest, next_path, read, require,
+from .files import (capture_metadata, complexity_mode, latest, next_path, read, require, runner_files,
                     save, stamp, timing, validate_command, workflow)
 
 
@@ -40,7 +40,7 @@ def init(root, args):
         dest.chmod(0o444)
         hashes[name] = sha256_file(dest)
     now = time.time_ns()
-    start = save(root / "run_start.json", dict(**report, simulation_mode=args.simulation, complexity_mode=mode,
+    start = save(root / "run_start.json", dict(**report, runner_files=runner_files(), simulation_mode=args.simulation, complexity_mode=mode,
                                               inputs=hashes, case_id=args.case_id, started_at=stamp(now),
                                               started_at_epoch_ns=now))
     timing(root, "start_sha256 " + sha256_file(start))
@@ -107,6 +107,8 @@ def status(root):
                 missing.append(pattern)
     try:
         evidence.validate_run(root, 6)
+    except ToolError:
+        raise
     except Exception as exc:
         missing.append(str(exc))
     captures = []
@@ -193,7 +195,7 @@ def dispatch(root, a, cmd):
         rec = evidence.verify(root, latest(root / "gates", f"stage{a.stage}_gate.json"))
         require(a.attempt is None or rec["attempt_id"] == a.attempt, "wrong latest attempt")
         print(rec["verdict"], rec["attempt_id"], rec["mode"])
-        return int(rec["verdict"] != "PASS")
+        return {"PASS": 0, "FAIL": 1, "TOOL_ERROR": 2}[rec["verdict"]]
     elif a.action == "signoff":
         print(evidence.signoff(root, a.file.read_text()))
     elif a.action == "lock":
@@ -214,6 +216,7 @@ def main(argv=None):
             return 0
         require(root.is_dir(), "missing run directory")
         for name in ("input", "logs", "logs/reviews", "logs/stakeholder", "gates", "gates/attempts",
+                     "gates/provenance", "gates/reviews", "gates/feasibility",
                      *(f"stage{i}" for i in range(1, 6))):
             require(not (root / name).is_symlink(), f"symlink in run: {name}")
         event = getattr(a, "event", a.action + (f"_{a.stage}" if hasattr(a, "stage") else ""))
@@ -227,6 +230,9 @@ def main(argv=None):
                     timing(root, event)
         finally:
             os.close(handle)
+    except ToolError as exc:
+        print("TOOL_ERROR", exc, file=sys.stderr)
+        return 2
     except (OSError, ValueError, TypeError, KeyError, AttributeError, sqlite3.Error, subprocess.SubprocessError) as exc:
         print(str(exc), file=sys.stderr)
         return 2

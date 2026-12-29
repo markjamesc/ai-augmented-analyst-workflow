@@ -3,12 +3,14 @@ import math
 import os
 import re
 import shutil
-import subprocess
 import tempfile
 from pathlib import Path
 
-from gates.common import sha256_file
-from .files import base, capture_files, complexity_mode, files, latest, newest, read, require, save, versions
+from gates import lock_mode, provenance as prov
+from gates.common import ToolError, sha256_file
+from . import isolation
+from .execution import invoke, runtime_identity, store
+from .files import base, capture_files, complexity_mode, files, latest, newest, read, ref, require, versions
 
 
 def records(data, field):
@@ -146,81 +148,125 @@ def fixture_inputs(fixtures, truth):
     return {"fixtures": [{"id": key} for key in truth]}
 
 
-def invoke(root, cmd, track, result, sources, fixtures=None):
+def track_timeout(start):
     message = "HARNESS_TRACK_TIMEOUT must be a positive finite number of seconds up to 86400"
-    mode = complexity_mode(read(root / "run_start.json").get("complexity_mode", "standard"))
+    mode = complexity_mode(start.get("complexity_mode", "standard"))
     try:
         timeout = float(os.environ.get("HARNESS_TRACK_TIMEOUT", "300" if mode == "complex" else "120"))
     except ValueError as exc:
         raise ValueError(message) from exc
     require(math.isfinite(timeout) and 0 < timeout <= 86400, message)
-
-    with tempfile.TemporaryDirectory() as tmp:
-        scratch = Path(tmp) / "run"
-        shutil.copytree(root / "input", scratch / "input")
-        for source in sources:
-            target = scratch / source.relative_to(root)
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(source, target)
-        env = dict(os.environ, PWD=str(scratch))
-        for key in ("HARNESS_COMPLEXITY_MODE", "HARNESS_TRACK_TIMEOUT",
-                    "HARNESS_FIXTURES", "HARNESS_FIXTURE_OUT", "HARNESS_LIVE_OUT"):
-            env.pop(key, None)
-        if fixtures is None:
-            output = scratch / "stage4" / f"{track}_result.json"
-            env["HARNESS_LIVE_OUT"] = str(output)
-        else:
-            out = Path(tmp) / "out"
-            out.mkdir()
-            output = out / result
-            source = save(Path(tmp) / "fixtures.json", fixtures)
-            cmd = cmd + ["--fixtures", str(source), "--fixture-out", str(out)]
-            env.update(HARNESS_FIXTURES=str(source), HARNESS_FIXTURE_OUT=str(out))
-        try:
-            proc = subprocess.run(cmd, cwd=scratch, capture_output=True, timeout=timeout, env=env)
-        except subprocess.TimeoutExpired as exc:
-            raise ValueError(f"{track} timed out after {timeout} seconds") from exc
-        require(proc.returncode == 0, f"{track} exited {proc.returncode}: {proc.stderr[-500:]!r}")
-        require(output.is_file() and not output.is_symlink(), f"{track} did not write {output.name}")
-        return read(output)
+    return timeout
 
 
-def run_tracks(root):
+def run_tracks(root, aid, replay=False):
+    start = read(root / "run_start.json")
+    timeout = track_timeout(start)
     directory = root / "stage4"
-    specs = read(latest(directory, "runners.json"))
+    runners = latest(directory, "runners.json")
+    specs = read(runners)
     provenance(root)
     fixtures = latest(root / "stage3", "fixtures.json", "stage3_fixtures_expected.json")
     truth = expected(fixtures)
     packet = fixture_inputs(fixtures, truth)
-    design = latest(root / "stage3", "stage3_design.md").read_text()
+    rule = latest(root / "stage3", "stage3_design.md")
+    design = rule.read_text()
     tolerances = {}
     for key, number in re.findall(r"^TOLERANCE +(\w+) +([0-9.eE+-]+) +\S.*$", design, re.M):
         tolerances[key] = float(number)
         require(math.isfinite(tolerances[key]) and tolerances[key] >= 0, "invalid tolerance")
-
-    def snapshot():
-        return {str(p): sha256_file(p) for p in files(root)}
-
-    commands = {track: command(root, specs[track], design, track) for track in ("track_a", "track_b")}
+    commands = {t: command(root, specs[t], design, t) for t in prov.TRACKS}
     sources = runner_sources(root, design, commands)
     require(any(p.suffix.lower() == ".sql" and p.stat().st_size for p in sources), "missing Track A SQL")
-    saved = {track: live(directory, track) for track in ("track_a", "track_b")}
-    compare(saved["track_a"], saved["track_b"], tolerances, "live parity")
-    before = snapshot()
-    outputs = {}
-    failures = []
+    reviewed_hashes = {str(p.relative_to(root)): sha256_file(p) for p in sorted(sources)}
+    identities = versions(root / "gates/reviews/stage4.json")
+    if identities:
+        subjects = {item["path"]: item["sha256"] for item in read(identities[-1])["subjects"]}
+        require(reviewed_hashes.keys() <= subjects.keys(), "PROV_SOURCE_MISMATCH: missing review subject")
+        reviewed_hashes = {p: subjects[p] for p in reviewed_hashes}
+    saved = {t: live(directory, t) for t in prov.TRACKS}
+    lock = ref(root, latest(root / "stage3", "lock.json"))
+    tools = isolation.canary(root)
+    parent = root / "gates/provenance"
+    errors, signals, refs = [], [], []
+    failed_provenance = False
+    outputs = {mode: {} for mode in prov.MODES}
+
+    def parity(left, right, label):
+        try:
+            compare(left, right, tolerances, label)
+        except ValueError as exc:
+            errors.append(str(exc))
+
+    parity(*saved.values(), "live parity")
     try:
-        for track in ("track_a", "track_b"):
-            try:
-                cmd, _ = commands[track]
-                result = specs[track]["results"]
-                outputs[track] = records(invoke(root, cmd, track, result, sources, packet), "output")
-                compare(truth, outputs[track], tolerances, track)
-                compare(saved[track], invoke(root, cmd, track, result, sources), {}, f"{track} live replay")
-            except (ValueError, OSError, KeyError) as exc:
-                failures.append(f"{track}: {exc}")
-    finally:
-        require(snapshot() == before, "fixture execution changed the original run")
-    require(not failures, " / ".join(failures))
-    compare(outputs["track_a"], outputs["track_b"], tolerances, "fixture parity")
-    return f"{len(truth)} fixtures per track and live parity passed. Check independent Track B exports in logs."
+        with tempfile.TemporaryDirectory(dir=None if replay else root / "gates") as tmp:
+            bundle = Path(tmp) / aid
+            bundle.mkdir()
+            for track, (cmd, entry) in commands.items():
+                other = "track_b" if track == "track_a" else "track_a"
+                own = {p: h for p, h in reviewed_hashes.items()
+                       if other not in p and root / p != commands[other][1]
+                       and (track in p or root / p == entry or track == "track_a" and p.endswith(".sql"))}
+                require(str(entry.relative_to(root)) in own, "cross-track entry point")
+                runtime, env = runtime_identity(root, cmd, tools)
+                snap = start["inputs"]["data.sqlite"]
+                m = dict(schema=prov.SCHEMA, emitted_by="gates.harness.execution", case_id=start["case_id"],
+                         workflow_version=start["workflow_version"], workflow_commit=start["workflow_commit"],
+                         mode=lock_mode.mode(root), execution_id=aid, track=track, stage3_lock=lock,
+                         rule_sha256=sha256_file(rule), runners=ref(root, runners), command=cmd,
+                         parameters=dict(tolerances=tolerances, fixture_result=specs[track]["results"]),
+                         entry=ref(root, entry), tools=tools, **runtime,
+                         snapshot=dict(path="input/data.sqlite", expected_sha256=snap, read_only=True),
+                         sources=[dict(path=p, reviewed_sha256=h, staged_sha256=h, after_sha256=h)
+                                  for p, h in own.items()], invocations={})
+                for mode in prov.MODES:
+                    value, error = invoke(root, bundle, m, mode, sources, packet, specs[track]["results"],
+                                          timeout, env)
+                    if error:
+                        errors.append(error)
+                    if mode == "fixture":
+                        try:
+                            value = records(value, "output")
+                            parity(truth, value, track)
+                        except (ValueError, KeyError, AttributeError, TypeError) as exc:
+                            errors.append(str(exc))
+                    else:
+                        try:
+                            compare(saved[track], value, {}, f"{track} live replay")
+                        except ValueError:
+                            m["invocations"][mode]["matches"] = False
+                    outputs[mode][track] = value
+                m["end_lock"] = ref(root, latest(root / "stage3", "lock.json"))
+                expected_ids = dict(execution_id=aid, mode=lock_mode.mode(root), workflow_version=start["workflow_version"],
+                                    stage3_lock=lock, sources=own, snapshot_sha256=snap,
+                                    outputs={k: v["output"]["sha256"] for k, v in m["invocations"].items()})
+                if replay:
+                    old = prov.load(parent / aid / f"{track}.json")
+                    expected_ids.update(stage3_lock=old["stage3_lock"],
+                                        sources={s["path"]: s["reviewed_sha256"] for s in old["sources"]},
+                                        outputs={k: v["output"]["sha256"] for k, v in old["invocations"].items()})
+                m["signals"] = prov.evaluate(m, expected_ids)
+                m["verdict"] = "FAIL" if m["signals"] or any(
+                    v["timed_out"] for v in m["invocations"].values()) else "PASS"
+                signals.extend(m["signals"])
+                failed_provenance |= m["verdict"] != "PASS"
+                if replay:
+                    require(prov.stable(old) == prov.stable(m), f"execution replay mismatch {m['signals']}")
+                    refs.append(ref(root, parent / aid / f"{track}.json"))
+                else:
+                    prov.validate(m)
+                    refs.append(store(bundle, track + ".json", m))
+            if not replay:
+                parent.mkdir(exist_ok=True)
+                require(not (parent / aid).exists(), "execution id already used")
+                bundle.rename(parent / aid)
+    except OSError as exc:
+        raise ToolError(f"execution evidence unavailable: {exc}") from exc
+    for mode, pair in outputs.items():
+        parity(*pair.values(), f"fresh {mode} parity")
+    detail = " / ".join(errors) or f"{len(truth)} fixtures per track and live parity passed. Check independent Track B exports in logs."
+    return dict(parity=dict(verdict="FAIL" if errors else "PASS", detail=detail),
+                provenance=dict(verdict="FAIL" if failed_provenance else "PASS",
+                                signals=sorted(signals, key=lambda s: (s["code"], s["track"], s["subject"])),
+                                manifests=refs))

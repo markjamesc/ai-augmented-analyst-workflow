@@ -8,6 +8,7 @@ from datetime import datetime
 from glob import escape
 from pathlib import Path
 
+from gates.version import WORKFLOW_VERSION, SCHEMA_VERSIONS, CAPABILITIES
 from gates.common import load_json_strict, sha256_file, write_once
 
 REPO = Path(__file__).resolve().parents[2]
@@ -50,7 +51,8 @@ def workflow():
     check = subprocess.run(["python3", "-B", "-m", "gates.version_check"], cwd=REPO,
                            capture_output=True, text=True)
     passed = check.returncode == 0 and check.stdout.startswith("Combined workflow PASS\n")
-    return dict(workflow_commit=git("rev-parse", "HEAD"), workflow_branch=git("branch", "--show-current"),
+    return dict(workflow_version=WORKFLOW_VERSION, schema_versions=SCHEMA_VERSIONS, capabilities=list(CAPABILITIES),
+                workflow_commit=git("rev-parse", "HEAD"), workflow_branch=git("branch", "--show-current"),
                 version_check="PASS" if passed else "FAIL",
                 version_output=check.stdout + check.stderr)
 
@@ -61,7 +63,7 @@ def ref(root, path):
 
 def runner_files():
     paths = list(Path(__file__).parent.glob("*.py"))
-    paths.extend(REPO / "gates" / name for name in ("attempt.py", "common.py", "version_check.py", "stage1_advisor.py", "lock_mode.py", "stakeholder.py"))
+    paths.extend(REPO / "gates" / name for name in ("version.py", "provenance.py", "producer_trace.py", "attempt.py", "common.py", "version_check.py", "stage1_advisor.py", "lock_mode.py", "stakeholder.py"))
     return [ref(REPO, p) for p in sorted(paths)]
 
 

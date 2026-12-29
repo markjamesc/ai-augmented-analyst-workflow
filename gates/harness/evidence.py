@@ -5,9 +5,11 @@ from pathlib import Path
 
 from gates import lock_mode, stakeholder
 from gates.attempt import attempt_id_problem, attempt_id_shape_problem, new_attempt_id
-from gates.common import sha256_file
+from gates.common import ToolError, sha256_file
+from gates import provenance
+from gates.version import WORKFLOW_VERSION, SCHEMA_VERSIONS
 from . import catalog
-from .checks import approval_prose, catalog_root, stage2_skip, stage_checks
+from .checks import execution_checks, approval_prose, catalog_root, stage2_skip, stage_checks
 from .files import (base, complexity_mode, files, latest, next_path, numbered, read, ref, require, runner_files,
                     save, stamp, version, versions, workflow)
 
@@ -43,7 +45,42 @@ def structural(root, path):
     return rec
 
 
+def execution_history(root, rec):
+    result = rec["stage4"]
+    prov = result["provenance"]
+    refs = prov["manifests"]
+    if rec["verdict"] == "PASS":
+        require(result["parity"]["verdict"] == prov["verdict"] == "PASS" and len(refs) == 2,
+                "Stage 4 requires passing parity and provenance")
+    if not refs:
+        return set()
+    aid = rec["attempt_id"]
+    directory = root / "gates/provenance" / aid
+    require(len(refs) == 2 and not directory.is_symlink(), "invalid provenance directory")
+    bound = {i["path"]: i["sha256"] for i in rec["inputs"]}
+    paths = set()
+    for track, item in zip(provenance.TRACKS, refs):
+        path = directory / (track + ".json")
+        require(item == ref(root, path), "invalid manifest binding")
+        m = provenance.load(path)
+        require(m["execution_id"] == aid and m["mode"] == rec["mode"] and m["track"] == track
+                and m["workflow_version"] == rec["workflow_version"] and m["case_id"] == rec["case_id"]
+                and (prov["verdict"] != "PASS" or m["verdict"] == "PASS"), "PROV_LOCK_MISMATCH")
+        paths.add(path)
+        require(bound.get(item["path"]) == item["sha256"], "unbound provenance")
+        for inv in m["invocations"].values():
+            for key, code in (("output", "PROV_OUTPUT_MISMATCH"), ("trace", "PROV_TRACE_INCOMPLETE")):
+                sibling = inv[key]
+                target = root / sibling["path"]
+                require(not target.is_symlink() and target.is_file() and target.stat().st_mode & 0o7777 == 0o444
+                        and bound.get(sibling["path"]) == sibling["sha256"] == sha256_file(target), code)
+                paths.add(target)
+    require(paths == set(directory.iterdir()), "orphaned provenance file")
+    return {directory}
+
+
 def history(root):
+    executions = set()
     seen = set()
     hashes = {}
     for stage in range(1, 6):
@@ -54,13 +91,20 @@ def history(root):
             require(version(p) == i and rec.get("supersedes") == previous, f"broken chain: {p}")
             previous = ref(root, p)
             seen.add(attempt(root, rec["attempt_id"]))
+            if stage == 4:
+                executions.update(execution_history(root, rec))
             for item in rec["inputs"]:
                 name = item["path"]
                 if name not in hashes:
                     target = root / name
                     require(target.resolve().is_relative_to(root), "invalid input path")
                     hashes[name] = sha256_file(target)
-                require(item["sha256"] == hashes[name], f"in-place overwrite: {name}")
+                if item["sha256"] != hashes[name]:
+                    code = ""
+                    if name.startswith("stage4/"):
+                        code = "PROV_OUTPUT_MISMATCH live replay" if "result" in name else "PROV_SOURCE_MISMATCH"
+                    raise ValueError(f"in-place overwrite: {name} {code}")
+    require(executions == set((root / "gates/provenance").glob("*")), "orphaned provenance")
     require(seen == set((root / "gates/attempts").glob("*.json")), "orphaned attempt")
 
 
@@ -75,6 +119,8 @@ def inputs(root, stage):
         if n < 3:
             paths.extend((root / "logs/stakeholder").glob(f"stage{n}*.md"))
         if n == 4:
+            paths.extend(files(root / "gates/provenance"))
+            paths.extend(versions(root / "gates/reviews/stage4.json"))
             paths.extend(p for p in files(root / "logs") if "track_b" in str(p.relative_to(root)).lower())
         if n in (3, 5):
             paths.extend(p for p in files(root / "logs/reviews") if p.name.startswith(f"stage{n}_"))
@@ -84,6 +130,10 @@ def inputs(root, stage):
 def current(root, stage, approval=None):
     path = latest(root / "gates", f"stage{stage}_gate.json")
     rec = structural(root, path)
+    if stage == 4 and rec["verdict"] == "PASS":
+        lock_ref = ref(root, latest(root / "stage3", "lock.json"))
+        for item in rec["stage4"]["provenance"]["manifests"]:
+            require(provenance.load(root / item["path"])["stage3_lock"] == lock_ref, "PROV_LOCK_MISMATCH")
     require(rec["verdict"] == "PASS" and rec["inputs"] == inputs(root, stage),
             f"stage {stage} needs a current PASS")
     require(rec["stage"] == stage and rec["version_check"] == "PASS"
@@ -96,7 +146,13 @@ def current(root, stage, approval=None):
             if lock["receipt"]["attempt_id"] == rec["attempt_id"]:
                 approval = lock["approval"]
     try:
-        stage_checks(root, stage, rec["gate_started_epoch_ns"], approval)
+        result = stage_checks(root, stage, rec["gate_started_epoch_ns"], approval,
+                              aid=rec["attempt_id"], replay=True)
+        if stage == 4:
+            require(result == rec["stage4"] and all(row[1] == "PASS" for row in execution_checks(result)),
+                    "Stage 4 parity or provenance replay failed")
+    except ToolError:
+        raise
     except Exception as exc:
         raise ValueError(f"stage {stage} replay failed: {exc}") from exc
     require(rec["inputs"] == inputs(root, stage), "inputs changed during replay")
@@ -231,6 +287,9 @@ def validate_locks(root):
 
 def integrity(root):
     start = frozen(root / "run_start.json")
+    require(start.get("runner_files") == runner_files(), "run start runner mismatch")
+    require(start.get("workflow_version") == WORKFLOW_VERSION and start.get("schema_versions") == SCHEMA_VERSIONS,
+            "incompatible run evidence version")
     complexity_mode(start.get("complexity_mode", "standard"))
     validate_locks(root)
     with (root / "timings.log").open() as log:
@@ -245,6 +304,8 @@ def integrity(root):
     for p in files(root / "stage1"):
         require(p.stat().st_mtime_ns >= (root / "run_start.json").stat().st_mtime_ns,
                 "Stage 1 predates run start")
+    require(set(files(root / "input")) == {root / "input" / p for p in ("brief.md", "data.sqlite")},
+            "undeclared input file")
     for name in ("brief.md", "data.sqlite"):
         p = root / "input" / name
         require(p.stat().st_mode & 0o777 == 0o444 and start["inputs"][name] == sha256_file(p),
@@ -322,7 +383,25 @@ def gate(root, stage, aid=None):
     check("receipt and input history", lambda: history(root))
     if rec["verdict"] == "PASS":
         check("prior PASS and locks", lambda: prerequisites(root, stage))
-    if stage not in (1, 2, 4) or rec["verdict"] == "PASS":
+    if stage == 4:
+        def execute():
+            result = stage_checks(root, stage, started, aid=aid)
+            rec["stage4"] = result
+            # Preserve the pre-execution snapshot for all existing inputs.
+            directory = root / "gates/provenance" / aid
+            rec["inputs"].extend(dict(**ref(root, p), mtime_ns=p.stat().st_mtime_ns) for p in files(directory))
+            rec["inputs"].sort(key=lambda i: i["path"])
+        if rec["verdict"] == "PASS":
+            check("stage artifacts and controls", execute)
+        if "stage4" not in rec:
+            status = "TOOL_ERROR" if rec["verdict"] == "TOOL_ERROR" else "NOT_RUN"
+            rec["stage4"] = dict(parity=dict(verdict="NOT_RUN", detail="execution unavailable"),
+                                 provenance=dict(verdict=status, signals=[], manifests=[]))
+        for label, status, detail in execution_checks(rec["stage4"]):
+            checks.append(dict(id=f"S4-{len(checks)+1}", check=label, status=status, detail=detail))
+            if status != "PASS" and rec["verdict"] == "PASS":
+                rec["verdict"] = "FAIL"
+    elif stage not in (1, 2) or rec["verdict"] == "PASS":
         check("stage artifacts and controls", lambda: stage_checks(root, stage, started))
     check("unchanged during gate", lambda: require(inputs(root, stage) == rec["inputs"], "inputs changed"))
     now = time.time_ns()
