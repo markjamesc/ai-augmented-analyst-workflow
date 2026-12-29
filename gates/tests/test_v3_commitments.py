@@ -2,6 +2,7 @@
 import json
 import tempfile
 import unittest
+from contextlib import chdir
 from pathlib import Path
 from unittest.mock import patch
 
@@ -185,7 +186,14 @@ class History(SyntheticRun, unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "source"):
                 C.append(self.ledger, rows + [dict(rows[-1], value=value)], run=self.root)
             self.assertEqual(original, self.ledger.read_bytes())
-        C.append(self.ledger, rows, run=self.root)
+        save(self.home / "rows.json", rows)
+        argv = ["commitments", "append", "--run", self.root.name, "--file", "rows.json",
+                "--ledger", self.ledger.name]
+        with chdir(self.home), patch("sys.argv", argv):
+            Path("alias").symlink_to(self.root, target_is_directory=True)
+            with self.assertRaisesRegex(ValueError, "symlink"):
+                C.append(self.ledger, rows, run=Path("alias"))
+            C.main()
         recorded = self.ledger.read_bytes()
         self.assertTrue(recorded.startswith(original))
         self.assertNotIn(b"private result", recorded)

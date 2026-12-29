@@ -249,7 +249,9 @@ def prepare(rows, run, source, day):
 def append(ledger, rows, *, run=None, source=None, day=None):
     from gates import lock_mode
     if run:
-        require(not ledger.resolve().is_relative_to(run.resolve()), "ledger must be outside the run")
+        require(not any(p.is_symlink() for p in (run, *run.parents)), "symlink in run path")
+        run = run.resolve(strict=True)
+        require(not ledger.resolve().is_relative_to(run), "ledger must be outside the run")
         if lock_mode.mode(run) == "SIMULATED":
             require(ledger.resolve() != LEDGER.resolve() and not (ledger.exists() and LEDGER.exists()
                     and ledger.samefile(LEDGER)), "simulation requires a separate --ledger")
