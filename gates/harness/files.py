@@ -142,18 +142,26 @@ def capture_metadata(logs, path, data):
             and path.stat().st_mode & 0o7777 == 0o444)
 
 
+def has_effort(data):
+    return isinstance(data.get("effort"), str) and bool(data["effort"].strip())
+
+
 def capture_evidence(meta, tools):
     """Check the frozen siblings of one version of a captured command."""
-    for suffix in (".json", ".stdout", ".stderr", ".prompt"):
+    for suffix in (".json", ".stdout", ".stderr"):
         path = meta.with_suffix(suffix)
         require(path.is_file() and not path.is_symlink() and path.stat().st_mode & 0o7777 == 0o444,
                 f"missing or writable capture: {path.name}")
     data = read(meta)
     validate_command(data["tool"], data["cmd"])
+    prompt = meta.with_suffix(".prompt")
+    if data["prompt_sha256"] is None:
+        require(not os.path.lexists(prompt), f"unexpected prompt: {prompt.name}")
+    else:
+        require(prompt.is_file() and not prompt.is_symlink() and prompt.stat().st_mode & 0o7777 == 0o444
+                and data["prompt_sha256"] == sha256_file(prompt), f"invalid capture: {prompt.name}")
     stdout = meta.with_suffix(".stdout")
     require(data["tool"] in tools and type(data["exit_code"]) is int
-            and isinstance(data.get("effort"), str) and data["effort"].strip()
-            and data["prompt_sha256"] == sha256_file(meta.with_suffix(".prompt"))
             and data["stdout"] == stdout.name and data["stderr"] == meta.with_suffix(".stderr").name
             and data["stdout_sha256"] == sha256_file(stdout), f"invalid capture: {meta.name}")
     return data, stdout
@@ -162,5 +170,6 @@ def capture_evidence(meta, tools):
 def capture_files(meta, tools):
     data, stdout = capture_evidence(meta, tools)
     require(data["exit_code"] == 0 and stdout.stat().st_size
+            and has_effort(data) and data["prompt_sha256"] is not None
             and isinstance(data.get("model"), str) and data["model"].strip(), f"invalid capture: {meta.name}")
     return data, stdout

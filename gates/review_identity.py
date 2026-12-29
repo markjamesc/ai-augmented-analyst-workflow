@@ -1,24 +1,28 @@
 """Bind local, self-reported identities to immutable review captures."""
 import time
 
-from gates.harness.files import (base, capture_evidence, capture_files, files, next_path, numbered, read,
-                                 ref, require, save, versions)
+from gates.harness.files import (base, capture_evidence, capture_files, files, has_effort, next_path,
+                                 numbered, read, ref, require, save, versions)
+
+
+def valid_label(value):
+    return (isinstance(value, str) and value.strip().casefold() not in
+            {"", "unknown", "none", "n/a", "tbd", "default", "auto"})
 
 
 def label(value):
-    require(isinstance(value, str) and value.strip().casefold() not in
-            {"", "unknown", "none", "n/a", "tbd", "default", "auto"}, "invalid identity label")
+    require(valid_label(value), "invalid identity label")
     return value.strip()
 
 
 def captured(path, tool, *, historical=False, builder_model=None):
     check = capture_evidence if historical else capture_files
     data, output = check(path, (tool,))
-    model = data.get("model")
-    if historical and (model is None or isinstance(model, str) and not model.strip()):
-        model = None
-    else:
-        model = label(model)
+    raw_model = data.get("model")
+    model = raw_model.strip() if isinstance(raw_model, str) else None
+    valid_model = valid_label(model)
+    if not historical:
+        require(valid_model, "invalid identity label")
     if builder_model and model:
         require(model.casefold() != builder_model.casefold(), "same builder and reviewer model")
     cmd = data["cmd"]
@@ -31,8 +35,10 @@ def captured(path, tool, *, historical=False, builder_model=None):
             continue
         if builder_model:
             require(named.strip().casefold() != builder_model.casefold(), "same builder and reviewer model")
-        require(model is None or named == model, "capture model mismatch")
-    return data, output
+        if named != model:
+            require(historical, "capture model mismatch")
+            valid_model = False
+    return data, output, valid_model
 
 
 def subjects(root, stage):
@@ -56,7 +62,7 @@ def build(root, stage, tool, model, session, reviewed_at, builder_capture=None):
     if builder_capture:
         path = root / builder_capture
         require(path.parent == root / "logs" and path.suffix == ".json", "invalid builder capture")
-        data, _ = captured(path, tool)
+        data, _, _ = captured(path, tool)
         require(data["model"] == model, "builder model mismatch")
         builder_ref = ref(root, path)
         paths.extend(path.with_suffix(s) for s in (".json", ".stdout", ".stderr", ".prompt"))
@@ -80,14 +86,18 @@ def build(root, stage, tool, model, session, reviewed_at, builder_capture=None):
             for i, meta in enumerate(captures, 1):
                 require(meta == numbered(family, i), "missing review version")
                 historical = i < len(captures)
-                data, output = captured(meta, reviewer, historical=historical, builder_model=model)
-                paths.extend(meta.with_suffix(s) for s in (".json", ".stdout", ".stderr", ".prompt"))
+                data, output, valid_model = captured(meta, reviewer, historical=historical,
+                                                     builder_model=model)
+                paths.extend((meta, output, meta.with_suffix(".stderr")))
+                if data["prompt_sha256"] is not None:
+                    paths.append(meta.with_suffix(".prompt"))
                 if i == 1:
                     first = data["stdout_sha256"]
                 line = output.read_text(errors="replace" if historical else "strict").strip().splitlines()[0:1]
                 if not historical:
                     require(line in (["VERDICT: PASS"], ["VERDICT: FAIL"]), "missing captured verdict")
-                if data["exit_code"] != 0 or not (data.get("model") or "").strip() or line != ["VERDICT: PASS"]:
+                if (data["exit_code"] != 0 or not valid_model or not has_effort(data)
+                        or data["prompt_sha256"] is None or line != ["VERDICT: PASS"]):
                     record["findings"].append(ref(root, output))
             verdicts.append(line == ["VERDICT: PASS"])
             sid = str(meta.relative_to(root))

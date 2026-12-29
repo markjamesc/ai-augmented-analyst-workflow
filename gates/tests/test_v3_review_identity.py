@@ -86,19 +86,29 @@ class Identity(SyntheticRun, unittest.TestCase):
 
     def test_recover_incomplete_review(self):
         subjects = self.design()
-        for problem in ("crash", "missing model", "malformed verdict"):
+        for problem in ("crash", "missing model", "malformed verdict", "missing both",
+                        "missing effort", "placeholder", "mismatch", "non-string model"):
             with self.subTest(problem=problem), self.fork_run():
                 tool = self.home / "claude"
                 original = tool.read_bytes()
                 if problem == "crash":
                     tool.write_text("#!/bin/sh\nexit 7\n")
-                model = [] if problem == "missing model" else ["--model", "fake"]
+                options = []
+                if problem not in ("missing model", "missing both"):
+                    options.extend(["--model", "default" if problem == "placeholder" else "fake"])
+                if problem not in ("missing effort", "missing both"):
+                    options.extend(["--effort", "high"])
+                command = ["--model=other"] if problem == "mismatch" else []
                 body = "**VERDICT: PASS**" if problem == "malformed verdict" else "VERDICT: PASS"
                 try:
                     self.cli("review", "--stage", 3, "--tool", "claude", "--prompt", self.note,
-                             "--effort", "high", *model, "--", tool, body, code=7 if problem == "crash" else 0)
+                             *options, "--", tool, body, *command, code=7 if problem == "crash" else 0)
                 finally:
                     tool.write_bytes(original)
+                if problem == "non-string model":
+                    meta = self.root / "logs/reviews/stage3_claude.json"
+                    meta.chmod(0o644)
+                    self.put(meta, dict(read(meta), model=42)).chmod(0o444)
                 self.emit(code=2)
                 self.review(subjects, 2)
                 item = read(self.emit())
@@ -108,6 +118,55 @@ class Identity(SyntheticRun, unittest.TestCase):
                 self.assertEqual(item["resolved_findings"], item["findings"])
                 self.assertEqual(item["verdict"], "PASS")
                 self.cli("gate", 3)
+
+    def test_recover_track_b_without_prompt(self):
+        self.cli("tool-run", "--name", "track_b_codex", "--model", "fake", "--effort", "high",
+                 "--", self.home / "codex", "VERDICT: PASS")
+        self.emit(4, code=2)
+        self.tracks()
+        item = read(self.emit(4))
+        first = ref(self.root, self.root / "logs/track_b_codex.stdout")
+        self.assertEqual(item["first_response_sha256"], first["sha256"])
+        self.assertEqual(item["resolved_findings"], [first])
+        self.assertEqual(item["review_capture_ref"]["path"], "logs/track_b_codex_v2.json")
+        self.cli("gate", 4)
+
+    def test_earlier_capture_integrity(self):
+        subjects = self.design()
+        self.review(subjects)
+        self.review(subjects, 2)
+        for problem in ("stdout", "prompt", "missing", "writable", "symlink", "null hash"):
+            with self.subTest(problem=problem), self.fork_run():
+                meta = self.root / "logs/reviews/stage3_claude.json"
+                prompt = meta.with_suffix(".prompt")
+                if problem in ("stdout", "prompt"):
+                    path = meta.with_suffix("." + problem)
+                    path.chmod(0o644)
+                    self.put(path, "tampered").chmod(0o444)
+                elif problem == "missing":
+                    prompt.unlink()
+                elif problem == "writable":
+                    prompt.chmod(0o644)
+                elif problem == "symlink":
+                    original = prompt.rename(prompt.with_suffix(".original"))
+                    prompt.symlink_to(original)
+                else:
+                    meta.chmod(0o644)
+                    self.put(meta, dict(read(meta), prompt_sha256=None)).chmod(0o444)
+                self.emit(code=2)
+
+    def test_earlier_builder_model_in_command(self):
+        subjects = self.design()
+        for flag in ("-m", "--model", "-m=", "--model="):
+            with self.subTest(flag=flag), self.fork_run():
+                builder = " BUILDER-MODEL "
+                args = [flag + builder] if flag.endswith("=") else [flag, builder]
+                self.cli("review", "--stage", 3, "--tool", "claude", "--prompt", self.note,
+                         "--model", "fake", "--effort", "high", "--", self.home / "claude",
+                         "VERDICT: PASS", "--model=other", *args)
+                self.review(subjects, 2)
+                with self.assertRaisesRegex(ValueError, "same builder and reviewer model"):
+                    review_identity.build(self.root, 3, "builder", "builder-model", "session", time.time_ns())
 
     def test_latest_failure_overrides_pass(self):
         subjects = self.design()
