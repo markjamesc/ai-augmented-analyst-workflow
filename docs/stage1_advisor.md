@@ -1,4 +1,4 @@
-# V2 Stage 1 advisor procedure
+# V3 Stage 1 advisor procedure
 
 Help the executive make a better decision with as little work as possible. The Designer acts as advisor and recommends how to frame the decision, never which action to take.
 
@@ -10,13 +10,13 @@ Give the executive three sentences explaining the recommended approach and why i
 
 - **D1** Exactly one Stakeholder round. The Parent counts rounds. The gate requires an executive reply before the recap. Corrections stay in this round. Restart Stage 1 only for a genuinely new decision.
 - **D2** One recommended frame plus at most one real alternative. Tag every point `[BRIEF]`, `[STAKEHOLDER]`, `[OWNER]` or `[PROPOSED]`. Recommend a frame, never an action.
-- **D3** Suggest a parameter value only with a source beside it. Cite the brief, a past request’s threshold in `requests/index.md` or a named external standard or citation. Without a source, ask for the value. Only the value the Stakeholder accepts or supplies counts.
+- **D3** Suggest a parameter value only with a source beside it. Cite the brief, a locked decision or commitment in the filtered advisor view or a named external standard or citation. Without a source, ask for the value. Only the value the Stakeholder accepts or supplies counts.
 - **D4** Record the proposal in the existing `logs/stakeholder/stage1.md`. Use the [Stage 1 round record](hardened_harness.md#stage-1-round-record) for the format and the rules on action advice.
 
 ## From request to lock
 
-1. **Listen.** The Stakeholder asks in plain words. There is no form. Answer an off-the-cuff factual question directly using only `requests/index.md` and the data dictionary, never raw data. If those sources cannot answer it, say so. Only a decision starts the five-stage run.
-2. **Draft the brief.** Use the request, the data dictionary (field names and meanings only, never values) and [the request index](../requests/index.md). For past work, read only the index. Never open run folders.
+1. **Listen.** The Stakeholder asks in plain words. There is no form. The Parent answers factual questions about past results from the full owner index and keeps those answers outside the Designer’s packet. Only a decision starts the five-stage run.
+2. **Draft the brief.** Use the request and the data dictionary (field names and meanings only). Historical values belong only in cited proposals unless the Stakeholder’s own request contains them. For past work use only the [filtered advisor view](hardened_harness.md#optional-commitment-ledger). Never open past run folders.
 3. **Check privately.** Identify the goal, levers the Stakeholder controls, hard limits, recent changes or suspected causes, available data by name only, and the decision deadline. Ask one or two short questions only if essentials are missing. Clarifications before the proposal count as part of the same round.
 4. **Show the choice.** Explain why the recommended question matters and what a different frame would change. Compare acting, keeping current practice and waiting. Say what evidence would end the wait. Tag each point in the audit log. Use plain `[PROPOSED]` for nonnumeric ideas and a sourced tag for each suggested value.
 5. **Record the reply.** Preserve the executive’s words on one or more `[STAKEHOLDER]` or `Choice A:` lines. The executive can choose, correct or replace the frame in everyday language. In project mode capture the actual messages in `captures/stage1_chat/` as well.
@@ -24,6 +24,10 @@ Give the executive three sentences explaining the recommended approach and why i
 7. **Confirm or revise.** If the executive changes anything or adds a condition, record that reply and post all four lines again. Update the decision and obtain fresh confirmation. Only the latest recap binds. Capture the unconditional lock separately, strictly after the recap and every cited message. Bind the lock to the current decision hash.
 
 ## Round record
+
+Raise at most three relevant historical conflicts across both frames in the same confirm-or-correct round. Cite source and date in ordinary words. “Your December 22 LAFD decision set a 15% missing-data limit. Keep it here?” The Stakeholder can accept, reject or override each proposal. Rejection here leaves the original hold active. A past value becomes a `PARAM` only when the latest recap includes it and the Stakeholder confirms that recap.
+
+For a commitment, record a point such as `Frame A [PROPOSED from LEDGER: v2-lafd-response-metrics 2026-12-22] Consider a 15% missing-data limit.` Use the exact ID and source date from the frozen view. Repeating an ID counts once. For INDEX use the full case folder name to keep the live lookup unambiguous as rows accumulate.
 
 Use one line per point and exactly one `Recommend` line naming an offered uppercase letter. For example, suppose the brief sets a 9% limit.
 
@@ -40,7 +44,7 @@ Confirm to lock: Does this match what you want to lock?
 
 The last four lines are the exact template. Keep their labels, order and question. State the chosen frame in plain English. An offered letter must match the offer. For a replacement use `Owner-corrected — …`, `Custom — …` or the corrected statement itself. List active thresholds, amounts and deadlines on the Numbers line, separated by semicolons. Numbers in the frame also bind the decision. List each excluded place, group or category separately on the Exclusions line, for example `UK; Tier 2; accounts under 50 seats`. A comma list also works when there are no semicolons. Use `None` for each empty list. Markdown emphasis, headings, quotes and bullets are optional. Keep superseded values in the negotiation.
 
-Keep factual tags separate from suggestions. Every proposed number needs one of `[PROPOSED from BRIEF]`, `[PROPOSED from INDEX: <case>]` or `[PROPOSED from SOURCE: <citation>]`. The gate checks brief values and the unique matching index row. Review external sources manually. Never invent a value. Ask the executive if there is no source.
+Keep factual tags separate from suggestions. Every proposed number needs one of `[PROPOSED from BRIEF]`, `[PROPOSED from INDEX: <case>]`, `[PROPOSED from LEDGER: <commitment_id> <source_date>]` or `[PROPOSED from SOURCE: <citation>]`. The gate checks brief values and the cited commitment or the locked decision cell of the unique matching index row. Review external sources manually. Never invent a value. Ask the executive if there is no source.
 
 In the harness, save the agreed text in `stage1/stage1_decision.md` or `stage1/stage1_framing.md`. For the example, write “Review expansion under an 8% limit. Exclude Canada.” Add `PARAM limit 8%` on its own line for the supplied value. A declaration cannot authorize a discarded offer. See [harness disclosure checks](hardened_harness.md#stage-2-catalog-and-disclosure-checks).
 

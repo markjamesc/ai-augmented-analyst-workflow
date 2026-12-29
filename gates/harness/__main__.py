@@ -11,7 +11,7 @@ import sys
 import time
 from pathlib import Path
 
-from gates import sensitivity, fragility, holds, executive_brief, lock_mode, feasibility, review_identity
+from gates import commitments, sensitivity, fragility, holds, executive_brief, lock_mode, feasibility, review_identity
 from gates.common import ToolError, sha256_bytes, sha256_file
 from . import catalog, evidence
 from .checks import record_stage2_no_surprise_skip
@@ -134,11 +134,14 @@ def status(root):
 def parser():
     cli = argparse.ArgumentParser(prog="python3 -m gates.harness")
     commands = cli.add_subparsers(dest="action", required=True)
-    for name in ("sensitivity", "fragility", "holds", "register-holds", "identity", "feasibility", "exec-brief", "signoff-brief", "stage2-skip",
+    for name in ("commitments", "sensitivity", "fragility", "holds", "register-holds", "identity", "feasibility", "exec-brief", "signoff-brief", "stage2-skip",
                  "init", "signoff", "catalog", "gate", "verify", "lock", "stakeholder", "review", "tool-run", "timing", "status"):
         p = commands.add_parser(name)
         p.add_argument("root", type=Path)
-        if name == "holds":
+        if name == "commitments":
+            p.add_argument("--domain", required=True)
+            p.add_argument("--ledger", type=Path, default=commitments.LEDGER)
+        if name in ("holds", "commitments"):
             p.add_argument("--new", action="store_true")
         if name == "identity":
             p.add_argument("--stage", required=True, type=int, choices=range(1, 6))
@@ -187,7 +190,9 @@ def dispatch(root, a, cmd):
         start = read(root / "run_start.json")
         if str(start.get("workflow_version", "")).lower().startswith("v2") or "workflow_version" not in start:
             raise ValueError(f"legacy run requires recorded workflow_commit {start.get('workflow_commit')}")
-    if a.action == "sensitivity":
+    if a.action == "commitments":
+        print(commitments.freeze(root, a.domain, a.ledger, a.new))
+    elif a.action == "sensitivity":
         data = sensitivity.report(root)
         print(fragility.write_current(root / "stage3/sensitivity.json", data))
         require(not data["unexpected_transitions"], "SENS_UNEXPECTED_TRANSITION")
@@ -260,7 +265,7 @@ def main(argv=None):
             return 0
         require(root.is_dir(), "missing run directory")
         for name in ("input", "logs", "logs/reviews", "logs/stakeholder", "gates", "gates/attempts",
-                     "gates/provenance", "gates/holds", "gates/reviews", "gates/feasibility",
+                     "gates/provenance", "gates/holds", "gates/commitments", "gates/reviews", "gates/feasibility",
                      *(f"stage{i}" for i in range(1, 6))):
             require(not (root / name).is_symlink(), f"symlink in run: {name}")
         event = getattr(a, "event", a.action + (f"_{a.stage}" if hasattr(a, "stage") else ""))
@@ -270,7 +275,7 @@ def main(argv=None):
             try:
                 return dispatch(root, a, argv[split+1:])
             finally:
-                if a.action not in ("verify", "status", "sensitivity", "exec-brief", "signoff-brief"):
+                if a.action not in ("commitments", "verify", "status", "sensitivity", "exec-brief", "signoff-brief"):
                     timing(root, event)
         finally:
             os.close(handle)

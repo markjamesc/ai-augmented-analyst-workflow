@@ -4,6 +4,7 @@ Keep the original evidence. Append numbered versions and repeat every dependent 
 
 | Change | Resume work |
 | --- | --- |
+| Live commitment ledger changes or a review date passes | Continue with the frozen view. A deliberate refresh with `--new` requires a new Stage 1 gate, lock and dependent checks. |
 | Objective, options or Stakeholder threshold | Obtain a fresh Stage 1 lock and repeat all later stages. |
 | Meaning of a term or framing | Return to Stage 2 for approval, rerun feasibility and repeat dependent stages. |
 | Schema only, with meanings unchanged | Repeat feasibility and replace affected downstream evidence. |
@@ -25,7 +26,7 @@ For an incomplete field whose meaning still holds, record the Stakeholder's expl
 
 ## Historical holds
 
-The three restrictions in [legacy_holds.json](../requests/legacy_holds.json) remain active until authorized review. Each source digest covers its original index row without the newline. Run `python3 -m gates.legacy_holds` to check them. Keep V2 evidence marked `unverified_v2` and reference any new verified run separately.
+The [optional ledger](hardened_harness.md#optional-commitment-ledger) assigns the original cases to `building_inspection`, `policing` and `emergency_response` respectively. Missing labels keep a hold visible in every domain. Overdue and undated holds remain active. The three restrictions in [legacy_holds.json](../requests/legacy_holds.json) remain active until authorized review. Each source digest covers its original index row without the newline. Run `python3 -m gates.legacy_holds` to check them. Keep V2 evidence marked `unverified_v2` and reference any new verified run separately.
 
 ## Corrections to ranges and holds
 

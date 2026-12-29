@@ -4,7 +4,7 @@ Use this adapter for the five-stage case layout. It keeps the roles, grounding j
 
 Run from the workflow checkout on Linux with Python 3.10+, Rscript, bubblewrap and strace. Use one run directory per case. The Gate Runner runs checks and never locks. Keep the database with the Database Connector and share only authorized packets.
 
-Use the [Stage 1 advisor procedure](stage1_advisor.md) to draft the brief before init. The Stakeholder asks in plain words. For a decision, the Lead Designer drafts the brief from the request, dictionary (names and meanings only) and `requests/index.md`. Answer a simple factual question directly without starting a run.
+Use the [Stage 1 advisor procedure](stage1_advisor.md) to draft the brief before init. The Stakeholder asks in plain words. For a decision, the Lead Designer drafts the brief from the request and dictionary (names and meanings only). The Parent handles simple factual questions without starting a run. Use the [filtered view](#optional-commitment-ledger) for historical proposals only.
 
 ```sh
 export PATH="/path/to/R/bin:$PATH"
@@ -63,7 +63,7 @@ harness lock "$test_run" 1 --by SIMULATED_STAKEHOLDER_LOCK --approval "I lock th
 
 ## Stage 1 round record
 
-Follow the [advisor procedure](stage1_advisor.md#round-record) in `logs/stakeholder/stage1.md`. Offer one recommended frame and at most one alternative. Use a sourced `[PROPOSED from BRIEF]`, `[PROPOSED from INDEX: <case>]` or `[PROPOSED from SOURCE: <citation>]` tag for each suggested number. Record the executive’s own words after `[STAKEHOLDER]` or `Choice A:`. Then post these four contiguous lines.
+Follow the [advisor procedure](stage1_advisor.md#round-record) in `logs/stakeholder/stage1.md`. Offer one recommended frame and at most one alternative. Use a sourced `[PROPOSED from BRIEF]`, `[PROPOSED from INDEX: <case>]`, `[PROPOSED from LEDGER: <id> <date>]` or `[PROPOSED from SOURCE: <citation>]` tag for each suggested number. Record the executive’s own words after `[STAKEHOLDER]` or `Choice A:`. Then post these four contiguous lines.
 
 ```text
 Frame: A — Review expansion.
@@ -253,3 +253,40 @@ Run `harness holds "$run"` before critique to surface warnings. After sign-off a
 | Other PUB errors | Correct the external PDF or extraction tool and check again. Leave the lock intact. |
 
 A numeric unit and value removed since the last declared Stage 3 lock requires a newer Stage 1 lock. Added sourced values and operator changes appear for review. This comparison cannot detect swapping thresholds between inputs of the same unit. An unassessable rule cannot independently establish the correct action.
+
+## Optional commitment ledger
+
+The Parent selects an exact lowercase domain. Before init, the Gate Runner may preview the view. After init, freeze the view used for LEDGER proposals and give only that view to the Designer. Omit the freeze and LEDGER citations to work without the ledger. The owner keeps the full five-column index. Without a domain, the preview also includes locked decisions by case and date. Select relevant entries before sharing.
+
+```sh
+python3 -m gates.commitments view --domain emergency_response
+python3 -m gates.harness commitments "$run" --domain emergency_response
+# Project layout instead of the harness
+python3 -m gates.commitments view --domain emergency_response --out artifacts/stage1/commitments_view.json
+```
+
+The harness returns the existing read-only `gates/commitments/stage1.json` on repeat. Gates bind the saved versions and replay the latest view as of its recorded day. INDEX citations still look up a unique locked decision live. Use the full case folder name. In the [existing round](stage1_advisor.md#round-record) raise at most three conflicts with source and date. Check meaning and units manually. Omit past outcomes from the entire packet.
+
+After Stage 5 lock and hold registration, the Parent may record selected items. Supply a JSON array like the following, using actual locked values and registered IDs.
+
+```json
+[
+  {"commitment_id":"limit-a","kind":"threshold","domain":"emergency_response","scope":"missing_core_fields","operator":">","value":15,"unit":"percent","expiry":null},
+  {"domain":"emergency_response","hold_id":"hold-example"}
+]
+```
+
+```sh
+python3 -m gates.commitments append --run "$run" --file rows.json
+python3 -m gates.commitments append --source decision.md --date 2026-12-22 --file rows.json
+```
+
+Use a separate `--ledger PATH` for simulations. For a written owner decision or project, cite the source with its date and supply a case_id if needed. Use exact quotes for text commitments and policies. Numeric run values must appear in the locked recap. For a correction give a new ID and `supersedes` naming the active item in the same domain and kind. To close a non-hold early, name its ID in the written decision and submit `{"event":"expired","commitment_id":"limit-a"}` or use `superseded`. Status follows the event sequence. Expiry applies after the stated day. Holds remain active past review dates. Only a superseding registration can retire a verified hold. Original V2 restrictions remain active and unverified.
+
+| Situation | Recovery |
+| --- | --- |
+| Missing or empty ledger | Continue without it. Legacy holds remain available. |
+| Malformed event | Restore the append history or proceed without the ledger. Existing snapshots remain usable. |
+| Missing view or incorrect citation | Freeze before lock, correct the log in a numbered version and confirm the corrected recap within the same round. |
+| Intentional refresh | Use `--new` and repeat the Stage 1 gate, lock and dependent stages. |
+| Post-lock append fails | Correct the batch and retry. Identical events add nothing and the run stays locked. |

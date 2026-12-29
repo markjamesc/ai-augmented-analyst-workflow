@@ -80,7 +80,7 @@ def execution_history(root, rec):
 
 
 def history(root):
-    for name, stages in (("reviews", range(1, 6)), ("feasibility", [2])):
+    for name, stages in (("reviews", range(1, 6)), ("feasibility", [2]), ("commitments", [1])):
         directory = root / "gates" / name
         known = set()
         for n in stages:
@@ -120,6 +120,7 @@ def history(root):
 
 def inputs(root, stage):
     paths = [root / "run_start.json", *files(root / "input")]
+    paths.extend(versions(root / "gates/commitments/stage1.json"))
     for n in range(1, stage + 1):
         directory = root / f"stage{n}"
         paths.extend(p for p in files(directory) if base(p) != directory / "lock.json")

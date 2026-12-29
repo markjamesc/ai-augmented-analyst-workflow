@@ -13,7 +13,7 @@ first-patch or decisive condition. Require design_inputs.stage4_checks and impor
 C: live derivability probes, declared_forward / FORWARD, fallback_taken with
 names_other_branch, and no conditional ban on "MISSING INPUT: none.".
 V2: Stage 1 advisor checks in both layouts and a real-by-default run switch.
-V3: runner identity, execution evidence, independent review and feasibility.
+V3: runner identity, execution evidence, independent review, feasibility and commitment filtering.
 """
 import argparse
 import ast
@@ -89,13 +89,13 @@ def _live_checks(root, failures):
 V3_IDENTITY = {
     "WORKFLOW_VERSION": "v3.0.0-dev",
     "SCHEMA_VERSIONS": {"run_start": 3, "stage_gate": 3, "provenance": 1, "lock": 2, "ranges": 1, "fragility": 1, "holds": 1,
-                       "adversarial": 1, "sensitivity": 1, "publication": 1},
+                       "adversarial": 1, "sensitivity": 1, "publication": 1, "commitments": 1},
     "CAPABILITIES": ("isolated_tracks", "execution_provenance", "independent_parity", "lock_replay", "fragility", "structured_holds",
-                     "adversarial", "sensitivity", "fallback_trace", "publication"),
+                     "adversarial", "sensitivity", "fallback_trace", "publication", "commitment_ledger"),
 }
 V3_MODULES = ("version.py", "provenance.py", "review_identity.py", "feasibility.py",
               "adversarial.py", "adversarial_oracle.py", "sensitivity.py",
-              "fragility.py", "holds.py", "legacy_holds.py", "project_provenance.py")
+              "fragility.py", "holds.py", "legacy_holds.py", "commitments.py", "project_provenance.py")
 
 
 def _v3_static(root, failures):
@@ -265,9 +265,19 @@ def _probe_finish(failures):
 
 def _v3_checks(root, failures):
     _v3_static(root, failures)
-    from gates import legacy_holds
+    from gates import commitments, legacy_holds
     from gates.common import ToolError
     from gates.harness import isolation
+
+    row = dict(commitment_id="probe", kind="policy", domain="test", case_id="example",
+               scope="floor", source_date="2026-01-01", expiry="2026-01-02", provenance_status="owner_statement",
+               value="retain", unit=None, operator=None)
+    hold = dict(row, kind="hold", source_ref={"path": "stage5/conclusion.md"}, scope="private")
+    current = dict(row, commitment_id="current", expiry=None)
+    view = commitments.project([row, current, dict(row, domain="other", expiry=None), hold], "test", "2026-01-03")
+    if ([item["commitment_id"] for item in view["commitments"]] != ["current"]
+            or len(view["holds"]) != 1 or "private" in str(view)):
+        failures.append("invalid commitment projection")
 
     _probe_provenance(failures)
     _probe_finish(failures)

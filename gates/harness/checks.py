@@ -1,9 +1,10 @@
 """Slim stage checks, applied to the latest numbered artifacts."""
 import re
+from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
-from gates import sensitivity, fragility, holds, lock_mode, review_identity, stage1_advisor
+from gates import commitments, sensitivity, fragility, holds, lock_mode, review_identity, stage1_advisor
 from gates.common import sha256_file
 from . import catalog
 from .files import base, capture_files, files, latest, next_path, read, require, save, stamp, versions
@@ -66,10 +67,14 @@ _SMALL_COUNT = re.compile(r"\b(?:one|two|three|four|five|six|seven|eight|nine|te
 _DATA_COUNT = re.compile(r"\b(?:rows?|records?|picks?|duplicates?|nulls?|observations?)\b", re.I)
 
 
-def conversation_line(line, historical):
+def conversation_line(line, historical, dates=()):
     """Only relax the log view. Never hide count tables or database counts."""
     if catalog.STAT.search(line) or _DATA_COUNT.search(line):
         return line
+    for day in dates:
+        cited = date.fromisoformat(day)
+        for form in (day, f"{cited:%B} {cited.day}, {cited.year}"):
+            line = re.sub(r"(?<![\w.])" + re.escape(form) + r"(?![\w%]|[.]\d)", "date", line, flags=re.I)
     if reply := stage1_advisor.REPLY.fullmatch(line):
         historical = historical | stage1_advisor.parameters(reply[1])[1]
         # Distinguish a prior suggestion from what the executive kept.
@@ -202,11 +207,20 @@ def catalog_root(root, stage):
                 return body if self == root / "input/brief.md" else scan_prose(body, allowed)
             lines = []
             blocks = stage1_advisor.captured_blocks(body)
-            historical = set()
+            historical, dates = set(), set()
+            view = frozen_view(root)
+            for raw in body.splitlines():
+                offer = stage1_advisor.POINT.fullmatch(stage1_advisor.plain_line(raw))
+                if offer and offer[2].startswith(("PROPOSED from LEDGER:", "PROPOSED from INDEX:")):
+                    _, day, _ = stage1_advisor.history_source(offer[2], view)
+                    historical.update(stage1_advisor.numbers(offer[3]))
+                    dates.add(day)
             for block in blocks[:-1]:
                 historical.update(stage1_advisor.numbers("\n".join(block)))
             if blocks:
-                historical -= stage1_advisor.numbers("\n".join(blocks[-1]))
+                recap = stage1_advisor.Recap.read(blocks[-1])
+                historical -= recap.values[0]
+                dates = {day for day in dates if not stage1_advisor.numbers(day) <= recap.values[0]}
             for line in body.splitlines():
                 line = stage1_advisor.plain_line(line)
                 point = stage1_advisor.POINT.fullmatch(line.strip())
@@ -216,12 +230,20 @@ def catalog_root(root, stage):
                     if catalog.STAT.search(point[2]):
                         lines.append(point[2])
                 elif re.match(r"\s*(?:Choice [A-Z]:|\[STAKEHOLDER\]|Frame:|Numbers:|Exclusions:|Confirm to lock:) ", line):
-                    lines.append(conversation_line(line, historical))
+                    lines.append(conversation_line(line, historical, dates))
                 else:
                     lines.append(line)
             return scan_prose("\n".join(lines), allowed)
 
     return CatalogPath(root)
+
+
+def frozen_view(root):
+    paths = versions(root / commitments.SNAPSHOT)
+    if paths:
+        require(not paths[-1].is_symlink() and paths[-1].stat().st_mode & 0o777 == 0o444,
+                "expected read-only commitments view")
+        return commitments.checked_view(read(paths[-1]))
 
 
 def stage1_content(directory):
@@ -532,7 +554,7 @@ def stage_checks(root, stage, gate_time, approval=None, *, aid=None, replay=Fals
         log = latest(root / "logs/stakeholder", "stage1.md").read_text()
         brief = (root / "input/brief.md").read_text()
         decision = stage1_content(root / "stage1")
-        active, discussed = stage1_advisor.check(log, brief, decision, mode=lock_mode.mode(root))
+        active, discussed = stage1_advisor.check(log, brief, decision, mode=lock_mode.mode(root), view=frozen_view(root))
         # The catalog validates schema JSON and locks separately. Check every
         # current prose artifact, including additional threshold/rule files.
         for path in catalog.prose_files(directory):
@@ -550,11 +572,13 @@ def stage_checks(root, stage, gate_time, approval=None, *, aid=None, replay=Fals
         except ValueError as exc:
             errors.append(str(exc))
         try:
+            view = frozen_view(root)
             stage1_advisor.check(log, (root / "input/brief.md").read_text(), content,
-                                 quote=approval or "", mode=lock_mode.mode(root))
+                                 quote=approval or "", mode=lock_mode.mode(root), view=view)
         except ValueError as exc:
             errors.append(str(exc))
         require(not errors, "\n".join(dict.fromkeys(errors)))
+        return stage1_advisor.uncited(view, log)
     elif stage <= 4:
         catalog.validate(catalog_root(root, stage), stage)
     if stage in (3, 4):

@@ -15,6 +15,7 @@ import json
 import os
 import re
 from decimal import Decimal, InvalidOperation
+from pathlib import Path
 
 from gates import check_contract as CC
 from gates import package as PKG
@@ -32,6 +33,7 @@ from gates import lock_mode, stage1_advisor
 from gates import workflow_gate as WG
 from gates.common import (FAIL, GATE_DIR, PASS, PLACEHOLDER_RE, Gate, ToolError, approval_ok, gate_record_current, gate_record_read, ref_current, ref_of,
                           review_checks, review_cost_checks, safe_rel, sha256_file, text, write_once, TIMESTAMP_RE)
+from gates.harness.files import versions
 from gates.rsem import RError
 
 R_STEP = {"G1": ("start", "artifacts/stage1_decision.json"), "G2": ("framing", "artifacts/stage2_framing.json"),
@@ -120,13 +122,20 @@ def g1(root):
     return g.result()
 
 
+def advisor_view(g):
+    root = Path(g.root)
+    paths = versions(root / "artifacts/stage1/commitments_view.json")
+    if paths:
+        return g.load(str(paths[-1].relative_to(root)), "Stage 1 commitments view")
+
+
 def stage1_conversation_checks(g, d):
     """Stage 1 runs as a captured group chat with the Stakeholder (gates/stakeholder.py; docs/rules.md 31-36)."""
     g.add("Agreed question written up", text(d.get("agreed_question")), "agreed_question: the question the chat settled, in plain words")
     conv = SH.conversation_checks(g, "1")
     ts = SH.source_checks(g, "Decision document", d.get("sources"), [conv] if conv else [], conv.brief_text if conv else "")
     lock = SH.lock_checks(g, "1", conv, ts)
-    stage1_advisor.project_check(g, d, conv, lock or {})
+    stage1_advisor.project_check(g, d, conv, lock or {}, advisor_view(g))
 
 
 # ------------------------------------------------------------------------------------------------ G2 question lock
@@ -162,7 +171,7 @@ def _threshold_evidence(g, conv, brief):
         return allowed, set()
     decision = g.load(SH.SUBJECT["1"], "Stage 1 decision document") or {}
     lock = SH.lock_checks(g, "1", conv, []) or {}
-    trace = stage1_advisor.project_check(g, decision, conv, lock)
+    trace = stage1_advisor.project_check(g, decision, conv, lock, advisor_view(g))
     if trace is None:
         return set(), set()
     active, discussed = trace

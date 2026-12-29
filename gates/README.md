@@ -1,5 +1,7 @@
 # Gates (Python, run by the Gate Runner)
 
+Stage 1 can use an [optional commitment ledger](../docs/hardened_harness.md#optional-commitment-ledger). The Designer receives a filtered view of past commitments and active holds. Only the Stakeholder can confirm a proposed value. The owner retains the full request index.
+
 For V3, use [harness identity and feasibility](../docs/hardened_harness.md) and follow the [re-entry rules](../docs/reentry.md). Check historical restrictions with `python3 -m gates.legacy_holds`.
 
 Analysis stays in R. Only the gates and checks are Python (standard library only; no pandas or pyyaml needed).

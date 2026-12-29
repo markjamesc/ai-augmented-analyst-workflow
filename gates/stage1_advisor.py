@@ -4,13 +4,13 @@ from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
 
-from gates import lock_mode, stakeholder as SH
+from gates import commitments, lock_mode, stakeholder as SH
 from gates.harness.catalog import PARAM, WORKFLOW, quantities
 
 LOG = "logs/stakeholder/stage1.md"
 INDEX = Path(__file__).resolve().parents[1] / "requests/index.md"
 SOURCE = r"(?:BRIEF|(?:INDEX|SOURCE):[^\]]*)"
-POINT = re.compile(rf"Frame ([A-Z]) \[({SOURCE}|STAKEHOLDER|OWNER|PROPOSED(?: from {SOURCE})?)\] (.+)")
+POINT = re.compile(rf"Frame ([A-Z]) \[({SOURCE}|STAKEHOLDER|OWNER|PROPOSED(?: from (?:{SOURCE}|LEDGER:[^\]]+))?)\] (.+)")
 REPLY = re.compile(r"(?:Choice [A-Z]:|\[STAKEHOLDER\]) (.+)")
 QUESTION = "Confirm to lock: Does this match what you want to lock?"
 MODEL_OR_VERSION = re.compile(
@@ -70,12 +70,14 @@ def leaf_text(value, keys=False):
 
 def frame_point(line):
     match = POINT.fullmatch(line)
+    if line.startswith("Frame ") and "[LEDGER:" in line:
+        raise ValueError("LEDGER requires PROPOSED from LEDGER: id date")
     if line.startswith("Frame ") and (not match or match[2] in ("PROPOSED", "OWNER")) and numbers(line):
         raise ValueError("suggested value has no source; numbers need a brief or Stakeholder citation")
     return match
 
 
-def index_row(case):
+def index_entry(case):
     key = normalized(case)
     matches = []
     try:
@@ -87,10 +89,43 @@ def index_row(case):
         if len(cells) != 5 or not re.fullmatch(r"\d{4}-\d\d-\d\d", cells[0].strip()):
             continue
         if key and any(f" {key} " in f" {normalized(cell)} " for cell in (cells[1], cells[4])):
-            matches.append(line)
+            matches.append((cells[4].strip(), cells[0].strip(), cells[2].strip()))
     if len(matches) != 1:
         raise ValueError(f"expected exactly one matching INDEX row: {case}")
     return matches[0]
+
+
+def index_row(case):
+    return index_entry(case)[2]
+
+
+def history_source(tag, view):
+    source = tag.removeprefix("PROPOSED from ")
+    label = source.partition(":")[2].strip()
+    if source.startswith("INDEX:"):
+        folder, day, decision = index_entry(label)
+        return ("INDEX", folder), day, decision
+    if not view:
+        raise ValueError("LEDGER citation requires a frozen commitments view")
+    parts = label.split()
+    if len(parts) != 2:
+        raise ValueError("expected LEDGER id and source date")
+    key, day = parts
+    matches = [r for r in view["commitments"] + view["holds"] if r["commitment_id"] == key]
+    if len(matches) != 1:
+        raise ValueError(f"unknown or inactive LEDGER id: {key}")
+    row = matches[0]
+    if row["source_date"] != day:
+        raise ValueError(f"wrong LEDGER source date for {key}")
+    return ("LEDGER", key), day, leaf_text([row.get(k) for k in ("scope", "value", "unit")])
+
+
+def uncited(view, log):
+    if view:
+        ids = [r["commitment_id"] for r in view["holds"]
+               if f'PROPOSED from LEDGER: {r["commitment_id"]} ' not in log]
+        if ids:
+            return "Active holds not cited: " + ", ".join(ids)
 
 
 def suggestion_source(tag, brief):
@@ -100,7 +135,7 @@ def suggestion_source(tag, brief):
     kind, _, label = source.partition(":")
     if not label.strip():
         raise ValueError(f"empty {kind} citation")
-    return index_row(label) if kind == "INDEX" else None  # Review external citations manually.
+    return None  # Review external citations manually.
 
 
 # Classify explicit replacements separately from scope. A cap is positive.
@@ -321,7 +356,7 @@ def declaration_values(declarations, confirmed, text):
     return {n for raw in declarations if raw.lower() not in tokens for n in numbers(raw)}
 
 
-def validate_record(recap, offered, decision, brief, withdrawn, declarations, reply_tokens):
+def validate_record(recap, offered, decision, brief, withdrawn, declarations, reply_tokens, historical=frozenset()):
     prose, record_params = [], set()
     for line in decision.splitlines():
         if match := PARAM.fullmatch(line.strip()):
@@ -343,7 +378,7 @@ def validate_record(recap, offered, decision, brief, withdrawn, declarations, re
         raise ValueError(f"decision drops active recap numbers {sorted(missing)}")
     # An excluded group can contain a count or identifier. It neither
     # confirms a threshold nor withdraws one from the next stage.
-    withdrawn = ((withdrawn - numbers(recap.exclusions)) | excluded) - active
+    withdrawn = ((withdrawn - numbers(recap.exclusions)) | excluded | historical) - active
     declarations = [raw for raw in declarations if raw.lower() not in reply_tokens or numbers(raw) & withdrawn]
     declared = declaration_values(declarations, active, recap.block)
     if restored := (recorded | declared) & withdrawn:
@@ -375,10 +410,11 @@ def clean_lock(words, log, mode):
     return SH.stage1_lock(words) and SH.lock_frame_matches(words, log)
 
 
-def check(round_text, brief, decision, captures=None, quote="", mode="REAL", timeline=None, statement=None):
+def check(round_text, brief, decision, captures=None, quote="", mode="REAL", timeline=None, statement=None, view=None):
     """Read the transcript in order. Only the last complete recap binds the record."""
     offered, discussed, declarations = {}, set(), []
     withdrawn, supplied = set(), set()
+    conflicts, historical = set(), set()
     replies = []
     reply_tokens = set()
 
@@ -417,7 +453,14 @@ def check(round_text, brief, decision, captures=None, quote="", mode="REAL", tim
                 if values - supplied:
                     raise ValueError("missing Stakeholder source for number")
             elif tag not in ("OWNER", "PROPOSED"):
-                source = suggestion_source(tag, brief)
+                if tag.startswith(("PROPOSED from LEDGER:", "PROPOSED from INDEX:", "INDEX:")):
+                    key, _, source = history_source(tag, view)
+                    conflicts.add(key)
+                    if len(conflicts) > 3:
+                        raise ValueError("at most three historical conflicts")
+                    historical.update(values)
+                else:
+                    source = suggestion_source(tag, brief)
                 if source is not None and (missing := values - numbers(source)):
                     raise ValueError(f"suggested number not found in {tag}: {sorted(missing)}")
             discussed.update(values)
@@ -470,7 +513,7 @@ def check(round_text, brief, decision, captures=None, quote="", mode="REAL", tim
         raise ValueError(f"{cause}. {SH.RECAP_RETRY}")
     if (recap.values[0] & supplied) - limits:
         withdrawn.update(limits)
-    return validate_record(recap, offered, decision, brief, withdrawn, declarations, reply_tokens)
+    return validate_record(recap, offered, decision, brief, withdrawn, declarations, reply_tokens, historical)
 
 
 def captured_blocks(message):
@@ -522,10 +565,12 @@ def validate_timing(recap, timeline, replies, mode):
             raise ValueError("confirmation must answer the lock prompt")
 
 
-def project_check(g, decision, conv, lock):
+def project_check(g, decision, conv, lock, view=None):
     g.use(LOG)
     body = SH.read_text(g.root, LOG)
     try:
+        if view is not None:
+            commitments.checked_view(view)
         if not body or not conv:
             raise ValueError(f"missing {LOG} or Stakeholder conversation")
         cid = lock.get("capture")
@@ -568,9 +613,9 @@ def project_check(g, decision, conv, lock):
         content = leaf_text({k: v for k, v in decision.items() if k not in skip and not k.endswith("_sha256")}, keys=True)
         if lock.get("lock_question") and SH.pair_answer(words, "1"):
             words = "Yes"  # The question and immediate reply are bound by SH.lock_checks.
-        trace = check(body, conv.brief_text, content, captures, words, lock_mode.mode(g.root), timeline)
+        trace = check(body, conv.brief_text, content, captures, words, lock_mode.mode(g.root), timeline, view=view)
     except ValueError as exc:
         g.add("Stage 1 advisor", False, str(exc))
     else:
-        g.add("Stage 1 advisor", True, LOG)
+        g.add("Stage 1 advisor", True, uncited(view, body) or LOG)
         return trace

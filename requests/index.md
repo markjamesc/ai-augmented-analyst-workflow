@@ -1,6 +1,6 @@
 # Request history
 
-The Parent appends one line per request after each Stage 5 lock. For past requests, the advisor reads only this file and never opens run folders.
+The Parent appends one line per request after each Stage 5 lock. The owner keeps this full index. In V3 the advisor receives only the filtered commitments view.
 
 | date | request | Stage 1 locked decision | Stage 5 conclusion | folder |
 |---|---|---|---|---|

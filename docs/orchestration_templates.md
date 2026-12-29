@@ -15,6 +15,10 @@ prep="/path/to/prep"        # prompt files live OUTSIDE the run root
 
 Keep prompt drafts, extracts and scratch files outside the run root. Anything written under `run/logs/` is evidence or is scanned as prose.
 
+## Stage 1 packet
+
+Give the Designer the current request, dictionary names and meanings, and the relevant filtered advisor view. Exclude the full index, README, case studies, prior run folders and any answer about a past result. Share only commitments and active hold scope and status. Keep past conclusions, effect sizes, observed metrics and trip proximity out. Use at most three sourced and dated conflicts in the one existing round.
+
 ## Template 1: Stage 3 blind Claude design review
 
 Harness command: `gates.harness review --stage 3`.
