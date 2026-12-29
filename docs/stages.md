@@ -230,3 +230,9 @@ Leave this mode off unless the locked decision and question call for explaining 
 In Stage 4 reconcile two independent R builds and a SQL check on the frozen snapshot. Verify coverage, missing values, volume and stable definitions. Each dimension explains the same change. Never add across dimensions.
 
 In Stage 5 report the main effects as likely contributors and give each explanation’s verdict. Follow the [existing causal rules](#stage-5--what-the-evidence-warrants-and-which-action-the-locked-rule-selects) for any stronger claim. If evidence fails the checks or no candidate clears the bar, report the change as unexplained and take the locked fallback.
+
+### Optional cost and benefit mode
+
+Ask the Stakeholder for costs, unit value, reach and horizon before the decision or framing lock. When figures are recorded the Lead Designer chooses net benefit or explains declining it. The Second Designer independently checks that choice. Lock the figures, units, horizon, formula, alternatives, ranges and bar in Stage 3. See the [verification contract](gates.md#project-cost-and-benefit-verification).
+
+Two R builders independently value a reconciled measurement or Mode A forecast and carry effect bounds into net benefit. In Stage 5 apply the locked bar, disclose the Stakeholder source, break-even and single-figure sensitivity, and explain any fallback. Tradeoffs can veto an experiment win. A supplementary forecast cannot determine the recommendation.

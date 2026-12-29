@@ -6,6 +6,7 @@ Keep the original evidence. Append numbered versions and repeat every dependent 
 | --- | --- |
 | Live commitment ledger changes or a review date passes | Continue with the frozen view. A deliberate refresh with `--new` requires a new Stage 1 gate, lock and dependent checks. |
 | Objective, options or Stakeholder threshold | Obtain a fresh Stage 1 lock and repeat all later stages. |
+| Stakeholder cost, value, reach, unit or horizon changes | Reopen the supplying stage for a fresh Stakeholder lock. Repeat dependent checks, review and relock the plan. Changes after first G4b PASS take fallback unless the original plan is restored. |
 | Meaning of a term or framing | Return to Stage 2 for approval, rerun feasibility and repeat dependent stages. |
 | Schema only, with meanings unchanged | Repeat feasibility and replace affected downstream evidence. |
 | Planned experiment reaches its outcome snapshot | Keep the plan in force at first assignment and the complete Stage 3 receipt history. Repeat G2F, G3S and G3K, refresh reviews, supersede and relock before Stage 4. A changed plan needs a new version and takes fallback if locked after assignment. |

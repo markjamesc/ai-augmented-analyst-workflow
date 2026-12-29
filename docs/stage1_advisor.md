@@ -63,3 +63,5 @@ Real runs require a human Stakeholder. Simulated runs use the run-start setting,
 - Comparison uses normalized magnitudes and content words. Review units, dates, quoted meaning, direction of inequalities and the fit between the reply and the recap manually.
 
 If a randomized comparison may be needed, explain why and ask whether the Stakeholder agrees during the existing conversation. Capture the reply as a statement, cite it in sources and record [experiment_agreement](stages.md#optional-experiment-mode) before the Stage 1 or Stage 2 lock. Leave the final choice to Stage 3.
+
+If costs could change the decision, ask in one message before the Stage 1 or Stage 2 lock. “Over what period and in which currency should we compare options? What does each option cost, including continuing as usual, what is each extra unit of benefit worth, and how many units will we reach?” Capture the Stakeholder reply and cite it in [tradeoff_figures](gates.md#project-cost-and-benefit-verification).

@@ -607,7 +607,7 @@ def project_check(g, decision, conv, lock, view=None):
         captures = [message for _, message in timeline["stakeholder"]]
         if not captures:
             raise ValueError("missing pre-lock Stakeholder reply")
-        skip = {"experiment_agreement", "sources", "stage_records", "stage", "status", "decision_id", "unresolved_issues",
+        skip = {"tradeoff_figures", "experiment_agreement", "sources", "stage_records", "stage", "status", "decision_id", "unresolved_issues",
                 "ai2_independent_reconstruction", "ai3_independent_red_team", "start_gate",
                 "stakeholder_confirmation", "human_analyst_approval"}
         content = leaf_text({k: v for k, v in decision.items() if k not in skip and not k.endswith("_sha256")}, keys=True)

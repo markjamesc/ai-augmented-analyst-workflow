@@ -106,6 +106,12 @@ def precheck(root, stage, expect=None):
         add(f"{rel}: strict JSON object", err is None and isinstance(obj, dict), err or "parses; no duplicate keys, NaN or Infinity")
         if err or not isinstance(obj, dict):
             continue
+        if str(stage) in ("1", "2") and "tradeoff_figures" in obj:
+            from gates import tradeoffs
+            from gates.common import Gate
+            gate = Gate("precheck", root)
+            tradeoffs.figure_checks(gate, obj, str(stage))
+            checks.extend(gate.checks)
         for f in GROK_FIELDS.get(rel, ()):
             v = obj.get(f)
             add(f"{rel}: field {f}", v is not None and v != "" and v != [] and v != {}, f"{f} present and not empty")

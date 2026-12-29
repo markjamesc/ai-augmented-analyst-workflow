@@ -300,7 +300,7 @@ def lock(root, stage, expect=None, ledger=None, run=None):
            "history": {"path": f"{DIR}/history/stage{stage}_{stamp}.json"}}
     if stage == "3":
         rec["lockprecheck"] = LP.history_ref(root)
-        for key in ("experiment_plan", "root_cause_plan"):
+        for key in ("experiment_plan", "root_cause_plan", "tradeoff_plan"):
             if key in rd:
                 rec[key] = rd[key]
     else:
@@ -452,6 +452,8 @@ def _recomputed(root, stage, rec, t):
         probs.append("selected experiment plan differs from the lock")
     if stage == "3" and rd.get("root_cause_plan") != rec.get("root_cause_plan"):
         probs.append("selected root-cause plan differs from the lock")
+    if stage == "3" and rd.get("tradeoff_plan") != rec.get("tradeoff_plan"):
+        probs.append("selected tradeoff plan differs from the lock")
     if rd["result"] != PASS or rd["counts"].get("PENDING", 0):
         probs.append(f"readiness recomputed now is {rd['result']} {rd['counts']}: "
                      f"{[c['check'] for c in rd['checks'] if c['result'] != PASS][:5]}")

@@ -284,6 +284,8 @@ class EndToEnd(unittest.TestCase):
             with (patch.object(ML, "project_design"), patch.object(ML, "project_execution"),
                   patch.object(SG.EXP, "project_design"), patch.object(SG.EXP, "agreement_checks"),
                   patch.object(SG.EXP, "project_execution"), patch.object(SG.EXP, "finish_checks"),
+                  patch.object(SG.TR, "project_design"), patch.object(SG.TR, "figure_checks"),
+                  patch.object(SG.TR, "project_execution"), patch.object(SG.TR, "finish_checks", return_value=None),
                   patch.object(ML, "review_subjects", return_value=[]),
                   patch.object(ML, "impls_for", return_value=SG.IMPLS)):
                 legacy = gate(root)

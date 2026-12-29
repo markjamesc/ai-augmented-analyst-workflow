@@ -198,7 +198,7 @@ def lock(root, stage):
     return receipt
 
 
-def prepare(root):
+def experiment_extras():
     extras = deepcopy(F.EXTRAS)
     extras["analytical_target"] = dict(allowed_claim_types=["descriptive", "causal", "recommendation"],
                                        treatment="Offer", comparator="No offer", identification_argument="Random allocation")
@@ -211,6 +211,11 @@ def prepare(root):
     framing["analytical_question"] = "Does assigning the offer increase the share of active customers spending above 10?"
     framing["experiment_agreement"] = dict(agreed=True, statement="ST4")
     framing["sources"].append(dict(statement="ST4", use="clarification"))
+    return extras
+
+
+def prepare(root):
+    extras = experiment_extras()
     F.build_r_project(str(root), last=3, extras=extras)
     shutil.copytree(root, root.parent/"simulation")
     shutil.copytree(root, root.parent/"srm")

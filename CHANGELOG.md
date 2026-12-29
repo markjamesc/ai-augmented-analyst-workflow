@@ -4,6 +4,8 @@ All notable changes to this design draft are recorded here. Dates are America/Ch
 
 ## Unreleased
 
+- V3 Milestone 10 adds optional cost and benefit tradeoffs with locked Stakeholder figures, independent net benefit checks, break-even and single-figure sensitivity. Synthetic experiment and ordinary fixtures reach G5P. Mode A and B combinations have focused contract tests only.
+
 - V3 Milestone 9 adds optional root-cause analysis with a reviewed plan, reconciled mix and rate contributions, data-quality fallback and checked Stage 5 attribution.
 
 - V3 Milestone 8 adds optional randomized experiments with pre-launch commitments, independent effect verification and fallback decisions.

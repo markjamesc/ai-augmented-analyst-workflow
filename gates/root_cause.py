@@ -329,8 +329,8 @@ def evaluate(p, summary, table, stable, late):
                 total_change=change, contributors=contributors, explanations=verdicts)
 
 
-def timing(g, ref):
-    locks = E.design_locks(g, ref, "root_cause_plan")
+def timing(g, ref, key="root_cause_plan"):
+    locks = E.design_locks(g, ref, key)
     mode = PP.document(g.root, PP.LOCK)["mode"]
     passes = []
     for path in (Path(g.root)/"artifacts/gates/history").glob("G4b-*.json"):
@@ -349,7 +349,7 @@ def timing(g, ref):
     for t, digest in passes:
         if t == first:
             if digest:
-                late |= PP.document(g.root, histories[digest]).get("root_cause_plan") != ref
+                late |= PP.document(g.root, histories[digest]).get(key) != ref
             else:
                 late |= not eligible or not max(eligible)[2]
     return dict(late=late)

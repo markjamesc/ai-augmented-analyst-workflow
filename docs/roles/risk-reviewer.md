@@ -95,3 +95,5 @@ For each kind of judgment, check that one general rule maps the verified inputs 
 Recompute each number in the trace condition, including trial cost against the cap and achievable precision against the threshold. Check that `applied_branch` is the branch the sealed condition actually falls in, and that the recommended action is the one the locked decision rule selects for that branch (or the fallback, if a recorded gap is shown in the deliverable).
 
 Check the assembled question for a missing slot (window, unit, or what a blank record means) and for a causal claim inferred from a plain comparison. Confirm whether each source defines the term or only stands in for it.
+
+For tradeoffs verify independent builds, forecast aggregation, reference costs and interval direction. Include outputs.json in review and record verdict and reason in tradeoff_review. Check the recommendation, Stakeholder disclosure, break-even and sensitivity against G4c.

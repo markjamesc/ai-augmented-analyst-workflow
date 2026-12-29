@@ -62,7 +62,7 @@ def agreement_checks(g, doc, conv, lock):
         check(g, "Experiment agreement in cited Stakeholder reply before lock", agreement, doc, conv, lock)
 
 
-def confirmed(g, stage, doc):
+def locked_conversation(g, stage):
     ok, _, ref, record = gate_record_read(g.root, "G" + stage)
     require(ok, "Refresh the agreement stage")
     g.use(ref["path"])
@@ -70,7 +70,13 @@ def confirmed(g, stage, doc):
         require(g.use(path) in record["inputs"], "Agreement evidence must be locked")
     lock = PP.document(g.root, SH.lock_rel(stage))
     conv = SH.Conversation(PP.document(g.root, SH.record_rel(stage)), {}, "")
-    return (lock["subject"] == g.use(SH.SUBJECT[stage]) and agreement(doc, conv, lock)
+    require(lock["subject"] == g.use(SH.SUBJECT[stage]), "Refresh the subject lock")
+    return conv, lock
+
+
+def confirmed(g, stage, doc):
+    conv, lock = locked_conversation(g, stage)
+    return (agreement(doc, conv, lock)
             and doc["experiment_agreement"]["agreed"] is True)
 
 
@@ -614,7 +620,7 @@ def project_execution(g, d, outputs, review):
             g.extra["experiment_fragility"] = fragility.calculate(d["plausible_ranges"], values)
 
 
-def findings(claims, rule, rows, primary, state, evidence):
+def findings(claims, rule, rows, primary, state, evidence, extra=()):
     main = set()
     unsafe = {"srm", "balance", "outcomes_incomplete", "design_locked_late"} & set(state["reasons"])
     for c in claims:
@@ -636,8 +642,8 @@ def findings(claims, rule, rows, primary, state, evidence):
             require(re.search(r"exploratory|post hoc", c["quote"], re.I), "Label exploratory findings")
         if key == (primary, "all"):
             main.add(c["id"])
-    return all(set(c["trace"]["findings"]) <= main and c["trace"]["findings"]
-               for c in claims if c["type"] == "recommendation")
+    traces = [set(c["trace"]["findings"]) for c in claims if c["type"] == "recommendation"]
+    return all(ids <= main.union(extra) and ids.intersection(main) for ids in traces)
 
 
 def disclosures(p, state, texts):
@@ -649,7 +655,7 @@ def disclosures(p, state, texts):
             and (p["timing"] != "already_run" or "locked after the experiment ran" in body))
 
 
-def finish_checks(g, d, claims, texts):
+def finish_checks(g, d, claims, texts, tradeoff=None):
     if not active(d):
         return
     outputs = PP.document(g.root, PP.OUTPUTS)
@@ -658,13 +664,14 @@ def finish_checks(g, d, claims, texts):
     if not result:
         return
     p, rows, state = result
+    branch, extra = tradeoff or (state["state"], ())
     if ok:
         g.use(ref["path"])
     recs = [c for c in claims if isinstance(c, dict) and c.get("type") == "recommendation"]
     g.add("Experiment finish: recommendation follows the experiment state",
           ok and g.use(PP.OUTPUTS) in record["inputs"] and record.get("experiment") == state and recs
-          and all(isinstance(c.get("trace"), dict) and c["trace"].get("applied_branch") == state["state"]
-                  and c["trace"].get("action") == p["actions"][state["state"]] for c in recs), str(state))
+          and all(isinstance(c.get("trace"), dict) and c["trace"].get("applied_branch") == branch
+                  and c["trace"].get("action") == p["actions"][branch] for c in recs), str(state))
     check(g, "Experiment finish: findings use the locked primary result", findings, claims, d["experiment"]["effect_rule"],
-          rows, p["primary_metric"]["id"], state, outputs["outputs"]["ra"][RESULT])
+          rows, p["primary_metric"]["id"], state, outputs["outputs"]["ra"][RESULT], extra)
     check(g, "Experiment finish: required disclosures present", disclosures, p, state, texts)

@@ -133,7 +133,7 @@ class VersionCheck(RepositoryTest):
                      "gates/harness/__main__.py", "gates/lock_mode.py", "gates/harness/evidence.py",
                      "gates/version.py", "gates/provenance.py", "gates/review_identity.py",
                      "gates/adversarial.py", "gates/adversarial_oracle.py", "gates/sensitivity.py", "gates/published_output.py", "gates/monitor.py", "gates/monitor_watchdog.py",
-                     "gates/feasibility.py", "gates/fragility.py", "gates/holds.py", "gates/legacy_holds.py", "gates/commitments.py", "gates/project_provenance.py", "gates/experiment.py", "gates/root_cause.py", "gates/ml_branch.py", "gates/r/ml_usage_log.R",
+                     "gates/feasibility.py", "gates/fragility.py", "gates/holds.py", "gates/legacy_holds.py", "gates/commitments.py", "gates/project_provenance.py", "gates/experiment.py", "gates/root_cause.py", "gates/tradeoffs.py", "gates/ml_branch.py", "gates/r/ml_usage_log.R",
                      "gates/harness/isolation.py", "gates/harness/execution.py", "gates/harness/files.py",
                      "docs/reentry.md", "requests/legacy_holds.json", "requests/index.md"):
             self.write(path, (version_check.ROOT / path).read_text())

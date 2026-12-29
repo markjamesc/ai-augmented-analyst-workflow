@@ -649,7 +649,10 @@ def _guard(g, name, fn, *args):
 
 
 def impls_for(design, kind, name):
-    """Only locked model or experiment items may omit SQL."""
+    """Only explicitly scoped comparisons may omit SQL."""
+    if (_dict(_dict(design).get("tradeoffs")).get("mode") == "net_benefit"
+            and (kind, name) in (("outputs", "tradeoff_result"), ("fixtures", "F-TR-R"))):
+        return BUILDERS
     exp = _dict(_dict(design).get("experiment"))
     only = _dict(exp.get("r_only")).get(kind)
     if exp.get("mode") == "randomized" and isinstance(only, list) and name in only:
