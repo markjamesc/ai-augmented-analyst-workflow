@@ -222,3 +222,11 @@ In Stage 3 the Lead Designer chooses from the locked decision and question. The 
 Lock the plan on eligible units before assignment or access to outcomes. After collection, freeze the outcome snapshot, repeat G2F, G3S and G3K, refresh reviews and supersede the Stage 3 lock. For a correction before launch, version the plan and repeat the lock. Preserve the plan in force at first assignment. After launch, only restoring that exact file and relocking can reverse a plan change. Restoring a version withdrawn before launch takes fallback. An experiment that already ran can be described with `already_run` and a disclosed fallback.
 
 Stage 4 reconciles two independent effect and interval builds and checks assignment, balance and outcome coverage. Correct faulty builds in the corrections log and repeat from G4a. Stage 5 follows the computed branch, discloses all fallback reasons and reports every guardrail breach, including report-only breaches.
+
+### Optional root-cause mode
+
+Leave this mode off unless the locked decision and question call for explaining a metric change. In Stage 3 the Lead Designer selects the mode and the Second Designer independently checks the choice and periods. Use it alone. Before results, lock the metric and direction, windows and their basis, dimensions, candidate explanations and predictions, decomposition method, minimum contribution, data checks and causal support. See the [verification contract](gates.md#project-root-cause-verification).
+
+In Stage 4 reconcile two independent R builds and a SQL check on the frozen snapshot. Verify coverage, missing values, volume and stable definitions. Each dimension explains the same change. Never add across dimensions.
+
+In Stage 5 report the main effects as likely contributors and give each explanation’s verdict. Follow the [existing causal rules](#stage-5--what-the-evidence-warrants-and-which-action-the-locked-rule-selects) for any stronger claim. If evidence fails the checks or no candidate clears the bar, report the change as unexplained and take the locked fallback.

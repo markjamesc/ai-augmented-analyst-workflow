@@ -286,9 +286,9 @@ def project_design(g, d, mode, valid):
     check(g, "Experiment: outputs and R-only comparisons bounded", contracts, d, exp, p)
 
 
-def design_locks(g, ref):
+def design_locks(g, ref, key="experiment_plan"):
     current = PP.document(g.root, PP.LOCK)
-    require(ref == current["experiment_plan"] and ref in current["subjects"] and g.use(PP.LOCK)["sha256"], "Current lock must bind this plan")
+    require(ref == current[key] and ref in current["subjects"] and g.use(PP.LOCK)["sha256"], "Current lock must bind this plan")
     candidates = []
     for path in (Path(g.root) / "artifacts/techlock/history").glob("stage3_*.json"):
         rel = path.relative_to(g.root).as_posix()
@@ -299,7 +299,7 @@ def design_locks(g, ref):
         line = techlock._ledger_line_for(handoff.ledger_path(g.root), sha256_file(path), r["mode"])
         if line:
             g.use(rel)
-            binds = r.get("experiment_plan") == ref and ref in r.get("subjects", [])
+            binds = r.get(key) == ref and ref in r.get("subjects", [])
             candidates.append((timestamp(r["locked_at_utc"]), line, binds))
     require(any(binds for _, _, binds in candidates), "No completed Stage 3 lock binds these commitments")
     return candidates

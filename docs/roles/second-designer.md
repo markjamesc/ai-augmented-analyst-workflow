@@ -47,6 +47,8 @@ Owner approval 2026-12-02, 12:27 CT (workflow role review v01).
 
 Decide independently in the blind design whether the locked question needs an experiment. Compare that choice, check the agreement and pre-launch commitments, and record the verdict and reason in experiment_review. Review srm_alpha, balance.alpha and balance.max_smd against the planned sample size and allocation. Reject limits that effectively disable either check.
 
+Choose root-cause mode and windows independently before comparing. Challenge selective periods, omitted explanations and limits that disable a check. Record the choice, verdict and reason in root_cause_review.
+
 ## Grounded stage reviews
 
 Before seeing the Lead Designer's framing, write the independent note: one consequential alternative reading with a separating case, or a reason the wording is determinate. After it is sealed, write a `term_checks` entry for every term, with both classifications of the separating example. Use `settled`, `objective`, `carried`, `ask_stakeholder`, `ask_owner` or `unsupported` as the disposition requires. Explain `no_competing_reading`. Matching classifications do not prove equivalence. Mark a missing slot, a missing term or a proxy treated as a definition must_fix. Compare the sealed note with the whole drafted question.

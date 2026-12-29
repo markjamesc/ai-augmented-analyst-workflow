@@ -4,6 +4,8 @@ All notable changes to this design draft are recorded here. Dates are America/Ch
 
 ## Unreleased
 
+- V3 Milestone 9 adds optional root-cause analysis with a reviewed plan, reconciled mix and rate contributions, data-quality fallback and checked Stage 5 attribution.
+
 - V3 Milestone 8 adds optional randomized experiments with pre-launch commitments, independent effect verification and fallback decisions.
 
 - V3 Milestone 7 adds opt-in project model verification, paired uncertainty, identification review and execution provenance. D1 now permits the single locked Mode B decision path before G4b. A documented Stage 3 duplicate-profile exemption converts only the identical-profile failure to a warning. Clean None runs retain their existing checks.

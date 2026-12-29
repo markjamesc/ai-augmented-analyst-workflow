@@ -26,7 +26,7 @@ from gates import feasibility_ruling as FR
 from gates import decision_fit as DF
 from gates import design_inputs as DI
 from gates import project_provenance as PP
-from gates import experiment as EXP
+from gates import experiment as EXP, root_cause as RC
 from gates import methodology as M
 from gates import procedure as P
 from gates import guards, reconcile, repair, sql_select_only
@@ -772,6 +772,7 @@ def g3_core_checks(g):
     g.add("ML mode explicit", M.is_list(s3) and M.dollar(s3, "ml_mode") in ("None", "A", "B"), "ml_mode None | A | B")
     ML.project_design(g, M.dollar(s3, "ml_mode") if M.is_list(s3) else None, d)
     EXP.project_design(g, d, M.dollar(s3, "ml_mode") if M.is_list(s3) else None, _valid_causal_design)
+    RC.project_design(g, d, M.dollar(s3, "ml_mode") if M.is_list(s3) else None, _valid_causal_design)
     fx = d.get("fixtures")
     ok = isinstance(fx, list) and len(fx) > 0
     fids = []
@@ -1501,7 +1502,7 @@ def g4c_core_checks(g):
                 files.append(r["path"])
     corr = corrections_checks(g, root)
     design = _plain(GROK_DESIGN, g) or {}
-    if EXP.active(design):
+    if EXP.active(design) or RC.active(design):
         files.append(OUTPUTS)
     mode = _obj(_plain(ML.LOCKED_REL, g)).get("ml_mode")
     review = review_checks(g, ML.REVIEW_REL, "risk_reviewer", files + corr, "Risk Reviewer post-reconciliation",
@@ -1512,6 +1513,7 @@ def g4c_core_checks(g):
     DI.stage4_checks(g, design, o)
     ML.project_execution(g, mode, design, review)
     EXP.project_execution(g, design, o, review)
+    RC.project_execution(g, design, o, review)
 
 
 CORRECTIONS = "artifacts/stage4/corrections.json"
@@ -1883,6 +1885,7 @@ def claim_checks(g, root, c, dpaths):
     sealed = sealed_evidence(root)
     texts = {pth: _read_text(root, pth) for pth in dpaths if text(pth)}
     EXP.finish_checks(g, design, claims, texts)
+    RC.finish_checks(g, design, claims, texts)
     ledger = _index(claims)
     covered = set()
     for x in claims:

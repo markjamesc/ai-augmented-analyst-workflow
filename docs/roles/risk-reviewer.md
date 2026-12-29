@@ -82,6 +82,8 @@ Agreement between builders is not evidence of validity. At Stage 3 challenge the
 
 For experiments, check assignment, balance, outcome coverage, independent builds, exclusions and look history. Verify that measures and segments stayed fixed. Record experiment_review at G4c and check the branch and all breaches at Stage 5.
 
+For root-cause mode confirm that metric and dimension definitions held across windows. Examine one-period values, missing buckets and volume shifts. Record definitions_stable, verdict and reason in root_cause_review and check the Stage 5 attribution and fallback.
+
 ## Grounded stage reviews
 
 Open each source at its locator. Confirm whose attribute or statement it records and when. A tag establishes that a ticket was tagged. A customer message establishes what the customer said.
