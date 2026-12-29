@@ -22,12 +22,13 @@ def checked(root, gid):
     return rec
 
 
-def prepare(root, mode):
+def prepare(root, mode, legacy=False):
     settings = {}
     extra = {}
     if mode != "None":
         settings = {"stage3_locked_design.json": {"ml_mode": mode},
                     "analytical_target": {"allowed_claim_types": ["descriptive", "recommendation", "predictive"]}}
+    if mode != "None" and not legacy:
         md = extra["ml_design"] = T.make_design(mode)
         md["features"]["allowed"] = ["x1"]
         md["model_decision"].update(justification="Estimate the response to prioritize future units",
@@ -40,7 +41,8 @@ def prepare(root, mode):
             md["decision_output"]["path"] = "outputs/ra/summary.csv"
     F.build_r_project(str(root), last=3, extras=settings)
     F.add_stage2(str(root), str(root.parent / "pin"))
-    T._edit_json(root, PP.PIN, lambda p: p.update(workflow_version="v3.0.0-dev"))
+    if not legacy:
+        T._edit_json(root, PP.PIN, lambda p: p.update(workflow_version="v3.0.0-dev"))
     F.add_feasibility(str(root))
     F.add_stage3(str(root), design_extra=extra)
     for gid in ("G1", "G2", "G2F", "G3S", "G3K"):
@@ -198,6 +200,29 @@ class EndToEnd(unittest.TestCase):
 
     def copy(self, mode):
         return shutil.copytree(self.base / mode, self.base / self._testMethodName)
+
+    def test_unversioned_pre_ml_lock_replays_only_while_current(self):
+        root = self.base / self._testMethodName
+        with patch.object(ML, "project_design"):
+            prepare(root, "A", legacy=True)
+        self.assertEqual(checked(root, "G3")["ml_status"], "unverified_v2")
+        self.assertTrue(all(ok for _, ok, _ in techlock.validate(str(root), "3")))
+        T._edit_json(root, ML.DESIGN_REL, lambda d: d.update(changed=True))
+        self.assertIn(ML.D_DECLARED, T.failing(SG.g3(str(root))))
+
+    def test_unversioned_pin_requires_ml_design(self):
+        root = self.copy("None")
+        (root / ML.LOCK_REL).unlink()
+        T._edit_json(root, PP.PIN, lambda p: p.pop("workflow_version"))
+        outputs = F.rj(root, PP.OUTPUTS)
+        for mode in ("A", "B"):
+            with self.subTest(mode=mode):
+                T._edit_json(root, ML.LOCKED_REL, lambda d: d.update(ml_mode=mode))
+                (root / PP.OUTPUTS).unlink()
+                self.assertIn(ML.D_DECLARED, T.failing(SG.g3(str(root))))
+                F.wj(root, PP.OUTPUTS, outputs)
+                self.assertIn("provenance", outputs)
+                self.assertIn(ML.R_RECEIPT, T.failing(SG.g4c(str(root))))
 
     def test_design_changed_after_lock(self):
         root = self.copy("A")
@@ -408,15 +433,41 @@ class PlantedDefects(unittest.TestCase):
         T._edit_json(self.root, T.RECEIPT, lambda r: r["assumptions_status"][0].update(status="failed"))
         self.assertIn(ML.R_CLAIM, T.failing(T.run_execution(self.root)))
         T._edit_json(self.root, T.RECEIPT, lambda r: r.update(fallback_applied=True, disclosure="Scale shifted"))
+        self.assertIn(ML.R_SHARED, T.failing(T.run_execution(self.root)))
+        T._edit_json(self.root, T.ML_RB + "/ml_receipt.json", lambda r: r.update(
+            assumptions_status=F.rj(self.root, T.RECEIPT)["assumptions_status"],
+            fallback_applied=True, disclosure="Scale shifted"))
         self.assertEqual(T.run_execution(self.root)["result"], "PASS")
 
+    def test_delivery_must_match_predictions_and_fallback(self):
+        prediction = ML.read_csv(self.root / T.ML / "predictions.csv")[0][0]
+        for score, flag, expected in ((prediction[".pred"], "FALSE", set()),
+                                      ("999999", "FALSE", {ML.R_GUARD}),
+                                      (prediction[".pred"], "TRUE", {ML.R_GUARD})):
+            outputs = {}
+            for builder in ML.BUILDERS:
+                path = f"outputs/{builder}/scores.csv"
+                T._wcsv(self.root, path, ["row_id", ".pred", "fallback_applied"],
+                        [[prediction["row_id"], score, flag]])
+                outputs[builder] = dict(scores=ref_of(self.root, path))
+            T._edit_json(self.root, PP.OUTPUTS, lambda o: o.update(outputs=outputs))
+            self.assertEqual(T.failing(T.run_execution(self.root)), expected)
+
     def test_v2_without_design(self):
+        shutil.rmtree(self.root / ML.ML_DIR)
+        (self.root / PP.OUTPUTS).unlink()
         F.wj(self.root, PP.PIN, dict(workflow_version="v2.0"))
-        for fn in (ML.project_design, ML.project_execution):
-            gate = Gate("G3", str(self.root))
-            fn(gate, "A", {})
-            self.assertEqual(gate.extra["ml_status"], "unverified_v2")
-            self.assertFalse(gate.checks)
+        for mode in ("A", "B"):
+            for fn in (ML.project_design, ML.project_execution):
+                gate = Gate("G3", str(self.root))
+                fn(gate, mode, {})
+                self.assertEqual(gate.extra["ml_status"], "unverified_v2")
+                self.assertFalse(gate.checks)
+        F.wj(self.root, PP.OUTPUTS, dict(provenance={}))
+        self.assertTrue(ML._active(gate, "B", {}))
+        (self.root / PP.OUTPUTS).unlink()
+        (self.root / ML.ML_DIR).mkdir()
+        self.assertTrue(ML._active(gate, "A", {}))
 
     def test_auc_blank_draws(self):
         T.build_binary_project(self.root)
@@ -437,13 +488,13 @@ class PlantedDefects(unittest.TestCase):
         F.wj(self.root, T.RECEIPT, r)
         T.mirror_builder(self.root)
         path = T.ML + "/uncertainty_draws.csv"
-        for missing in (5, 11):
+        for marker, missing in (("", 5), ("", 11), ("NA", 10), ("NA", 11)):
             T._wcsv(self.root, path, ["replicate", "improvement"],
-                    [[i, "" if i <= missing else auc-.5 + (-1)**i] for i in range(1, 201)])
+                    [[i, marker if i <= missing else auc-.5 + (-1)**i] for i in range(1, 201)])
             r["uncertainty_draws"] = ref_of(self.root, path)
             T.bind_model(self.root, T.ML, r, ["src/ra.R", "src/helper.R"], "src/ra.R.trace")
             F.wj(self.root, T.RECEIPT, r)
-            self.assertEqual(T.failing(T.run_execution(self.root)), set() if missing == 5 else {ML.R_UNCERTAINTY})
+            self.assertEqual(T.failing(T.run_execution(self.root)), set() if missing <= 10 else {ML.R_UNCERTAINTY})
 
     def test_uncertainty_commitments(self):
         for key, value in (("unit", "row"), ("level", 1), ("replicates", 199), ("seed", True),
@@ -452,6 +503,18 @@ class PlantedDefects(unittest.TestCase):
             spec["design"]["uncertainty"][key] = value
             T.write_project(self.root, spec)
             self.assertIn(ML.D_UNCERTAINTY, T.failing(T.run_design(self.root)))
+
+    def test_mode_b_discloses_unsupported_lift(self):
+        spec = T.make_spec("B")
+        spec["design"]["uncertainty"]["use"] = "required_for_lift"
+        T.write_project(self.root, spec)
+        estimate = F.rj(self.root, T.ML + "/uncertainty.json")["estimate"]
+        spec["design"]["metrics"]["min_improvement_over_baseline"] = estimate - .1
+        T.write_project(self.root, spec)
+        T._edit_json(self.root, T.RECEIPT, lambda r: r.update(lift_supported=False))
+        self.assertEqual(T.failing(T.run_execution(self.root)), {ML.R_CLAIM})
+        T._edit_json(self.root, T.RECEIPT, lambda r: r.update(disclosure="Lower bound below minimum"))
+        self.assertEqual(T.run_execution(self.root)["result"], "PASS")
 
     def test_lower_bound_required_for_lift(self):
         spec = T.make_spec()

@@ -1633,9 +1633,41 @@ def r_predictions(g, c):
     return g.add(R_PRED, not probs, _join(probs, f"{len(ids)} predictions bound to manifest rows"))
 
 
+def _delivery_problems(g, c):
+    """Compare each builder's delivered model scores with its own prediction evidence."""
+    outputs, _, _ = _snap_json(g, OUTPUTS_REL)
+    if g.gate_id == "G4ML" and "outputs" not in _dict(outputs):
+        # Standalone ML evidence can precede reconciliation. G4c requires a current G4b.
+        return []
+    delivered = _dict(_dict(_dict(outputs).get("outputs")).get(c.builder))
+    predictions = {r["row_id"]: r[".pred"] for r in c.predictions or []}
+    fallback = _dict(c.receipt).get("fallback_applied")
+    problems = []
+    for name in _dict(_dict(c.md).get("model_only")).get("outputs") or []:
+        ref = _dict(delivered.get(name))
+        snap = _snap(g, ref.get("path"))
+        if snap["err"] or snap["sha"] != ref.get("sha256"):
+            problems.append(f"{name}: missing or changed score output")
+            continue
+        rows, header, err = parse_csv(snap["data"])
+        if err:
+            problems.append(f"{name}: {err}")
+            continue
+        for row in rows:
+            if "fallback_applied" in header and row["fallback_applied"].lower() != str(fallback).lower():
+                problems.append(f"{name}: fallback_applied contradicts receipt")
+                break
+            rid = row.get("row_id")
+            if rid in predictions and ".pred" in header and not _close(row[".pred"], predictions[rid]):
+                problems.append(f"{name}: .pred differs from predictions.csv for row_id {rid!r}")
+                break
+    return problems
+
+
 def r_guard(g, c):
     if c.mode == "A":
-        return g.add(R_GUARD, True, "not applicable (Mode A: the decision uses model scores by contract)")
+        problems = _delivery_problems(g, c)
+        return g.add(R_GUARD, not problems, _join(problems, "no conflicting shared scores or fallback flags"))
     miss = c.missing("md", "receipt")
     if miss:
         return g.add(R_GUARD, False, miss)
@@ -1920,6 +1952,8 @@ def r_shared(g, runs):
     if probs:
         return g.add(R_SHARED, False, "; ".join(probs))
     (_, ca), (_, cb) = runs.items()
+    if ca.receipt.get("fallback_applied") is not cb.receipt.get("fallback_applied"):
+        probs.append("the builders disagree on fallback_applied")
     if ca.partitions() != cb.partitions():
         probs.append("the builders' split manifests assign rows to different partitions")
     fa, fb = ca.receipt.get("feature_list"), cb.receipt.get("feature_list")
@@ -2002,7 +2036,7 @@ def r_uncertainty(g, c):
     if not u or any(report.get(k) != v or isinstance(report.get(k), bool) for k, v in u.items()):
         return g.add(R_UNCERTAINTY, False, detail + "regenerate using locked settings")
     n = u["replicates"]
-    values = [_float(r["improvement"]) for r in rows if r["improvement"]]
+    values = [_float(r["improvement"]) for r in rows if r["improvement"] not in ("", "NA")]
     if (len(rows) != n or {r["replicate"] for r in rows} != {str(i) for i in range(1, n+1)}
             or len(values)*20 < n*19 or None in values):
         return g.add(R_UNCERTAINTY, False, detail + f"write ids 1..{n} with at least 95% finite draws")
@@ -2051,9 +2085,9 @@ def r_claim(g, c):
     fallback = c.mode == "A" and (not lift or any(_dict(s).get("status") == "failed" for s in statuses or []))
     ok = (ok and isinstance(lift, bool) and r.get("lift_supported") is lift
           and (c.mode != "A" or r.get("fallback_applied") is fallback)
-          and (not fallback and all(s["status"] == "held" for s in statuses) or text(r.get("disclosure"))))
+          and (lift and not fallback and all(s["status"] == "held" for s in statuses) or text(r.get("disclosure"))))
     g.add(R_CLAIM, ok, f"{c.receipt_rel}: use locked claim, document each assumption, lift_supported={lift}, "
-          f"fallback={fallback}. Disclose fallback or unresolved assumptions.")
+          f"fallback={fallback}. Disclose unsupported lift, fallback or unresolved assumptions.")
 
 
 REVIEW_REL = "artifacts/stage4/reviews/risk_reviewer_g4c.json"
@@ -2075,14 +2109,40 @@ def model_review(g, design, record):
           "resolve rejections and disclose uncertainty")
 
 
+def _legacy_lock(root):
+    """Replay an unversioned pre-ML lock only for the pin and designs it covered."""
+    from gates import techlock
+    lock = PP.document(root, LOCK_REL)
+    pin, ready = _dict(lock.get("pin")), _dict(lock.get("readiness"))
+    if (lock.get("tool") != techlock.TOOL or lock.get("actor") != techlock.ACTOR
+            or str(lock.get("stage")) != "3" or pin.get("path") != PP.PIN
+            or not ref_current(root, pin) or not ref_current(root, ready)):
+        return False
+    subjects = lock.get("subjects")
+    if not isinstance(subjects, list):
+        return False
+    subjects = {r["path"]: r for r in subjects if text(_dict(r).get("path"))}
+    record = PP.document(root, ready["path"])
+    checks = record.get("checks")
+    return (record.get("tool") == "readiness" and str(record.get("stage")) == "3"
+            and record.get("result") == PASS and isinstance(checks, list) and bool(checks)
+            and all(ref_current(root, subjects.get(path)) for path in (DESIGN_REL, LOCKED_REL))
+            and all(_dict(row).get("result") == PASS and text(row.get("check"))
+                    and not row["check"].startswith("ML design:") for row in checks))
+
+
 def _active(g, mode, design):
     if mode not in ("A", "B"):
         return False
-    if "ml_design" not in _dict(design):
-        pin = PP.document(g.root, PP.PIN)
-        if pin and not str(pin.get("workflow_version")).startswith("v3."):
-            g.extra["ml_status"] = "unverified_v2"
-            return False
+    if ("ml_design" in _dict(design) or os.path.lexists(os.path.join(g.root, ML_DIR))
+            or "provenance" in PP.document(g.root, PP.OUTPUTS)):
+        return True
+    pin = PP.document(g.root, PP.PIN)
+    version = pin.get("workflow_version")
+    if (version == "v2" or str(version).startswith("v2.")
+            or ("workflow_version" not in pin and _legacy_lock(g.root))):
+        g.extra["ml_status"] = "unverified_v2"
+        return False
     return True
 
 

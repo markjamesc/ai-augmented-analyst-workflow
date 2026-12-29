@@ -968,3 +968,11 @@ For projects, G3 validates `plausible_ranges` when supplied in the Grok design r
 ### Project model verification
 
 [Model commitments and evidence](stages.md#stage-3-model-commitments-in-project-runs) use the existing gates. G3 adds 15 design checks for A/B, including uncertainty, identification and limits on model-only comparisons. G4a and G4b compare locked Mode A model items between the two R builds. Descriptive parity remains three-way with zero mismatches. G4c runs 16 checks per builder, an additional shared-input check for A and an independent validity and assumptions review. Mode B protects the reconciled decision by its G4b hash. G4d and the Parent's technical locks require current evidence. Clean None runs add no checks or inputs.
+
+New A/B projects require `ml_design` in `artifacts/stage3_grok_design.json` even when the workflow pin omits `workflow_version`. The `unverified_v2` ML exemption requires an explicit V2 version or an unversioned pin with an existing Stage 3 lock binding the current pin, both designs and passing readiness without ML design checks. An ML design, a `provenance` key in Stage 4 outputs or an `artifacts/stage4/ml/` folder always activates verification for A/B.
+
+#### Known limits
+
+Mode A checks each model-only output's `.pred` against that builder's predictions for shared `row_id` values. Keep the full score even when the locked fallback determines the action. Both receipts must agree on `fallback_applied`, as must any matching output column. Reviewers must trace other score fields, aggregated or disjoint populations and actual actions against the locked rule. A free-text fallback cannot be executed by the gate.
+
+Distinct entry paths and hashes cannot establish independent implementations. The fixture uses separate fits but shares `model.R` for loading, derivation, bootstrap and delivery. A shared defect can make both builders agree on a wrong result.
