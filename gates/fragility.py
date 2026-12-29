@@ -8,7 +8,7 @@ from fractions import Fraction
 
 from gates.harness.files import (base, latest, newest, next_path, read, ref, require,
                                  save, versions)
-from gates.harness.tracks import live_paths
+from gates.harness.tracks import is_live_result, live_paths
 
 DEFAULT = {"schema_version": 1, "status": "not_assessable",
            "reason": "No quantitative range applies to this decision."}
@@ -386,10 +386,18 @@ def evidence_values(path):
 
 
 def pre_execution_declaration(root, tracks):
-    # A failed gate can still have exposed live results. Only skip unexecuted attempts.
-    receipts = map(read, versions(root / "gates/stage4_gate.json"))
-    first = min([p.stat().st_mtime_ns for paths in tracks for p in paths] +
-                [r["gate_started_epoch_ns"] for r in receipts if r["stage4"]["provenance"]["manifests"]])
+    first = min(p.stat().st_mtime_ns for paths in tracks for p in paths)
+    # Both saved results are required before execution. Their input snapshots
+    # survive partial runs that discard manifests and later identical rewrites.
+    for stage in (4, 5):
+        for path in versions(root / f"gates/stage{stage}_gate.json"):
+            receipt = read(path)
+            started = receipt["gate_started_epoch_ns"]
+            if stage == 4 and receipt["stage4"]["provenance"]["manifests"]:
+                first = min(first, started)
+            for item in receipt["inputs"]:
+                if is_live_result(item["path"]):
+                    first = min(first, started, item["mtime_ns"])
     original = {}
     for path in versions(root / "stage3/lock.json"):
         lock = read(path)

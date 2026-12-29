@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from gates import design_inputs, fragility as f, review_identity
-from gates.common import Gate
+from gates.common import Gate, ToolError
 from gates.harness import tracks
 from gates.harness.files import read
 from gates.tests.test_hardened_harness import SyntheticRun, PYTHON, R
@@ -258,6 +258,52 @@ class Workflow(SyntheticRun, unittest.TestCase):
         report = self.finish("small_flip")
         self.assertFalse(report["results"][0]["post_hoc"])
         self.assertEqual(report["overall"], "flip_found")
+
+    def test_missing_saved_result_before_lock(self):
+        current = self.put("stage4/track_a_result.json", {"rate": 80})
+        declaration = fixture()["declaration"]
+        path = "stage3/plausible_ranges.json"
+        self.put(path, declaration)
+        self.put("stage3/lock.json", dict(locked_at_epoch_ns=20, artifacts=[dict(path=path)]))
+        receipt = dict(gate_started_epoch_ns=30, stage4=dict(provenance=dict(manifests=[])))
+        for name in ("track_a_live_v2.json", "track_b/results_v12.json", "track_a/result.json",
+                     "track_b_results.json", "track_b/live.json", "track_a_result_v3.json",
+                     "runners.json", "track_a.sql"):
+            with self.subTest(name=name):
+                item = dict(path="stage4/" + name, mtime_ns=10)
+                self.put("gates/stage4_gate.json", dict(receipt, inputs=[item]))
+                expected = declaration if name in ("runners.json", "track_a.sql") else {}
+                self.assertEqual(f.pre_execution_declaration(self.root, [[current]]), expected)
+
+    def test_aborted_execution_before_relock(self):
+        live = json.dumps(fixture()["stage4_result"])
+        self.tracks(PYTHON.replace('{"answer":1}', live, 1), R.replace('{"answer":1}', live, 1))
+        results = [self.put(f"stage4/track_{t}_result.json", live) for t in "ab"]
+        runtime = tracks.runtime_identity
+
+        def missing_r(root, command, tools):
+            if command[0] == "Rscript":
+                raise ToolError("Rscript unavailable")
+            return runtime(root, command, tools)
+
+        with patch.object(tracks, "runtime_identity", missing_r), patch.object(
+                tracks, "invoke", wraps=tracks.invoke) as invoked:
+            failed = self.gate(4, 2)
+        self.assertIn("Rscript unavailable", str(failed))
+        self.assertEqual([(c.args[2]["track"], c.args[3]) for c in invoked.call_args_list],
+                         [("track_a", "fixture"), ("track_a", "live")])
+        self.assertEqual(failed["stage4"]["provenance"]["manifests"], [])
+        d = read(self.root / "stage3/plausible_ranges.json")
+        d["ranges"][0]["upper_change"] = 2
+        self.put("stage3/plausible_ranges_v2.json", d)
+        self.review(review_identity.subjects(self.root, 3), n=2)
+        self.close(3)
+        for path in results:
+            path.write_text(live)
+        self.close(4)
+        report = read(Path(self.cli("fragility").strip()))
+        self.assertTrue(report["results"][0]["post_hoc"])
+        self.assertEqual(report["overall"], "not_assessable")
 
     def test_failed_execution_before_relock(self):
         live = json.dumps(fixture()["stage4_result"])

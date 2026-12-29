@@ -68,6 +68,9 @@ class Records(unittest.TestCase):
         self.assertEqual(checks._hold_numbers("80%, 1,000, 0.5, 1.5x, 0.7pp, $2.5M"),
                          {"80", "1000", "0.5", "1.5", "0.7", "2.5"})
 
+    def test_thousands_with_unknown_unit(self):
+        self.assertEqual(list(holds.comparisons("Exceeds 1,000kg")), [])
+
     def test_omitted_restatement(self):
         with self.assertRaisesRegex(ValueError, "dropped locked hold"):
             checks.check_stage5_holds_and_limits(self.root)

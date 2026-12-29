@@ -61,6 +61,10 @@ def provenance(root):
             and trace.stat().st_size and trace.stat().st_mode & 0o7777 == 0o444, "missing Track B strace")
 
 
+def is_live_result(path):
+    return re.fullmatch(r"stage4/track_[ab](?:_|/)(?:results?|live)\.json", base(Path(path)).as_posix()) is not None
+
+
 def live_paths(directory, track):
     return [p for p in files(directory) if p.suffix == ".json"
             and track in str(p.relative_to(directory)).lower()
@@ -114,8 +118,7 @@ def runner_sources(root, design, commands):
         family = base(path)
         if family in (directory / "runners.json", directory / "lock.json"):
             continue
-        relative = str(family.relative_to(directory))
-        if re.fullmatch(r"track_[ab](?:_|/)(?:results?|live)\.json", relative):
+        if is_live_result(path.relative_to(root)):
             continue
         if path in sources:
             continue

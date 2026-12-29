@@ -11,7 +11,7 @@ FIELDS = set("""hold_id case_id kind scope metric operator threshold unit source
 trip_condition owner cadence persistence_rule expiry required_response provenance_status predecessor_id""".split())
 UNRESOLVED = ("owner", "cadence", "persistence_rule", "expiry", "required_response")
 NUMBER = re.compile(r"(?<![\w.])[-+]?\d+(?:,\d{3})*(?:\.\d+)?"
-                    r"(?:(?=(?:x|pp|k|m|bn)\b)|\b(?!\.\d))", re.I)
+                    r"(?:(?=(?:x|pp|k|m|bn)\b)|\b(?!\.\d|,\d{3}))", re.I)
 COMPARATORS = {
     ">=": ("at least", "no less than", "not fall below", ">=", "≥"),
     "<=": ("at most", "no more than", "not exceed", "up to", "<=", "≤"),
