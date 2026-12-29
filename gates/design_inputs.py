@@ -109,6 +109,7 @@ def design_inputs(d):
 
 def stage4_checks(g, d, o):
     """d: Grok design, o: Stage 4 outputs record."""
+    from gates.ml_branch import impls_for
     # ---- 1. interval method match
     declared = design_interval_methods(d)
     if declared is None:
@@ -120,7 +121,7 @@ def stage4_checks(g, d, o):
             if not (isinstance(iid, str) and iid.strip() and canon(method)):
                 problems.append(f"design interval_methods row {iid!r} needs an id and a written method")
                 continue
-            for impl in IMPLS:
+            for impl in impls_for(d, "interval_methods", iid):
                 got = (rec.get(impl) or {}).get(iid) if isinstance(rec.get(impl), dict) else None
                 if canon(got) is None:
                     problems.append(f"{iid}/{impl}: no method recorded (design names {method!r})")
@@ -145,7 +146,7 @@ def stage4_checks(g, d, o):
         missing = {}
         for impl in IMPLS:
             vals = rec.get(impl) if isinstance(rec.get(impl), dict) else {}
-            gone = [n for n in names if not _written(vals.get(n))]
+            gone = [n for n in names if impl in impls_for(d, "decision_inputs", n) and not _written(vals.get(n))]
             if gone:
                 missing[impl] = gone
         g.add(INPUTS_CHECK, bool(names) and not missing,

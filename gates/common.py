@@ -226,7 +226,7 @@ def approval_ok(rec):
             and isinstance(rec.get("approval_timestamp"), str) and TIMESTAMP_RE.match(rec["approval_timestamp"]) is not None)
 
 
-def review_checks(gate, review_rel, role, subjects, label):
+def review_checks(gate, review_rel, role, subjects, label, *, subject_refs=()):
     """Review coverage: the reviewer received every current subject whole, at the same path, with the current hash;
     no open must-fix finding. `subjects` are project-relative paths."""
     rv = gate.load(review_rel, f"{label} review record")
@@ -236,7 +236,8 @@ def review_checks(gate, review_rel, role, subjects, label):
     gate.add(f"{label} reviewer role", rv.get("role") == role, f"role must equal {role}")
     got = rv.get("subjects")
     got = {s.get("path"): (s.get("sha256") or "").lower() for s in got if isinstance(s, dict)} if isinstance(got, list) else {}
-    missing = []
+    # A reader that already hashed the bytes it parsed can supply those exact references.
+    missing = [r["path"] for r in subject_refs if not r["sha256"] or got.get(r["path"]) != r["sha256"]]
     for rel in subjects:
         cur = ref_of(gate.root, rel)
         if cur["sha256"] is None or got.get(rel) != cur["sha256"]:
@@ -249,6 +250,7 @@ def review_checks(gate, review_rel, role, subjects, label):
     gate.add(f"{label} findings well-formed", ok_shape, "findings: list of {class: must_fix|advisory, status: open|closed}")
     open_mf = [f.get("id") for f in (findings if ok_shape else []) if f.get("class") == "must_fix" and f.get("status") == "open"]
     gate.add(f"{label} no open must-fix", ok_shape and not open_mf, f"open must-fix: {open_mf}" if open_mf else "none open")
+    return rv
 
 
 def review_cost_checks(g, stage, roles=("second_designer", "risk_reviewer")):

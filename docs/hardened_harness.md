@@ -325,3 +325,5 @@ Use a separate `--ledger PATH` for simulations. For a written owner decision or 
 ## Manual monitoring
 
 See [monitoring](monitoring.md) for one registered hold, the local review outbox and the independent missed-run check.
+
+Project-layout model verification is outside the slim harness, which remains descriptive only.

@@ -129,7 +129,9 @@ def fixture_exercise(root):
                                 "G4b cannot be rehearsed on the fixtures")
                 continue
             outputs[o.get("name")] = hit
-        rec_o = {"fixture_only": True, "fixtures": {i: dict(fixtures) for i in SG.IMPLS}, "outputs": {i: dict(outputs) for i in SG.IMPLS}}
+        rec_o = {"fixture_only": True}
+        for kind, refs in (("fixtures", fixtures), ("outputs", outputs)):
+            rec_o[kind] = {i: {k: v for k, v in refs.items() if i in SG.ML.impls_for(d, kind, k)} for i in SG.IMPLS}
         os.makedirs(os.path.join(mirror, "artifacts/stage4"), exist_ok=True)
         with open(os.path.join(mirror, SG.OUTPUTS), "w", encoding="utf-8") as fh:
             json.dump(rec_o, fh)

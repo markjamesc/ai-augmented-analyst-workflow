@@ -4,6 +4,8 @@ All notable changes to this design draft are recorded here. Dates are America/Ch
 
 ## Unreleased
 
+- V3 Milestone 7 adds opt-in project model verification, paired uncertainty, identification review and execution provenance. D1 now permits the single locked Mode B decision path before G4b. A documented Stage 3 duplicate-profile exemption converts only the identical-profile failure to a warning. Clean None runs retain their existing checks.
+
 - V3 Milestone 6 adds optional Stage 3 input pairs and bounded Stage 5 joint fragility checks. Reports retain single-input results and the locked action. The full-cap calculation took 1.295 seconds for ten pairs and 100,000 tested joint points.
 
 - V3 Milestone 5 adds a manual, notification-only hold monitor and independent missed-run check. The selected locked track runs in isolation on a fresh snapshot. Unsigned results and local review requests stay outside the run.

@@ -80,3 +80,12 @@ For each kind of judgment, check that one general rule maps the verified inputs 
 Recompute each number in the trace condition, including trial cost against the cap and achievable precision against the threshold. Check that `applied_branch` is the branch the sealed condition actually falls in, and that the recommended action is the one the locked decision rule selects for that branch (or the fallback, if a recorded gap is shown in the deliverable).
 
 Check the assembled question for a missing slot (window, unit, or what a blank record means) and for a causal claim inferred from a plain comparison. Confirm whether each source defines the term or only stands in for it.
+
+### Model checklist for A and B
+
+Agreement between builders is not evidence of validity. At Stage 3 challenge the model justification, alternative rule, timing and grouped split, target availability, baseline fairness, metric direction, uncertainty unit and each identification assumption. At G4c independently try to invalidate the model even when G4b passes.
+
+- Inspect feature definitions for future information, transformed targets, cross-partition aggregates, near duplicates and unexpected group overlap. Verify any duplicate-profile exemption against the data.
+- Inspect every `ml_rows()` call, preprocessing and tuning step, validation and single final test use. Check for helper replacement, bypassed logging and any second look. Verify baseline derivation row by row for prior_period and locked_rule.
+- Check independent entry scripts, reruns, bootstrap seed, paired resampling, omitted draws, interval, threshold sensitivity, subgroup coverage, fallback and disclosure. Challenge causal wording and any diagnostic changing a decision through interpretation. Treat leakage, unsupported lift or altered decisions as must-fix findings.
+- Include both the receipt and provenance for every builder in review subjects. In `risk_reviewer_g4c.json`, write `model_review.reviewer` with tool `claude` and model, `validity` with verdict and reason, and `assumptions` with id, verdict and reason for each locked assumption. Use accepted, uncertain or rejected. Include `model_review.disclosure` for uncertainty. Rejection blocks release.

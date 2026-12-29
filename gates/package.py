@@ -19,7 +19,8 @@ hash, kind, logical name (the path without its _vNN), version and the files it d
 D1 ruling (2026-12-14, design owner): a missing path that the locked design's methodology declares as a Stage 4 file the
 R design contract requires (validation_components, receipt_dependencies, replay_outputs) is a declared forward reference:
 listed as FORWARD <path> (lint output "forward"; the G3/readiness lint detail), not a finding. G4d FAILs while any declared
-forward path is still missing. Every other missing path still FAILs at Stage 3. Declared forward paths are outside the
+forward path is still missing. Mode B adds its single reconciled decision path to this set.
+Every other missing path still FAILs at Stage 3. Declared forward paths are outside the
 Stage 3 package closure (manifest), so the Stage 3 lock stays valid when Stage 4 creates them.
 
 CLI: python3 -m gates.package build <root> [--stage 3]   writes artifacts/stage3/package_manifest.json (atomic) and prints it
@@ -213,7 +214,7 @@ def declared_forward(root):
     """D1 ruling (2026-12-14, design owner): the Stage 4 files the R design contract (dd7dc47) requires the locked design to
     name before they exist are declared forward references. Exactly these methodology fields of
     artifacts/stage3_locked_design.json count: operational.validation_components (R-A and R-B builder scripts, harness,
-    configuration, input extract), receipt_dependencies (every receipt role) and replay_outputs. Returns the sorted list of
+    configuration, input extract), receipt_dependencies (every receipt role) and replay_outputs. Mode B also names its one decision output in the Grok design. Returns the sorted list of
     project-relative paths (absolute or parent-escaping paths are never declared)."""
     full = os.path.join(root, LOCKED_DESIGN)
     if not os.path.isfile(full):
@@ -223,6 +224,14 @@ def declared_forward(root):
     if not isinstance(m, dict):
         return []
     paths = []
+    # Mode B freezes this one reconciled output after G4b.
+    if obj.get("ml_mode") == "B":
+        from gates import ml_branch as ml
+        from gates.project_provenance import document
+        md = document(root, ml.DESIGN_REL).get("ml_design")
+        decision = md.get("decision_output") if isinstance(md, dict) else None
+        if isinstance(decision, dict) and isinstance(decision.get("path"), str):
+            paths.append(decision["path"])
     op = m.get("operational") if isinstance(m.get("operational"), dict) else {}
     vc = op.get("validation_components") if isinstance(op.get("validation_components"), dict) else {}
     for k in ("R-A", "R-B", "harness", "configuration", "input"):

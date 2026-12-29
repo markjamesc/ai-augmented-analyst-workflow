@@ -16,6 +16,42 @@ def document(root, name):
     return data if not error and isinstance(data, dict) else {}
 
 
+def manifest_signals(root, m, impl, execution_id, lock, snapshot, bind):
+    """Shared execution checks. The caller binds the track-specific products."""
+    signals = set()
+    if (m.get("track") != impl or m.get("execution_id") != execution_id
+            or m.get("stage3_lock") != lock or m.get("mode") != lock_mode.mode(root)
+            or m.get("fixture_only")):
+        signals.add("PROV_LOCK_MISMATCH")
+    issues = m.get("signals")
+    if not isinstance(issues, list) or (not issues and m.get("verdict") != "PASS"):
+        signals.add("PROV_TRACE_INCOMPLETE")
+    else:
+        for issue in issues:
+            code = issue.get("code") if isinstance(issue, dict) else issue
+            signals.add(code if isinstance(code, str) and code in provenance.CODES else "PROV_TRACE_INCOMPLETE")
+    if m.get("end_lock", lock) != lock:
+        signals.add("PROV_LOCK_MISMATCH")
+    snap = m.get("snapshot")
+    if not isinstance(snap, dict) or snap.get("unchanged", True) is not True or any(snap.get(k) != snapshot.get("sha256") for k in
+            ("expected_sha256", "before_sha256", "opened_sha256", "after_sha256")):
+        signals.add("PROV_SNAPSHOT_MISMATCH")
+    sources = m.get("sources")
+    if not isinstance(sources, list) or not sources:
+        signals.add("PROV_SOURCE_MISMATCH")
+    else:
+        for src in sources:
+            if not isinstance(src, dict):
+                signals.add("PROV_SOURCE_MISMATCH")
+                continue
+            digest = src.get("reviewed_sha256")
+            bind(dict(path=src.get("path"), sha256=digest), "PROV_SOURCE_MISMATCH")
+            if digest != src.get("staged_sha256") or digest != src.get("after_sha256"):
+                signals.add("PROV_SOURCE_MISMATCH")
+    bind(m.get("trace"), "PROV_TRACE_INCOMPLETE")
+    return signals
+
+
 def check(g, outputs=None, *, downstream=False):
     root = g.root
     o = document(root, OUTPUTS) if outputs is None else outputs
@@ -60,35 +96,7 @@ def check(g, outputs=None, *, downstream=False):
         if not bind(item, "PROV_TRACE_INCOMPLETE"):
             continue
         m = document(root, item["path"])
-        if (m.get("track") != impl or m.get("execution_id") != p.get("execution_id")
-                or m.get("stage3_lock") != lock or m.get("mode") != lock_mode.mode(root)
-                or m.get("fixture_only")):
-            signals.add("PROV_LOCK_MISMATCH")
-        issues = m.get("signals")
-        if not isinstance(issues, list) or (not issues and m.get("verdict") != "PASS"):
-            signals.add("PROV_TRACE_INCOMPLETE")
-        else:
-            for issue in issues:
-                code = issue.get("code") if isinstance(issue, dict) else issue
-                signals.add(code if isinstance(code, str) and code in provenance.CODES else "PROV_TRACE_INCOMPLETE")
-        if m.get("end_lock", lock) != lock:
-            signals.add("PROV_LOCK_MISMATCH")
-        snap = m.get("snapshot")
-        if not isinstance(snap, dict) or snap.get("unchanged", True) is not True or any(snap.get(k) != snapshot.get("sha256") for k in
-                ("expected_sha256", "before_sha256", "opened_sha256", "after_sha256")):
-            signals.add("PROV_SNAPSHOT_MISMATCH")
-        sources = m.get("sources")
-        if not isinstance(sources, list) or not sources:
-            signals.add("PROV_SOURCE_MISMATCH")
-        else:
-            for src in sources:
-                if not isinstance(src, dict):
-                    signals.add("PROV_SOURCE_MISMATCH")
-                    continue
-                digest = src.get("reviewed_sha256")
-                bind(dict(path=src.get("path"), sha256=digest), "PROV_SOURCE_MISMATCH")
-                if digest != src.get("staged_sha256") or digest != src.get("after_sha256"):
-                    signals.add("PROV_SOURCE_MISMATCH")
+        signals.update(manifest_signals(root, m, impl, p.get("execution_id"), lock, snapshot, bind))
         for section in ("fixtures", "outputs"):
             refs = o.get(section)
             refs = refs.get(impl) if isinstance(refs, dict) else None
@@ -97,7 +105,6 @@ def check(g, outputs=None, *, downstream=False):
             else:
                 for output in refs.values():
                     bind(output, "PROV_OUTPUT_MISMATCH")
-        bind(m.get("trace"), "PROV_TRACE_INCOMPLETE")
     if downstream:
         for gid in ("G4a", "G4b"):
             ok, _, _, rec = gate_record_read(root, gid)

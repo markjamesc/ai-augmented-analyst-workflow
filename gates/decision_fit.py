@@ -190,6 +190,7 @@ def hold_triggers(oh):
 
 def stage4_checks(g, d, o):
     """d: Grok design, o: Stage 4 outputs record."""
+    from gates.ml_branch import impls_for
     root = g.root
     oh = d.get("owner_holds") if isinstance(d.get("owner_holds"), dict) else None
     suppressed, by_impl, sets, missing_cols, unread = 0, {}, {}, {}, []
@@ -202,6 +203,8 @@ def stage4_checks(g, d, o):
         hv = {v for v in do.get("hold_values") or [] if text(v)}
         need = [c for c in [fin] + rfs + [t[0] for t in (trig or {}).values() if t] if text(c)]
         for impl, outs in sorted((o.get("outputs") or {}).items()) if isinstance(o.get("outputs"), dict) else []:
+            if impl == "sql" and impl not in impls_for(d, "outputs", name):
+                continue
             ref = (outs or {}).get(name) if isinstance(outs, dict) else None
             tb = _table(root, ref)
             if tb is None:

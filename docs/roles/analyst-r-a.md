@@ -36,3 +36,7 @@
 - Seeing or asking for the private answer key.
 - Overwriting or resealing any sent, reviewed, or frozen file. Corrections are new versions.
 - Writing to any live system.
+
+### Locked models
+
+Use the [Stage 4 model procedure](../stages.md#stage-4-model-evidence-and-recovery) only for locked A or assigned B. Report missing commitments before fitting. Use the manifest and shipped `ml_rows()` for every step. Fit independently on training rows, validate, score the test once against the locked baseline and reproduce with a fresh state. Preserve row keys, grain, rule actions and holds. Write your own predictions, usage, uncertainty and provenance before the receipt. In B wait for G4b and verify the original decision hash after scoring.

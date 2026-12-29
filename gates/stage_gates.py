@@ -15,8 +15,10 @@ import json
 import os
 import re
 from decimal import Decimal, InvalidOperation
+from itertools import combinations
 from pathlib import Path
 
+from gates import ml_branch as ML
 from gates import check_contract as CC
 from gates import package as PKG
 from gates import techlock as TL
@@ -765,6 +767,7 @@ def g3_core_checks(g):
     DI.plausible_ranges(g, d)
     CC.adversarial_checks(g, d)
     g.add("ML mode explicit", M.is_list(s3) and M.dollar(s3, "ml_mode") in ("None", "A", "B"), "ml_mode None | A | B")
+    ML.project_design(g, M.dollar(s3, "ml_mode") if M.is_list(s3) else None, d)
     fx = d.get("fixtures")
     ok = isinstance(fx, list) and len(fx) > 0
     fids = []
@@ -1414,15 +1417,15 @@ def g4a(root):
     d, o = _design_and_outputs(g)
     fx = d.get("fixtures") if isinstance(d.get("fixtures"), list) else []
     g.add("Fixtures declared", bool(fx), "design fixtures")
-    declared = {f.get("id") for f in fx if isinstance(f, dict)}
     for impl in IMPLS:
+        declared = {f.get("id") for f in fx if isinstance(f, dict) and impl in ML.impls_for(d, "fixtures", f.get("id"))}
         got = set(((o.get("fixtures") or {}).get(impl) or {}).keys()) if isinstance(o.get("fixtures"), dict) else set()
         g.add(f"{impl}: fixture outputs match the declared set", got == declared, f"missing {sorted(declared - got)}; extra {sorted(got - declared)}")
     reports = []
     for f in fx:
         f = f if isinstance(f, dict) else {}
         wa = f.get("worked_answer")
-        for impl in IMPLS:
+        for impl in ML.impls_for(d, "fixtures", f.get("id")):
             r = _impl_ref(g, o, "fixtures", impl, f.get("id"))
             lab = f"Fixture {f.get('id')} {impl}"
             if not (ref_current(root, r) and ref_current(root, wa)):
@@ -1432,7 +1435,7 @@ def g4a(root):
             reports.append({"fixture": f.get("id"), "impl": impl, "match": ok, **det})
             g.add(f"{lab} matches worked answer", ok, f"mismatches={det.get('mismatch_count')}; {det.get('error', '')}".strip("; "))
     g.extra["comparisons"] = reports
-    PP.parity(g, reports, len(fx) * len(IMPLS))
+    PP.parity(g, reports, sum(len(ML.impls_for(d, "fixtures", _obj(f).get("id"))) for f in fx))
     return g.result()
 
 
@@ -1445,15 +1448,15 @@ def g4b(root):
     outs = (d.get("reconciliation") or {}).get("outputs") if isinstance(d.get("reconciliation"), dict) else None
     outs = outs if isinstance(outs, list) else []
     g.add("Reconciliation outputs declared", bool(outs), "design reconciliation.outputs")
-    declared = {x.get("name") for x in outs if isinstance(x, dict)}
     for impl in IMPLS:
+        declared = {x.get("name") for x in outs if isinstance(x, dict) and impl in ML.impls_for(d, "outputs", x.get("name"))}
         got = set(((o.get("outputs") or {}).get(impl) or {}).keys()) if isinstance(o.get("outputs"), dict) else set()
         g.add(f"{impl}: outputs match the declared set", got == declared, f"missing {sorted(declared - got)}; extra {sorted(got - declared)}")
     total, reports = 0, []
     for x in outs:
         x = x if isinstance(x, dict) else {}
-        refs = {impl: _impl_ref(g, o, "outputs", impl, x.get("name")) for impl in IMPLS}
-        for a, b in (("ra", "rb"), ("ra", "sql"), ("rb", "sql")):
+        refs = {impl: _impl_ref(g, o, "outputs", impl, x.get("name")) for impl in ML.impls_for(d, "outputs", x.get("name"))}
+        for a, b in combinations(refs, 2):
             lab = f"{x.get('name')}: {a} vs {b}"
             if not (ref_current(root, refs[a]) and ref_current(root, refs[b])):
                 g.add(f"{lab} exact match", False, "both outputs must be current {path, sha256} (frozen)")
@@ -1466,7 +1469,7 @@ def g4b(root):
             tol = " (design tolerance on " + ", ".join(det.get("tolerance_fields") or []) + ")" if det.get("tolerance_fields") else " (full-field exact)"
             g.add(f"{lab} exact match", ok, f"mismatches={det.get('mismatch_count')}{tol} {det.get('error', '')}".strip())
     g.add("Mismatch count 0", total == 0, f"{total} mismatches")
-    PP.parity(g, reports, len(outs) * 3)
+    PP.parity(g, reports, sum(1 if len(ML.impls_for(d, "outputs", _obj(x).get("name"))) == 2 else 3 for x in outs))
     g.extra["mismatch_count"] = total
     g.extra["comparisons"] = reports
     repair.cap_checks(g, gates_scope={"G4a", "G4b"})
@@ -1493,11 +1496,15 @@ def g4c_core_checks(g):
             if isinstance(r, dict) and text(r.get("path")):
                 files.append(r["path"])
     corr = corrections_checks(g, root)
-    review_checks(g, "artifacts/stage4/reviews/risk_reviewer_g4c.json", "risk_reviewer", files + corr, "Risk Reviewer post-reconciliation")
+    design = _plain(GROK_DESIGN, g) or {}
+    mode = _obj(_plain(ML.LOCKED_REL, g)).get("ml_mode")
+    review = review_checks(g, ML.REVIEW_REL, "risk_reviewer", files + corr, "Risk Reviewer post-reconciliation",
+                           subject_refs=ML.review_subjects(g, mode, design))
     # FIX_PLAN_v01 item 6: decision fit (same rule; no owner hold suppressed). Through readiness it blocks the Stage 4 lock.
-    DF.stage4_checks(g, _plain(GROK_DESIGN, g) or {}, o)
+    DF.stage4_checks(g, design, o)
     # gates/interval-and-inputs-v01: the Stage 4 results name the designed interval method and print every decision input.
-    DI.stage4_checks(g, _plain(GROK_DESIGN, g) or {}, o)
+    DI.stage4_checks(g, design, o)
+    ML.project_execution(g, mode, design, review)
 
 
 CORRECTIONS = "artifacts/stage4/corrections.json"

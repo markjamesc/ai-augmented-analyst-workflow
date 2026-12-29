@@ -220,14 +220,15 @@ CSV_SUMMARY = "customer_id,total,n_orders,decision\nc1,15.5,2,expand\nc2,7,1,hol
 CSV_ORDERS = "id,customer_id,amount\n1,c1,10\n2,c1,5.5\n3,c2,7\n4,c3,10\n"
 
 
-def build_r_project(root, last=4):
+def build_r_project(root, last=4, *, extras=None, first=1):
     wt(root, SCHEMA_PATH, SCHEMA_TEXT)
+    settings = dict(EXTRAS, **(extras or {}))
     extras = os.path.join(os.path.dirname(root), os.path.basename(root) + "-extras.json")
     with open(extras, "w") as fh:
-        json.dump(EXTRAS, fh)
+        json.dump(settings, fh)
     rs = rscript()
     env = dict(os.environ, PATH=os.path.dirname(rs) + os.pathsep + os.environ.get("PATH", ""))
-    p = subprocess.run([rs, os.path.join(HERE, "make_r_project.R"), r_repo(), root, extras, str(last)],
+    p = subprocess.run([rs, os.path.join(HERE, "make_r_project.R"), r_repo(), root, extras, str(last), str(first)],
                        capture_output=True, text=True, env=env)
     if p.returncode != 0:
         raise RuntimeError(p.stdout + p.stderr)
@@ -313,7 +314,7 @@ SQL = {
 }
 
 
-def make_snapshot(path, dup_order=False):
+def make_snapshot(path, dup_order=False, *, model=False):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     if os.path.exists(path):
         os.remove(path)
@@ -323,6 +324,11 @@ def make_snapshot(path, dup_order=False):
     rows = [(1, "c1", 10), (2, "c1", 5.5), (3, "c2", 7), (4, "c3", 10)] + ([(3, "c2", 7)] if dup_order else [])
     con.executemany("INSERT INTO orders VALUES (?,?,?)", rows)
     con.executemany("INSERT INTO customers VALUES (?)", [("c1",), ("c2",), ("c3",)])
+    if model:
+        import csv
+        con.execute("CREATE TABLE units(row_id TEXT PRIMARY KEY, time_value TEXT, group_id TEXT, partition TEXT, x1 REAL, y REAL)")
+        with open(os.path.join(HERE, "r/ml_e2e/units.csv"), encoding="utf-8") as fh:
+            con.executemany("INSERT INTO units VALUES (:row_id,:time_value,:group_id,:partition,:x1,:y)", csv.DictReader(fh))
     con.commit()
     con.close()
 
@@ -333,7 +339,7 @@ SNAPSHOT_ID = "snap-A"
 def add_stage3(root, sql_overrides=None, design_extra=None):
     """design_extra: fields merged into the Grok design before the reviews are written (rc2 M5: a design with owner
     holds declared before the lock, so no locked file is edited afterwards)."""
-    make_snapshot(os.path.join(root, "data/snapshot.sqlite"))
+    make_snapshot(os.path.join(root, "data/snapshot.sqlite"), model="ml_design" in (design_extra or {}))
     gates = []
     for name, (kind, q) in SQL.items():
         q = (sql_overrides or {}).get(name, q)
@@ -382,6 +388,13 @@ def add_stage3(root, sql_overrides=None, design_extra=None):
     design.setdefault("decision_rule", {"id": "D1", "branches": {"above threshold": "expand", "below threshold": "hold"}, "fallback": "hold"})
     add_cost(root, "3")
     design.update(design_extra or {})
+    if (design.get("ml_design") or {}).get("model_only"):
+        tol = dict(fields=[".pred"], absolute_tolerance=1e-9, relative_tolerance=0,
+                   rounding_reason="Floating point linear fit")
+        design["fixtures"].append(dict(id="F-ML-1", keys=["row_id"], tolerance=tol,
+                                       input=wt(root, "fixtures/unit.csv", "row_id,x1,amount\nexample,15,15\n"),
+                                       worked_answer=wt(root, "fixtures/score.csv", "row_id,.pred,action\nexample,3.5,hold\n")))
+        design["reconciliation"]["outputs"].append(dict(name="scores", keys=["row_id"], tolerance=tol))
     wj(root, "artifacts/stage3_grok_design.json", design)
     add_check_contract(root, gates)
     subj = design["review_subjects"]
