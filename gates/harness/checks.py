@@ -1,9 +1,6 @@
 """Slim stage checks, applied to the latest numbered artifacts."""
 import re
-import sqlite3
-from contextlib import closing
 from decimal import Decimal
-from fractions import Fraction
 from pathlib import Path
 
 from gates import lock_mode, stage1_advisor
@@ -258,10 +255,7 @@ def _schema_tables(catalog_dict):
     return tables
 
 
-def _declared_schema_checks(stage1_decision_text, tables):
-    """Return (checked_count, has_missing) for Stage 1 schema references."""
-    fields = set().union(*tables.values()) if tables else set()
-    checked = 0
+def declarations(stage1_decision_text):
     clean_text = stage1_decision_text.replace("**", "")
     lines = clean_text.splitlines()
     for idx, raw_line in enumerate(lines):
@@ -284,13 +278,21 @@ def _declared_schema_checks(stage1_decision_text, tables):
             name = item.strip(" .`*").lower()
             if not name:
                 continue
-            checked += 1
-            if "." in name:
-                table, field = name.split(".", 1)
-                if field not in tables.get(table, set()):
-                    return checked, True
-            elif name not in (tables if kind.startswith("table") else fields):
+            yield name, kind.startswith("table")
+
+
+def _declared_schema_checks(stage1_decision_text, tables):
+    """Return (checked_count, has_missing) for Stage 1 schema references."""
+    fields = set().union(*tables.values()) if tables else set()
+    checked = 0
+    for name, is_table in declarations(stage1_decision_text):
+        checked += 1
+        if "." in name:
+            table, field = name.split(".", 1)
+            if field not in tables.get(table, set()):
                 return checked, True
+        elif name not in (tables if is_table else fields):
+            return checked, True
     if checked == 0:
         for ident in re.findall(r"`([A-Za-z_][\w.]*)`", stage1_decision_text):
             low = ident.lower()
@@ -361,41 +363,7 @@ def _missingness_scope(decision, question, refs):
     return referenced
 
 
-def _reported_high_missingness(column, table):
-    """Rates are fractions, pct fields are percentage points. None needs a scan."""
-    rates = {}
-    rows = column.get("row_count", table.get("row_count"))
-    for kind in ("missing", "null", "blank"):
-        for suffix, scale in (("_rate", 1), ("_pct", 100), ("_percent", 100)):
-            value = column.get(kind + suffix)
-            if isinstance(value, (int, float)):
-                rates[kind] = max(rates.get(kind, 0), Fraction(str(value)) / scale)
-        count = column.get(kind + "_count")
-        if isinstance(rows, (int, float)) and rows > 0 and isinstance(count, (int, float)):
-            rates[kind] = max(rates.get(kind, 0), Fraction(str(count)) / Fraction(str(rows)))
-    if max(rates.get("missing", 0), rates.get("null", 0) + rates.get("blank", 0)) >= Fraction(1, 10):
-        return True
-    # Low null and blank rates alone say nothing about NA and N/A sentinels.
-    if "missing" in rates:
-        return False
-    return None
-
-
-def _high_missingness(db, table, columns):
-    """One aggregate scan per relation. Only column names leave this function."""
-    def quote(name):
-        return '"' + name.replace('"', '""') + '"'
-
-    tests = []
-    for name in columns:
-        field = quote(name)
-        tests.append(f"10 * sum({field} IS NULL OR upper(trim({field}, :ws)) IN ('', 'NA', 'N/A')) >= count(*)")
-    query = f"SELECT {', '.join(tests)} FROM {quote(table)}"
-    flags = db.execute(query, {"ws": " \t\n\r\v\f"}).fetchone()
-    return [name for name, high in zip(columns, flags) if high]
-
-
-def _check_skip_data(root, schema, decision, question):
+def _check_skip_flags(schema):
     def check_flags(item):
         for key in ("surprises", "conflicts", "ambiguities", "data_quality_flags"):
             if isinstance(item.get(key), list) and item[key]:
@@ -403,37 +371,10 @@ def _check_skip_data(root, schema, decision, question):
                 raise ValueError(f"{_SKIP_ERROR} Recorded {key}{location}.")
 
     check_flags(schema)
-    names = {col["name"] for obj in schema.get("objects", []) for col in obj.get("columns", [])}
-    refs = {name: re.compile(rf"(?<!\w){re.escape(name)}(?!\w)", re.I) for name in names}
-    scope = _missingness_scope(decision, question, refs)
-    high, scans = [], []
     for obj in schema.get("objects", []):
         check_flags(obj)
-        columns = []
         for col in obj.get("columns", []):
             check_flags(col)
-            name = col["name"]
-            if name not in scope:
-                continue
-            reported = _reported_high_missingness(col, obj)
-            if reported is None:
-                columns.append(name)
-            elif reported:
-                high.append(name)
-        if columns and obj.get("type", "table") in ("table", "view"):
-            scans.append((obj["name"], columns))
-
-    if scans:
-        uri = (root / "input/data.sqlite").resolve().as_uri() + "?mode=ro&immutable=1"
-        try:
-            with closing(sqlite3.connect(uri, uri=True)) as db:
-                db.execute("PRAGMA query_only=ON")
-                for table, columns in scans:
-                    high.extend(_high_missingness(db, table, columns))
-        except sqlite3.Error:
-            raise ValueError(f"{_SKIP_ERROR} Cannot inspect the input snapshot.") from None
-    require(not high, f"{_SKIP_ERROR} Found high missingness on referenced columns "
-                      f"({', '.join(sorted(set(high)))}).")
 
 
 def check_schema_confirmation(root, reason):
@@ -447,9 +388,7 @@ def check_schema_confirmation(root, reason):
     notes = [reason] + [p.read_text() for p in catalog.prose_files(directory) if p.suffix != ".json"]
     require(not detect_stage2_material_surprise(decision, schema, "\n".join(notes)),
             "material schema surprise requires a Stakeholder check")
-    questions = ("stage2_question.md", "stage2_framing.md")
-    question = latest(directory, *questions).read_text() if any(versions(directory / q) for q in questions) else ""
-    _check_skip_data(root, schema, decision, question)
+    _check_skip_flags(schema)
 
 
 def record_stage2_no_surprise_skip(root, reason):

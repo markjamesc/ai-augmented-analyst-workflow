@@ -11,7 +11,7 @@ import sys
 import time
 from pathlib import Path
 
-from gates import executive_brief, lock_mode
+from gates import executive_brief, lock_mode, feasibility, review_identity
 from gates.common import ToolError, sha256_bytes, sha256_file
 from . import catalog, evidence
 from .checks import record_stage2_no_surprise_skip
@@ -132,10 +132,16 @@ def status(root):
 def parser():
     cli = argparse.ArgumentParser(prog="python3 -m gates.harness")
     commands = cli.add_subparsers(dest="action", required=True)
-    for name in ("exec-brief", "signoff-brief", "stage2-skip",
+    for name in ("identity", "feasibility", "exec-brief", "signoff-brief", "stage2-skip",
                  "init", "signoff", "catalog", "gate", "verify", "lock", "stakeholder", "review", "tool-run", "timing", "status"):
         p = commands.add_parser(name)
         p.add_argument("root", type=Path)
+        if name == "identity":
+            p.add_argument("--stage", required=True, type=int, choices=range(1, 6))
+            p.add_argument("--builder-tool", required=True)
+            p.add_argument("--builder-model", required=True)
+            p.add_argument("--builder-session")
+            p.add_argument("--builder-capture")
         if name == "exec-brief":
             p.add_argument("--stage", required=True, type=int, choices=(1, 2, 5))
         if name == "stage2-skip":
@@ -173,7 +179,17 @@ def parser():
 
 
 def dispatch(root, a, cmd):
-    if a.action == "exec-brief":
+    if a.action in ("gate", "verify", "lock"):
+        start = read(root / "run_start.json")
+        if str(start.get("workflow_version", "")).lower().startswith("v2") or "workflow_version" not in start:
+            raise ValueError(f"legacy run requires recorded workflow_commit {start.get('workflow_commit')}")
+    if a.action == "identity":
+        print(review_identity.emit(root, a))
+    elif a.action == "feasibility":
+        failures = feasibility.run(root)
+        print(json.dumps(failures, separators=(",", ":")))
+        return int(bool(failures))
+    elif a.action == "exec-brief":
         print(executive_brief.executive_brief(root, a.stage))
     elif a.action == "signoff-brief":
         print(executive_brief.format_analyst_signoff_brief(root))
@@ -231,10 +247,10 @@ def main(argv=None):
         finally:
             os.close(handle)
     except ToolError as exc:
-        print("TOOL_ERROR", exc, file=sys.stderr)
+        print("TOOL_ERROR", "feasibility unavailable" if a.action == "feasibility" else exc, file=sys.stderr)
         return 2
     except (OSError, ValueError, TypeError, KeyError, AttributeError, sqlite3.Error, subprocess.SubprocessError) as exc:
-        print(str(exc), file=sys.stderr)
+        print("feasibility unavailable" if a.action == "feasibility" else str(exc), file=sys.stderr)
         return 2
 
 

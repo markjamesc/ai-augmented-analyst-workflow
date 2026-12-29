@@ -22,6 +22,7 @@ from gates import techlock as TL
 from gates import feasibility_ruling as FR
 from gates import decision_fit as DF
 from gates import design_inputs as DI
+from gates import project_provenance as PP
 from gates import methodology as M
 from gates import procedure as P
 from gates import guards, reconcile, repair, sql_select_only
@@ -1385,6 +1386,7 @@ def _design_and_outputs(g):
     bad3 = [f"{n}: {d}" for n, ok, d in TL.validate(g.root, "3") if not ok]
     g.add("Stage 3 technical lock valid", not bad3, f"{bad3[:3]}" if bad3 else "valid; bound evidence current")
     snapshot_binding_checks(g, g.root, o)
+    PP.check(g, o)
     return d, o
 
 
@@ -1419,6 +1421,7 @@ def g4a(root):
             reports.append({"fixture": f.get("id"), "impl": impl, "match": ok, **det})
             g.add(f"{lab} matches worked answer", ok, f"mismatches={det.get('mismatch_count')}; {det.get('error', '')}".strip("; "))
     g.extra["comparisons"] = reports
+    PP.parity(g, reports, len(fx) * len(IMPLS))
     return g.result()
 
 
@@ -1452,6 +1455,7 @@ def g4b(root):
             tol = " (design tolerance on " + ", ".join(det.get("tolerance_fields") or []) + ")" if det.get("tolerance_fields") else " (full-field exact)"
             g.add(f"{lab} exact match", ok, f"mismatches={det.get('mismatch_count')}{tol} {det.get('error', '')}".strip())
     g.add("Mismatch count 0", total == 0, f"{total} mismatches")
+    PP.parity(g, reports, len(outs) * 3)
     g.extra["mismatch_count"] = total
     g.extra["comparisons"] = reports
     repair.cap_checks(g, gates_scope={"G4a", "G4b"})
@@ -1468,6 +1472,7 @@ def g4c(root):
 def g4c_core_checks(g):
     """Every G4c check (shared with gates.readiness at Stage 4)."""
     root = g.root
+    PP.check(g, downstream=True)
     okb, detb, refb = gate_record_current(root, "G4b")
     g.add("G4b PASS and current", okb, detb)
     o = _plain(OUTPUTS, g) or {}
@@ -1519,6 +1524,7 @@ WG_REPORT = "artifacts/workflow_gate_status.json"
 
 def g4d(root):
     g = Gate("G4d", root)
+    PP.check(g, downstream=True)
     for gid in LOWER:
         ok, det, ref = gate_record_current(root, gid)
         g.add(f"{gid} PASS and current", ok, det)

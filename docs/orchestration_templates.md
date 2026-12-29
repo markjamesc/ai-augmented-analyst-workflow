@@ -1,5 +1,7 @@
 # Parent orchestration: review and tool-run templates
 
+For V3, complete the [identity command](hardened_harness.md#independent-review-and-tool-capture) after each capture and before the gate. Keep the first response blind. After the Stage 2 lock, run `harness feasibility "$run"` and route only term and failure type to a [new round](reentry.md).
+
 Use these templates on every V2 run for the blind Stage 3 design review, the blind Stage 5 critique and the blind Stage 4 Track B Codex run. They encode the mechanical contract the harness enforces and the operational fixes learned on the BTS airline V2 showcase. The Gate Runner runs every harness command; the Parent drafts the prompt files and checks the captured output. The evidence rules in [hardened_harness.md](hardened_harness.md#independent-review-and-tool-capture) still govern.
 
 Set up once per shell, from the workflow checkout:
@@ -134,6 +136,8 @@ stage5_submission.json: <sha256 of stage5_submission.json>
 A `VERDICT: FAIL` stays on disk as history. Repair by adding a new conclusion or submission version, rebuild the prompt, rerun the review (the harness writes the next `_vN` capture) and copy that capture's stdout to the matching critique version.
 
 ## Template 3: Stage 4 blind Track B Codex execution
+
+For V3, have the independent implementer begin the final response with `VERDICT: PASS` for a completed rebuild or `VERDICT: FAIL` for a blocking finding. Preserve the first capture before comparing outputs.
 
 Always launch Codex through `gates.harness tool-run` from the very first attempt. Never run Codex directly and redirect it into ad-hoc `.stdout` or `.stderr` files inside `run/logs/`: capture files are write-once, a stray sibling makes the harness refuse the capture name ("incomplete transcript already exists"), and a capture missing its prompt, model or effort fails the Track B provenance check at gate 4.
 

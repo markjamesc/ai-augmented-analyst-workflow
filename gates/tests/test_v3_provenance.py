@@ -1,5 +1,6 @@
 """Synthetic Stage 4 adversarial cases. No external data or services."""
 import contextlib
+import json
 import copy
 import os
 import re
@@ -210,7 +211,7 @@ os.wait()"""):
             conn.execute("pragma journal_mode=wal")
         self.root = self.home / "wal"
         self.cli("init", "--brief", self.note, "--db", db, "--case-id", "wal")
-        self.put("stage1/stage1_decision.md", "Consider waiting.")
+        self.put("stage1/stage1_decision.md", "Consider waiting. Required field: id")
         self.tracks(python="""
 import os, socket, sqlite3
 assert not set(os.environ) & {"LD_PRELOAD", "PYTHONPATH", "R_PROFILE", "BASH_ENV", "SECRET"}
@@ -295,10 +296,9 @@ else:
 
     def test_modified_script_after_review(self):
         self.tracks()
-        subjects = [ref(self.root, p) for p in (self.root / "stage4").iterdir()]
-        save(self.root / "gates/reviews/stage4.json", dict(subjects=subjects))
+        self.cli("identity", "--stage", 4, "--builder-tool", "builder", "--builder-model", "builder-model")
         self.put("stage4/track_b.R", R + "# changed after review")
-        rec = self.gate(4, 1)
+        rec = json.loads(self.cli("gate", 4, code=1))
         self.assertEqual(codes(rec), {"PROV_SOURCE_MISMATCH"})
         self.cli("lock", 4, "--by", "parent", code=2)
 
@@ -342,3 +342,100 @@ else:
             rec = self.gate(4, 1)
         self.assertIn("PROV_SOURCE_MISMATCH", codes(rec))
         self.assertIn("unchanged during gate", [c["check"] for c in rec["checks"] if c["status"] == "FAIL"])
+
+
+class ProjectAdapter(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+
+    def write(self, rel, obj):
+        path = self.root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(obj))
+        return ref(self.root, path)
+
+    def test_project_bindings(self):
+        from gates import project_provenance as pp, readiness, stage_gates, techlock
+        from gates.common import Gate
+        g = Gate("G4a", self.root)
+        pp.check(g, {})
+        self.assertEqual(g.checks, [])
+        self.assertEqual(g.extra["provenance_status"], "unverified_v2")
+        self.write(pp.PIN, {"workflow_version": "v3.0"})
+        pp.check(g, {})
+        self.assertEqual(g.extra["provenance_verdict"], "FAIL")
+        source = self.write("source", "reviewed")
+        snap = dict(self.write("snapshot", "approved"), id="snap")
+        self.write("artifacts/gates/G3S.json", dict(gate="G3S", result="PASS", inputs=[snap], snapshot=snap))
+        lock = self.write(pp.LOCK, {"design": "locked"})
+        manifests = {}
+        o = dict(snapshot=snap, fixtures={}, outputs={}, provenance=dict(execution_id="exec", manifests=manifests))
+        for impl in pp.IMPLEMENTATIONS:
+            fx = o["fixtures"][impl] = {"case": self.write(impl + ".fixture", [{"x": 1}])}
+            live = o["outputs"][impl] = {"answer": self.write(impl + ".live", [{"x": 1}])}
+            manifest = dict(track=impl, execution_id="exec", stage3_lock=lock, mode="REAL", verdict="PASS",
+                            signals=[], fixtures=fx, outputs=live, trace=self.write(impl + ".trace", "read"),
+                            sources=[dict(path="source", reviewed_sha256=source["sha256"],
+                                          staged_sha256=source["sha256"], after_sha256=source["sha256"])],
+                            snapshot={k + "_sha256": snap["sha256"] for k in ("expected", "before", "opened", "after")})
+            manifests[impl] = self.write(impl + ".json", manifest)
+        self.write(pp.OUTPUTS, o)
+        self.write(stage_gates.GROK_DESIGN, {"version": 1})
+        for gid in ("G4a", "G4b"):
+            g = Gate(gid, self.root)
+            with patch.object(stage_gates.TL, "validate", return_value=[]):
+                stage_gates._design_and_outputs(g)
+            self.assertEqual(g.extra["provenance_verdict"], "PASS")
+            self.assertTrue(all(item in g.inputs for item in manifests.values()))
+            self.write(f"artifacts/gates/{gid}.json", dict(g.result(), result="PASS", parity_verdict="PASS"))
+        rd = readiness.design_readiness_checks(self.root, "prelock", "4")
+        self.assertEqual(rd["provenance_verdict"], "PASS")
+        self.assertTrue(all(item in rd["inputs"] for item in manifests.values()))
+        receipt = dict(readiness=self.write("readiness.json", rd), subjects=rd["inputs"])
+        def replay():
+            return str(techlock._recomputed(self.root, "4", receipt, None))
+        self.assertNotIn("execution provenance not verified", replay())
+        receipt["subjects"] = [r for r in rd["inputs"] if r != manifests["ra"]]
+        self.assertIn("ra.json", replay())
+        receipt["subjects"] = rd["inputs"]
+        for key, signal in (("ra.live", "PROV_OUTPUT_MISMATCH"), ("rb.trace", "PROV_TRACE_INCOMPLETE"),
+                            ("source", "PROV_SOURCE_MISMATCH"), (pp.LOCK, "PROV_LOCK_MISMATCH"),
+                            ("snapshot", "PROV_SNAPSHOT_MISMATCH"), ("sql.json", "PROV_TRACE_INCOMPLETE")):
+            path = self.root / key
+            before = path.read_bytes()
+            self.write(key, "altered")
+            rd = readiness.design_readiness_checks(self.root, "prelock", "4")
+            self.assertIn(signal, rd["provenance_signals"])
+            self.assertIn("execution provenance not verified", replay())
+            path.write_bytes(before)
+
+    def test_fixture_only_precheck(self):
+        from gates import lockprecheck as lp
+        self.write("artifacts/workflow_pin.json", {"workflow_version": "v3.0"})
+        self.write(lp.LOCKED_DESIGN, {"version": 1})
+        path = self.root / "example.csv"
+        path.write_text("key,value\nx,1\n")
+        example = ref(self.root, path)
+        self.write(lp.GROK_DESIGN, dict(
+            fixtures=[dict(id="x", input=example, worked_answer=example, keys=["key"])],
+            reconciliation=dict(outputs=[dict(name="example", keys=["key"])])))
+        result = lp.fixture_exercise(self.root)
+        self.assertTrue(result["fixture_only"])
+        self.assertEqual(result["result"], "PASS", result["failing"])
+        self.assertNotIn("Execution provenance", [c["check"] for c in result["checks"]])
+
+    def test_supersession(self):
+        from gates import stage4_receipts as receipts
+        old = "artifacts/evidence-v1/test.json"
+        new = "artifacts/evidence-v2/test.json"
+        self.write(old, dict(status="FAIL", provenance_verdict="FAIL"))
+        self.write(receipts.S4, dict(evidence_receipts=dict(check=self.write(new, dict(status="PASS")))))
+        with self.assertRaisesRegex(ValueError, "provenance"):
+            receipts.supersede(self.root, old, new, "repaired output")
+        self.assertIn(old, receipts.stale(self.root)[0])
+        self.write(old, dict(status="FAIL"))
+        receipts.supersede(self.root, old, new, "repaired output")
+        self.assertEqual(receipts.stale(self.root), ([], None))

@@ -181,7 +181,7 @@ def run_tracks(root, aid, replay=False):
     reviewed_hashes = {str(p.relative_to(root)): sha256_file(p) for p in sorted(sources)}
     identities = versions(root / "gates/reviews/stage4.json")
     if identities:
-        subjects = {item["path"]: item["sha256"] for item in read(identities[-1])["subjects"]}
+        subjects = {item["path"]: item["sha256"] for item in read(identities[-1])["subject_refs"]}
         require(reviewed_hashes.keys() <= subjects.keys(), "PROV_SOURCE_MISMATCH: missing review subject")
         reviewed_hashes = {p: subjects[p] for p in reviewed_hashes}
     saved = {t: live(directory, t) for t in prov.TRACKS}

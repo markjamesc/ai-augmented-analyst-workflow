@@ -10,6 +10,8 @@ Each step is: parent packs → child works → Gate Runner captures and seals �
 
 ## Slimmed workflow profile (owner-approved 2026-12-15)
 
+V3 limits pre-lock Stage 2 work to definitions, keys and value-free structural lineage. Run feasibility on frozen inputs after lock and before Gate 3. Follow the [re-entry table](reentry.md) for changes and hold reviews.
+
 This profile governs every run on this combined version. Where any later section of this file describes heavier handoff steps (per-message hash/byte/ack bookkeeping, a Coordinator sign-off and separate Gate Runner step for each small step, rerunning the full check after every send, or a second Stage 1 reviewer), this profile supersedes those steps. The grounded-stage rules below (`applies_when`, `causal_design`, `term_checks`, `meaning_holds`, decision-bearing sentences, typed ground, decisive condition) are unchanged.
 
 **Required start-of-run check.** Run `python3 -m gates.version_check` at the start of every run, before any stage work begins, to confirm the working tree carries the slimmed workflow, the grounded-stage structure, and the patch and L144 fixes. Do not start Stage 1 until it prints PASS.

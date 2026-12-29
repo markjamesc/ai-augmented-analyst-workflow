@@ -196,6 +196,7 @@ class RunTests(unittest.TestCase):
     def test_claude_review_regressions(self):
         h = self.h
         # 1. Stage 2 skip refuses when zero Stage 1 schema tables/fields are declared
+        h.put("stage1/stage1_decision.md", "Consider waiting.")
         h.stakeholder(1)
         h.close(1)
         h.cli("catalog")

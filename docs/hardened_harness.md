@@ -2,7 +2,7 @@
 
 Use this adapter for the five-stage case layout. It keeps the roles, grounding judgments and single review rounds in [stages.md](stages.md). It checks evidence and file contracts. The heavy project gates under `artifacts/` have a separate contract.
 
-Run from the workflow checkout on Linux with Python 3.10+, Rscript and (for provenance capture) strace. Use one run directory per case. The Gate Runner runs checks and never locks. Keep the database with the Database Connector and share only authorized packets.
+Run from the workflow checkout on Linux with Python 3.10+, Rscript, bubblewrap and strace. Use one run directory per case. The Gate Runner runs checks and never locks. Keep the database with the Database Connector and share only authorized packets.
 
 Use the [Stage 1 advisor procedure](stage1_advisor.md) to draft the brief before init. The Stakeholder asks in plain words. For a decision, the Lead Designer drafts the brief from the request, dictionary (names and meanings only) and `requests/index.md`. Answer a simple factual question directly without starting a run.
 
@@ -14,14 +14,17 @@ harness init "$run" --case-id c01 --brief /path/brief.md --db /path/data.sqlite
 harness timing "$run" framing_started
 # Save the decision and one round (offer, executive reply and latest four-line recap).
 harness stakeholder "$run" 1 --file /path/round.md
+harness identity "$run" --stage 1 --builder-tool "$tool" --builder-model "$model"
 harness gate "$run" 1 --attempt c01-s1-001
 harness verify "$run" 1 --attempt c01-s1-001
 harness lock "$run" 1 --by stakeholder --approval "I lock the agreed decision and question."
 harness catalog "$run"
 # Add stage2/stage2_question.md and capture the Stage 2 round.
 harness stakeholder "$run" 2 --file /path/round2.md
+harness identity "$run" --stage 2 --builder-tool "$tool" --builder-model "$model"
 harness gate "$run" 2
 harness lock "$run" 2 --by stakeholder --approval "I lock this framing."
+harness feasibility "$run"
 # After each respective gate passes, the Parent runs the corresponding lock.
 harness lock "$run" 3 --by parent
 harness lock "$run" 4 --by parent
@@ -77,12 +80,14 @@ If gate 1 flags a missing parameter declaration, keep the original prose. Cite t
 
 ## Executive and Analyst views
 
-Use `harness exec-brief "$run" --stage 1` for the current recap. Keep citations and parameter declarations in the audit files. At Stage 2, use the exchange above for a material surprise. Put `Surprise:`, `Impact:` and `Handling:` on separate lines in the log for `--stage 2`, then capture the reply. If profiling confirms the agreed scope, replace that exchange and lock with these commands.
+Use `harness exec-brief "$run" --stage 1` for the current recap. Keep citations and parameter declarations in the audit files. At Stage 2, use the exchange above for a material surprise. Put `Surprise:`, `Impact:` and `Handling:` on separate lines in the log for `--stage 2`, then capture the reply. If the schema confirms the agreed scope, replace that exchange and lock with these commands.
 
 ```sh
 harness stage2-skip "$run" --reason "The required fields and decision unit match the agreed scope."
+harness identity "$run" --stage 2 --builder-tool "$tool" --builder-model "$model"
 harness gate "$run" 2
 harness lock "$run" 2 --by parent
+harness feasibility "$run"
 ```
 
 The skip writes `STAGE2_CHECK: no_surprise_skip` and a schema confirmation to the versioned Stage 2 log. This is a technical lock with no approval. Declare dependencies as `Required tables: orders` and `Required fields: orders.price, customer_id` in Stage 1. A missing dependency or structural surprise in Stage 2 notes requires the Stakeholder path. Review field meaning manually.
@@ -91,15 +96,23 @@ After gate 5, show the Analyst `harness signoff-brief "$run"`. It covers gates, 
 
 ## Stage 2 catalog and disclosure checks
 
-The Connector runs catalog. Share only `stage2/stage2_catalog.json` and the authorized brief or framing packet. The SQLite connection uses immutable read-only mode and query_only. It reads sqlite_master names, types, owning tables and CREATE text, table_xinfo, foreign keys, index lists and index_info, with byte hashes before and after. Virtual tables are unsupported. A profile named `stage2_profile.json` must have the same structure and content as the generated catalog. No other profile fields or statistics are allowed. The question may also be named `stage2_framing.md`.
+The Connector runs catalog. Share only `stage2/stage2_catalog.json` and the authorized brief or framing packet. The SQLite connection uses immutable read-only mode and query_only. It reads sqlite_master names, types, owning tables and CREATE text, table_xinfo, foreign keys, index lists and index_info, with byte hashes before and after. The shared catalog omits CREATE text and redacts column defaults. Virtual tables are unsupported. A profile named `stage2_profile.json` must have the same structure and content as the generated catalog. No other profile fields or statistics are allowed. The question may also be named `stage2_framing.md`.
 
-Leave coverage, counts, ranges, samples and outcome distributions until Stage 4. Gate 1 scans Stage 1 artifacts and logs, including side notes. Gate 2 adds Stage 2, where JSON profiles must match the catalog. Gate 3 adds Stage 3 prose, including reviews, and gate 4 repeats the scan before running either track. All versions count. Capture evidence, fixture packets and Stage 3 code are separate from prose. Every lock must have the exact harness schema and refer to a matching PASS. Approval text is scanned. Planted locks and extra fields fail.
+Run the restricted coverage and missingness checks only after the Stage 2 lock. Leave outcome distributions and samples until Stage 4. Gate 1 scans Stage 1 artifacts and logs, including side notes. Gate 2 adds Stage 2, where JSON profiles must match the catalog. Gate 3 adds Stage 3 prose, including reviews, and gate 4 repeats the scan before running either track. All versions count. Capture evidence, fixture packets and Stage 3 code are separate from prose. Every lock must have the exact harness schema and refer to a matching PASS. Approval text is scanned. Planted locks and extra fields fail.
 
 The harness allows conversational dates such as March 14 and small counts such as three months in Stage 1 replies and recaps. Choice phrases such as “that one” also work in approvals. Keep superseded values in the round history and declare only current parameters. Row counts and count tables remain subject to the statistic check. The scan recognizes model IDs, release versions and equivalent formatting of approved numeric parameters. It rejects other digit-bearing tokens and common English number words unless they appear in the brief, the regenerated catalog or a current Stage 1 parameter value. It treats percentages, grouped numbers, dates, month-year pairs and ranges as units. It also flags count-table headings and row counts, including incidental schema numbers. Avoid numbered headings and lists. For a rule parameter supplied by the brief or Stakeholder use a whole line such as `PARAM minimum_rate 88%` with an identifier and one whitespace-free value. Only the latest version of each Stage 1 family (round, decision and framing) contributes declared values to both gates. Carry forward any declarations still needed by earlier prose. Stage 2 and 3 declarations and superseded Stage 1 declarations never authorize values in prose. Names containing `observed`, `actual`, `live`, `measured`, `result`, `computed` or `calculated` are forbidden even on a standalone PARAM line. The scan also flags fractions and ordinals such as “a third” and “the fifth column” while allowing workflow terms such as “Stage 1” and “third-party”. Check each declaration against its citation before lock.
 
 This lexical rule can reject harmless text and miss paraphrases or reuse of allowed values. It cannot prevent database access. Check schema defaults and CREATE text before sharing. After a live disclosure, start a clean run with fresh blinded participants.
 
 ## Independent review and tool capture
+
+Set `tool` and `model` to the actual builder tool and model for each stage. After completing the subjects and any captures, run the following command before each gate.
+
+```sh
+harness identity "$run" --stage "$stage" --builder-tool "$tool" --builder-model "$model" --builder-session "$session"
+```
+
+Supply a run-relative metadata path with `--builder-capture` when available. Stages 1 and 2 record the builder alone. Stages 3 and 5 use the captured reviewer. Track A is the Stage 4 builder and the independent Track B session supplies its review. Begin the Track B response with `VERDICT: PASS` or `VERDICT: FAIL`. Preserve the first response, including failures. Use different models even across tools. Store repaired work under new names and repeat affected reviews. See [re-entry rules](reentry.md) for feasibility failures and downstream invalidation.
 
 Parent prompt contracts and exact commands: [orchestration templates](orchestration_templates.md).
 
@@ -142,4 +155,4 @@ Live mode runs the same declared command without appended fixture flags or fixtu
 
 ## Limits
 
-Read-only files, timestamps and local digests provide consistency checks. Anyone with full filesystem access can rewrite all evidence. Keep independent archives for stronger assurance. Locker identities, model labels, independence and review substance need human verification. The harness cannot prove that a runner generalizes, that a session stayed blind or that an exporter was independent. SQL scanning is lexical. Scratch copies isolate ordinary relative writes but do not sandbox untrusted commands, prevent absolute writes or roll back damage. Run trusted scripts under appropriate OS isolation and restrict access to prompts, traces and transcripts.
+Read-only files, timestamps and local digests provide consistency checks. Anyone with full filesystem access can rewrite all evidence. Keep independent archives for stronger assurance. Locker identities, model labels, independence and review substance need human verification. The harness cannot prove that a runner generalizes, that a session stayed blind or that an exporter was independent. SQL scanning is lexical. Stage 4 runs each track separately under bubblewrap with read-only grants and traced descendants. Replay checks the original manifests in temporary storage. An observed open proves access only. It cannot prove that the result used those bytes. Model labels are self-declared. Run trusted scripts under appropriate OS isolation and restrict access to prompts, traces and transcripts.

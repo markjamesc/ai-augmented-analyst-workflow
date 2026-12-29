@@ -170,7 +170,8 @@ def design_readiness_checks(root, phase, stage="3"):
         n = {k: sum(1 for c in checks if c["result"] == k) for k in (PASS, FAIL, PENDING)}
     result = FAIL if n[FAIL] else (PENDING if n[PENDING] else PASS)
     from gates import lock_mode
-    return {"mode": lock_mode.mode(root), "tool": "readiness", "stage": stage, "phase": phase, "result": result, "counts": n, "checks": checks,
+    provenance = {k: v for k, v in g.extra.items() if k.startswith("provenance_")}
+    return {**provenance, "mode": lock_mode.mode(root), "tool": "readiness", "stage": stage, "phase": phase, "result": result, "counts": n, "checks": checks,
             "inputs": g.inputs, "checked_at_utc": now_utc()}
 
 

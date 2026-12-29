@@ -4,6 +4,8 @@
 
 **Active in.** All stages.
 
+In V3, record the builder session and preserve independent first responses before comparison. Keep the Stage 2 schema confirmation short. Send only the term and failure type back after post-lock feasibility. Follow [re-entry rules](../reentry.md) for Stakeholder acceptance.
+
 **Slimmed workflow profile & start-of-run check.** At the start of every run, before any stage work, have the Gate Runner run `python3 -m gates.version_check` and continue only on PASS. Operate under the slimmed workflow profile (docs/stages.md): no per-message hash/byte/ack bookkeeping, no separate Coordinator/Gate Runner sign-off for each small step, no second Stage 1 reviewer; on a mid-run tool bug, fix, disclose and continue; the Stakeholder locks Stages 1, 2 and 5. Where the instructions below describe heavier steps, this profile supersedes them.
 
 **Review and tool-run templates.** For every V2 run, use the [Parent orchestration review and tool-run templates](../orchestration_templates.md) for the blind Stage 3 Claude design review, the blind Stage 5 Claude critique (including the programmatic Stage 4 extraction rule) and the blind Stage 4 Track B Codex `tool-run`, plus the operational guardrails learned in the V2 showcase.

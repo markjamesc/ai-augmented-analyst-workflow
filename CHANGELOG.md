@@ -4,6 +4,8 @@ All notable changes to this design draft are recorded here. Dates are America/Ch
 
 ## Unreleased
 
+- V3 development adds review identity records, post-lock feasibility, Stage 4 project provenance checks and an active register of V2 restrictions.
+
 - Added collaborative Stage 1 decision framing, modular tidyverse Track B guidance and Stage 4 complexity modes. Bound captures to CLI names, expanded disclosure and lock checks, restricted scratch files to reviewed code and inputs, and capped track timeouts at 86,400 seconds.
 
 - Added the [hardened five-stage harness](docs/hardened_harness.md) with replay of current passes, role-checked locks, catalog and disclosure checks, captured review and Track B evidence, and fixture and live execution of both delivered entry points.

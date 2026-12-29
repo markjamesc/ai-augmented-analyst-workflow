@@ -943,3 +943,16 @@ These checks apply unconditionally. Existing runs use their pinned code. Re-pinn
 | Recompute cost and precision from the cited evidence. | Risk Reviewer |
 
 The gates check presence, hashes and links. Reviewers judge truth, omissions and the strength of the inference. The Parent appends one line per role and round to `artifacts/review_costs.jsonl`. For example, `{"stage":"2F","role":"risk_reviewer","round":1,"elapsed_minutes":4.5}` records the feasibility review. G2, G3 and G5 require both `second_designer` and `risk_reviewer`. The gate record reports `review_rounds` and `review_minutes` totaled over those role entries. Appending a later round preserves earlier gate records.
+
+## V3 project execution provenance
+
+A V3 workflow pin or a `provenance` key in `artifacts/stage4/outputs.json` activates the checks. The key contains an `execution_id` and a `manifests` map of current path and SHA-256 references keyed by `ra`, `rb` and `sql`. Each project manifest records the following evidence.
+
+- `track` names the implementation. Bind `execution_id`, `mode` and the current `stage3_lock` reference.
+- `snapshot` records `expected_sha256`, `before_sha256`, `opened_sha256` and `after_sha256` against G3S.
+- Each entry in `sources` records the path and matching reviewed, staged and final hashes (`reviewed_sha256`, `staged_sha256`, `after_sha256`).
+- `fixtures` and `outputs` repeat the implementation's named output references. Include a current `trace` reference, a PASS `verdict` and empty `signals`.
+
+G4a and G4b report parity separately. Readiness, G4d and the technical lock recheck those bindings. Fixture-only prechecks cannot establish execution. Supersession cannot waive provenance failures. Projects without either marker retain historical checks and are marked `unverified_v2`. These project checks compare evidence without executing code. A fully fabricated but internally consistent set can escape detection. The slim harness independently replays execution.
+
+See [re-entry rules](reentry.md) for the boundary between schema confirmation and feasibility.

@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from gates import lock_mode
+from gates import lock_mode, review_identity
 from gates.common import sha256_file
 from gates.harness import catalog, evidence
 from gates.harness.__main__ import main
@@ -68,7 +68,7 @@ class SyntheticRun:
                              INSERT INTO "a'b" VALUES(1,'HIDDEN');
                              CREATE VIEW v AS SELECT * FROM "a'b";""")
         self.cli("init", "--brief", self.note, "--db", db, "--case-id", "c01")
-        self.put("stage1/stage1_decision.md", "Consider waiting.")
+        self.put("stage1/stage1_decision.md", "Consider waiting. Required field: id")
 
     def cli(self, action, *args, code=0):
         out = io.StringIO()
@@ -83,6 +83,12 @@ class SyntheticRun:
         return path
 
     def gate(self, stage, code=0, *args):
+        try:
+            review_identity.validate(self.root, stage, time.time_ns())
+        except (ValueError, KeyError, OSError, TypeError):
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                main(["identity", str(self.root), "--stage", str(stage), "--builder-tool", "builder",
+                      "--builder-model", "builder-model"])
         return json.loads(self.cli("gate", stage, *args, code=code))
 
     def close(self, stage):
@@ -119,6 +125,7 @@ class SyntheticRun:
     def design(self):
         self.framing()
         self.close(2)
+        self.cli("feasibility")
         return [self.put("stage3/stage3_design.md", "Threshold stage4/track_a.sql stage4/run_track_a.py stage4/track_b.R"),
                 self.put("stage3/fixtures.json", {"fixtures": [{"id": "edge", "inputs": [1], "expected": {"answer": 1}}]}),
                 self.put("stage3/stage3_fixtures.py", "# synthetic")]
@@ -153,7 +160,7 @@ class SyntheticRun:
             tracer.chmod(0o755)
         with patch.dict(os.environ, PATH=str(self.home) + os.pathsep + os.environ["PATH"]):
             self.cli("tool-run", "--name", "track_b_codex", "--prompt", self.note, "--model", "fake",
-                     "--effort", "high", "--strace", "--", self.home / "codex", "synthetic Codex CLI")
+                     "--effort", "high", "--strace", "--", self.home / "codex", "VERDICT: PASS\nsynthetic Codex CLI")
         if manifest:
             self.put("stage4/runners.json", {
                 "track_a": {"cmd": ["python3", "stage4/run_track_a.py"], "results": "a.json"},
@@ -199,7 +206,7 @@ class Harness(SyntheticRun, unittest.TestCase):
         self.assertIn("forbidden", self.cli("lock", 1, "--by", token, "--approval", "Approved", code=2))
         self.root = self.home / "test-run"
         self.cli("init", "--simulation", "--brief", self.note, "--db", self.home / "db", "--case-id", "sim")
-        self.put("stage1/stage1_decision.md", "Consider waiting.")
+        self.put("stage1/stage1_decision.md", "Consider waiting. Required field: id")
         self.stakeholder(1)
         self.assertEqual(self.gate(1)["mode"], "SIMULATED")
         self.cli("lock", 1, "--by", "stakeholder", "--approval", "Approved", code=2)
@@ -236,7 +243,7 @@ class Harness(SyntheticRun, unittest.TestCase):
     def test_simulation_end_to_end(self):
         self.root = self.home / "simulation"
         self.cli("init", "--simulation", "--brief", self.note, "--db", self.home / "db", "--case-id", "sim")
-        self.put("stage1/stage1_decision.md", "Consider waiting.")
+        self.put("stage1/stage1_decision.md", "Consider waiting. Required field: id")
         self.test_end_to_end()
         self.assertEqual(read(self.root / "stage5/lock.json")["mode"], "SIMULATED")
 
@@ -816,7 +823,7 @@ res = {f['id']: f['expected'] for f in data['fixtures']}
         self.cli("init", "--brief", self.note, "--db", self.home / "db", "--case-id", "large",
                  "--complexity-mode", "complex")
         self.assertEqual(read(self.root / "run_start.json")["complexity_mode"], "complex")
-        self.put("stage1/stage1_decision.md", "Consider waiting.")
+        self.put("stage1/stage1_decision.md", "Consider waiting. Required field: id")
         self.tracks()
         self.assertEqual(json.loads(self.cli("status", code=1))["complexity_mode"], "complex")
         for overrides, mode, seconds in (({}, "complex", 300), ({"HARNESS_COMPLEXITY_MODE": "standard"},

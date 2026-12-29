@@ -7,6 +7,7 @@ from contextlib import closing
 from pathlib import Path
 
 from gates.harness import checks
+from gates import feasibility
 from gates.tests import test_hardened_harness as harness
 
 
@@ -39,35 +40,31 @@ class SkipTests(unittest.TestCase):
         checks.record_stage2_no_surprise_skip(h.root, "Matches")
         h.gate(2)
 
-    def test_sentinel_at_threshold_blocks_record_and_gate(self):
-        h = self.prepare([" nA\t", *map(str, range(8))])
-        with self.assertRaises(ValueError) as error:
-            checks.record_stage2_no_surprise_skip(h.root, "Matches")
-        message = str(error.exception)
-        for part in (ROUND, REQUIRED, "high missingness", "secret"):
-            self.assertIn(part, message)
-        self.assertNotRegex(message.replace("Stage 2", ""), r"\d|nA|HIDDEN")
-        self.assertFalse((h.root / "logs/stakeholder/stage2.md").exists())
-        h.put("logs/stakeholder/stage2.md", checks.SKIP + "\nSchema confirmed: Matches")
-        self.assertIn(message, str(h.gate(2, 1)))
+    def post_lock(self, h, reopen=False):
+        h.cli("stage2-skip", "--reason", "Matches")
+        h.gate(2)
+        h.cli("lock", 2, "--by", "parent")
+        expected = '[{"term":"secret","failure_type":"field_incomplete"}]' if reopen else '[]'
+        self.assertEqual(h.cli("feasibility", code=int(reopen)).strip(), expected)
+
+    def test_sentinel_at_threshold_after_lock(self):
+        self.post_lock(self.prepare([" nA\t", *map(str, range(8))]), True)
 
     def test_question_only_combined_null_and_blank(self):
-        h = self.prepare([None, " \t\n", *map(str, range(17))], "id", "Consider `SECRET`?")
-        self.assertIn("high missingness", h.cli("stage2-skip", "--reason", "Matches", code=2))
+        self.post_lock(self.prepare([None, " \t\n", *map(str, range(17))], "id", "Consider `SECRET`?"), True)
 
     def test_below_threshold(self):
         h = self.prepare(["NA", *map(str, range(9))])
-        checks.record_stage2_no_surprise_skip(h.root, "Matches")
+        self.post_lock(h)
 
     def test_unreferenced_column(self):
         h = self.prepare([None], "id")
-        checks.record_stage2_no_surprise_skip(h.root, "Matches")
+        self.post_lock(h)
 
     def test_conditional_field_is_not_scored_over_all_rows(self):
         question = "Across all rows: `id`.\nAcross eligible rows: `secret`."
         h = self.prepare(["N/A"], question=question)
-        checks.record_stage2_no_surprise_skip(h.root, "Matches")
-        h.gate(2)
+        self.post_lock(h)
 
     def audit_snapshot(self):
         directory = tempfile.TemporaryDirectory()
@@ -82,6 +79,11 @@ class SkipTests(unittest.TestCase):
         table = {"name": "records", "columns": [{"name": n} for n in names]}
         return root, {"objects": [table]}
 
+    def failures(self, root, schema, decision, question):
+        with closing(sqlite3.connect(root / "input/data.sqlite")) as db:
+            rows = feasibility.assess(db, schema, "Required fields: " + decision.replace(" ", ","), question)
+        return [r["term"] for r in rows if r["failure_type"]]
+
     def test_nested_and_wrapped_audits(self):
         root, schema = self.audit_snapshot()
         for question in (
@@ -89,30 +91,25 @@ class SkipTests(unittest.TestCase):
             "- Across all rows: `id`,\n  `type`\n- Across eligible rows: `id`,\n  `search_basis`",
         ):
             with self.subTest(question=question):
-                with self.assertRaisesRegex(ValueError, r"high missingness.*\(type\)") as error:
-                    checks._check_skip_data(root, schema, "search_basis", question)
-                self.assertNotIn("search_basis", str(error.exception))
-                checks._check_skip_data(root, schema, "search_basis", question.replace("`type`", "`id`"))
+                self.assertEqual(self.failures(root, schema, "search_basis", question), ["type"])
+                self.assertEqual(self.failures(root, schema, "search_basis", question.replace("`type`", "`id`")), [])
 
     def test_question_reference_outside_paired_audit(self):
         root, schema = self.audit_snapshot()
         question = "Check `type`.\nAcross all rows: `id`\nAcross eligible rows: `search_basis`"
-        with self.assertRaisesRegex(ValueError, r"high missingness.*\(type\)"):
-            checks._check_skip_data(root, schema, "id", question)
+        self.assertEqual(self.failures(root, schema, "id", question), ["type"])
 
     def test_same_indent_prose_ends_conditional_audit(self):
         root, schema = self.audit_snapshot()
         question = "Across all rows: `id`\nAcross eligible rows: `search_basis`\nCheck `type`."
-        with self.assertRaisesRegex(ValueError, r"high missingness.*\(type\)"):
-            checks._check_skip_data(root, schema, "type", question)
+        self.assertEqual(self.failures(root, schema, "type", question), ["type"])
 
     def test_incomplete_audit_falls_back_to_question(self):
         root, schema = self.audit_snapshot()
         for whole, subset in (("", "`id`"), ("`id`", "TBD"), ("", "")):
             with self.subTest(whole=whole, subset=subset):
                 question = f"Check `type`.\nAcross all rows: {whole}\nAcross eligible rows: {subset}"
-                with self.assertRaisesRegex(ValueError, "high missingness.*type"):
-                    checks._check_skip_data(root, schema, "id", question)
+                self.assertEqual(self.failures(root, schema, "id", question), ["type"])
 
     def test_unknown_and_population_denominators_do_not_exempt(self):
         root, schema = self.audit_snapshot()
@@ -121,14 +118,13 @@ class SkipTests(unittest.TestCase):
                        "Stop-level missingness rates (denominator: opaque_metric)"):
             with self.subTest(header=header):
                 question = f"Across all rows: id\n{header}: `type`\nAcross eligible rows: search_basis"
-                with self.assertRaisesRegex(ValueError, "high missingness.*type"):
-                    checks._check_skip_data(root, schema, "type", question)
+                self.assertEqual(self.failures(root, schema, "type", question), ["type"])
 
     def test_lafd_single_line_audit(self):
         root, schema = self.audit_snapshot()
         question = ("  - Across all deduplicated rows: blank `id`.\n"
                     "  - Across non-cancelled emergency rows: blank/unparseable `on_scene_time_gmt`.")
-        checks._check_skip_data(root, schema, "on_scene_time_gmt", question)
+        self.assertEqual(self.failures(root, schema, "on_scene_time_gmt", question), [])
 
     def test_austin_single_line_audit(self):
         root, schema = self.audit_snapshot()
@@ -138,8 +134,7 @@ class SkipTests(unittest.TestCase):
                             f"- **Search-level missingness rates (denominator: {denominator}):** "
                             "Class D undocumented `search_basis` and blank/invalid `contraband_found`.\n"
                             "- **Other rate:** `on_scene_time_gmt`.")
-                with self.assertRaisesRegex(ValueError, r"high missingness.*\(on_scene_time_gmt, type\)"):
-                    checks._check_skip_data(root, schema, "search_basis contraband_found", question)
+                self.assertEqual(self.failures(root, schema, "search_basis contraband_found", question), ["on_scene_time_gmt", "type"])
 
     def test_partial_statistics_still_scan_for_sentinels(self):
         root, schema = self.audit_snapshot()
@@ -150,8 +145,7 @@ class SkipTests(unittest.TestCase):
         for stats in ({}, {"blank_count": 0}):
             with self.subTest(stats=stats):
                 column.update(stats)
-                with self.assertRaisesRegex(ValueError, "high missingness.*type"):
-                    checks._check_skip_data(root, schema, "type", "")
+                self.assertEqual(self.failures(root, schema, "type", ""), ["type"])
 
     def test_recorded_flags(self):
         # The protected schema validator independently rejects enriched catalogs.
@@ -163,7 +157,7 @@ class SkipTests(unittest.TestCase):
                 table = next(o for o in schema["objects"] if o["type"] == "table")
                 (schema, table, table["columns"][1])[level][key] = ["private detail"]
                 with self.assertRaises(ValueError) as error:
-                    checks._check_skip_data(h.root, schema, "secret", "")
+                    checks._check_skip_flags(schema)
                 message = str(error.exception)
                 self.assertIn(key, message)
                 self.assertIn(REQUIRED, message)
@@ -171,21 +165,19 @@ class SkipTests(unittest.TestCase):
                 if level == 2:
                     self.assertIn("secret", message)
 
-    def test_recorded_rates(self):
-        for stats in ({"missing_pct": 10}, {"null_rate": 0.1},
-                      {"null_rate": 0.09, "blank_rate": 0.01},
-                      {"row_count": 100, "null_count": 9, "blank_count": 1},
-                      {"row_count": 20, "null_count": 1, "blank_count": 1}):
-            with self.subTest(stats=stats):
-                column = dict(stats, name="secret")
-                schema = {"objects": [{"name": "records", "columns": [column]}]}
-                with self.assertRaisesRegex(ValueError, "high missingness.*secret"):
-                    checks._check_skip_data(Path(self.id()), schema, "secret", "")
-
-    def test_unreadable_snapshot(self):
-        schema = {"objects": [{"name": "records", "columns": [{"name": "secret"}]}]}
-        with self.assertRaisesRegex(ValueError, "Cannot.*snapshot"):
-            checks._check_skip_data(Path(self.id()), schema, "secret", "")
+    def test_catalog_disclosures(self):
+        h = self.prepare()
+        h.stakeholder(2)
+        for key in ("missing_pct", "null_rate", "row_count", "blank_count"):
+            with self.subTest(key=key), h.fork_run():
+                path = h.root / "stage2/stage2_catalog.json"
+                data = checks.read(path)
+                data["objects"][0][key] = 123456
+                path.chmod(0o644)
+                h.put(path, data)
+                rec = str(h.gate(2, 1))
+                self.assertIn("schema-only catalog", rec)
+                self.assertNotIn("123456", rec)
 
     def test_real_skips_read_only(self):
         lafd = Path(os.environ["V2_RC2_LAFD_RUN_DIR"]) if os.environ.get("V2_RC2_LAFD_RUN_DIR") else Path("__unavailable__")
@@ -200,12 +192,4 @@ class SkipTests(unittest.TestCase):
                     self.assertEqual(set(col), {"cid", "name", "type", "notnull", "dflt_value", "pk", "hidden"})
             record = (root / "logs/stakeholder/stage2.md").read_text()
             self.assertTrue(checks.stage2_skip(record))
-            if root == lafd:
-                checks.check_schema_confirmation(root, record)
-            else:
-                with self.assertRaisesRegex(ValueError, "high missingness.*\\btype\\b") as error:
-                    checks.check_schema_confirmation(root, record)
-                message = str(error.exception)
-                self.assertIn("contraband_drugs", message)
-                self.assertIn("contraband_weapons", message)
-                self.assertNotRegex(message, r"\b(?:contraband_found|search_basis)\b")
+            checks.check_schema_confirmation(root, record)

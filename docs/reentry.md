@@ -1,0 +1,28 @@
+# When to reopen a stage
+
+Keep the original evidence. Append numbered versions and repeat every dependent gate and lock. Use the latest approved inputs throughout.
+
+| Change | Resume work |
+| --- | --- |
+| Objective, options or Stakeholder threshold | Obtain a fresh Stage 1 lock and repeat all later stages. |
+| Meaning of a term or framing | Return to Stage 2 for approval, rerun feasibility and repeat dependent stages. |
+| Schema only, with meanings unchanged | Repeat feasibility and replace affected downstream evidence. |
+| Approved snapshot | Initialize a fresh run, repeat source checks and feasibility, and rerun dependent execution. Keep the original run start. |
+| Design, assumption or plausible range | Review and lock Stage 3 again, then repeat Stages 4 and 5. |
+| Implementation or dependency | Repeat Stage 4 execution, independent rebuild and lock, then Stage 5. |
+| Conclusion or claim | Repeat Stage 5 critique, Analyst sign-off and Stakeholder lock. |
+| A hold trips | Open a review or a new request. Retain the original locked decision. |
+
+## Stage 2 handoff
+
+Before lock, share definitions, declared keys, value-free transformations and structural lineage only. Remove defaults and examples that contain data. If the schema confirms the framing without a material surprise, the Parent can record a short confirmation and lock the first round. Once a Stage 2 log exists, every new round requires the Stakeholder.
+
+After lock, run project G2F or `python3 -m gates.harness feasibility "$run"`. The slim check uses the frozen snapshot digest and schema for freshness and drift, table and field population for coverage, declared SQLite foreign keys for join integrity and a missingness check for referenced fields. It cannot infer a source refresh deadline or an undeclared join. Review those separately against the locked definitions.
+
+An empty array permits Stage 3. Exit 1 returns only the term and failure type. Keep diagnostics and all quantitative evidence out of framing, including briefs and logs. Exit 2 requires investigation before retrying.
+
+For an incomplete field whose meaning still holds, record the Stakeholder's explicit acceptance on a line such as `FEASIBILITY_ACCEPT secret field_incomplete` in the next round. Obtain a new Stakeholder lock and rerun feasibility. The simulated Stakeholder may do this in a simulation. A Parent lock cannot accept a limitation. Drop or replace an unusable term and reopen Stage 1 if its required declarations change.
+
+## Historical holds
+
+The three restrictions in [legacy_holds.json](../requests/legacy_holds.json) remain active until authorized review. Each source digest covers its original index row without the newline. Run `python3 -m gates.legacy_holds` to check them. Keep V2 evidence marked `unverified_v2` and reference any new verified run separately.

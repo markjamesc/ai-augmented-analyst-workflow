@@ -38,6 +38,28 @@ def _is_fail(root, rel):
     return isinstance(obj, dict) and not err and (obj.get("status") == "FAIL" or obj.get("result") == "FAIL")
 
 
+def _provenance_failure(root, rel):
+    obj, _ = load_json_strict(os.path.join(root, rel))
+    if not isinstance(obj, dict):
+        return False
+    def mismatch(value):
+        if isinstance(value, list):
+            return any(map(mismatch, value))
+        if isinstance(value, str):
+            return bool(re.search(r"\bPROV_[A-Z_]+", value))
+        if not isinstance(value, dict):
+            return False
+        prov = value.get("provenance")
+        return (value.get("provenance_verdict") in ("FAIL", "TOOL_ERROR")
+                or value.get("provenance_status") in ("FAIL", "TOOL_ERROR")
+                or bool(value.get("provenance_signals"))
+                or isinstance(prov, dict) and prov.get("verdict") in ("FAIL", "TOOL_ERROR")
+                or value.get("check") == "Execution provenance" and value.get("result") == "FAIL"
+                or any(map(mismatch, value.values())))
+
+    return mismatch(obj)
+
+
 def _is_pass(root, rel):
     obj, err = load_json_strict(os.path.join(root, rel))
     return isinstance(obj, dict) and not err and (obj.get("status") == "PASS" or obj.get("result") == "PASS")
@@ -88,6 +110,7 @@ def _entry_ok(root, e, cited):
         return False
     old, new = e.get("old"), e.get("new")
     return (isinstance(old, dict) and isinstance(new, dict) and ref_current(root, old) and ref_current(root, new)
+            and not any(_provenance_failure(root, r["path"]) for r in (old, new))
             and _is_fail(root, old["path"]) and _is_pass(root, new["path"])
             and os.path.basename(old["path"]) == os.path.basename(new["path"])
             and new["path"] in cited and str(cited[new["path"]].get("sha256", "")).lower() == str(new["sha256"]).lower()
@@ -121,6 +144,8 @@ def supersede(root, old, new, reason):
     for p in (old, new):
         if safe_rel(root, p) is None or not os.path.isfile(os.path.join(root, p)):
             raise ValueError(f"{p} missing or unsafe")
+    if any(_provenance_failure(root, p) for p in (old, new)):
+        raise ValueError("supersession cannot waive a provenance mismatch")
     if not _is_fail(root, old):
         raise ValueError(f"{old} is not a FAIL receipt")
     if not _is_pass(root, new) or new not in cited or cited[new].get("sha256") != ref_of(root, new)["sha256"]:

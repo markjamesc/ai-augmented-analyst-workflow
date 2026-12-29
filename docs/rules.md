@@ -1,5 +1,7 @@
 # Standing rules (short list)
 
+V3 requires schema-only Stage 2 confirmation before any feasibility scan. Follow [re-entry rules](reentry.md) after a change. Retain the first independent response and use distinct builder and reviewer models at Stages 3 through 5.
+
 1. Do not weaken a gate. No verbal waivers. Version 2 may seek an official lock; Version 1 is scored on accuracy only and cannot earn one.
 2. Never overwrite or reseal sent, reviewed, or frozen inputs. Make new versions.
 3. Keep the parent and children isolated; score blind; keep the key away from live roles. The earlier key preparer from the ChatGPT (Version 1) side holds the key and scores.

@@ -6,7 +6,7 @@ from pathlib import Path
 from gates import lock_mode, stakeholder
 from gates.attempt import attempt_id_problem, attempt_id_shape_problem, new_attempt_id
 from gates.common import ToolError, sha256_file
-from gates import provenance
+from gates import provenance, feasibility, review_identity
 from gates.version import WORKFLOW_VERSION, SCHEMA_VERSIONS
 from . import catalog
 from .checks import execution_checks, approval_prose, catalog_root, stage2_skip, stage_checks
@@ -80,6 +80,16 @@ def execution_history(root, rec):
 
 
 def history(root):
+    for name, stages in (("reviews", range(1, 6)), ("feasibility", [2])):
+        directory = root / "gates" / name
+        known = set()
+        for n in stages:
+            family = directory / f"stage{n}.json"
+            for i, path in enumerate(versions(family), 1):
+                require(path == numbered(family, i), "broken record chain")
+                frozen(path)
+                known.add(path)
+        require(known == set(files(directory)), "unexpected evidence file")
     executions = set()
     seen = set()
     hashes = {}
@@ -113,6 +123,15 @@ def inputs(root, stage):
     for n in range(1, stage + 1):
         directory = root / f"stage{n}"
         paths.extend(p for p in files(directory) if base(p) != directory / "lock.json")
+        for identity in versions(root / f"gates/reviews/stage{n}.json"):
+            paths.append(identity)
+            builder = read(identity).get("builder_capture_ref")
+            if builder:
+                meta = root / builder["path"]
+                require(meta.parent == root / "logs" and meta.suffix == ".json", "invalid builder capture")
+                paths.extend(meta.with_suffix(s) for s in (".json", ".prompt", ".stdout", ".stderr"))
+        if n == 3:
+            paths.extend(versions(root / "gates/feasibility/stage2.json"))
         if n < stage:
             paths.extend(versions(directory / "lock.json"))
             paths.extend(versions(receipt(root, n)))
@@ -120,11 +139,11 @@ def inputs(root, stage):
             paths.extend((root / "logs/stakeholder").glob(f"stage{n}*.md"))
         if n == 4:
             paths.extend(files(root / "gates/provenance"))
-            paths.extend(versions(root / "gates/reviews/stage4.json"))
+
             paths.extend(p for p in files(root / "logs") if "track_b" in str(p.relative_to(root)).lower())
         if n in (3, 5):
             paths.extend(p for p in files(root / "logs/reviews") if p.name.startswith(f"stage{n}_"))
-    return [dict(**ref(root, p), mtime_ns=p.stat().st_mtime_ns) for p in sorted(paths) if p.is_file()]
+    return [dict(**ref(root, p), mtime_ns=p.stat().st_mtime_ns) for p in sorted(set(paths)) if p.is_file()]
 
 
 def current(root, stage, approval=None):
@@ -146,6 +165,9 @@ def current(root, stage, approval=None):
             if lock["receipt"]["attempt_id"] == rec["attempt_id"]:
                 approval = lock["approval"]
     try:
+        review_identity.validate(root, stage, rec["gate_started_epoch_ns"])
+        if stage == 3:
+            feasibility.validate(root, rec["gate_started_epoch_ns"])
         result = stage_checks(root, stage, rec["gate_started_epoch_ns"], approval,
                               aid=rec["attempt_id"], replay=True)
         if stage == 4:
@@ -403,6 +425,9 @@ def gate(root, stage, aid=None):
                 rec["verdict"] = "FAIL"
     elif stage not in (1, 2) or rec["verdict"] == "PASS":
         check("stage artifacts and controls", lambda: stage_checks(root, stage, started))
+    check("review identity", lambda: review_identity.validate(root, stage, started))
+    if stage == 3 and rec["verdict"] == "PASS":
+        check("post-lock feasibility", lambda: feasibility.validate(root, started))
     check("unchanged during gate", lambda: require(inputs(root, stage) == rec["inputs"], "inputs changed"))
     now = time.time_ns()
     rec.update(checked_at=stamp(now), checked_at_epoch_ns=now)

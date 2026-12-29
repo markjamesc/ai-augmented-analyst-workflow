@@ -193,6 +193,8 @@ def preconditions(root, stage):
     from gates import readiness as RD
     out = []
     rd = RD.design_readiness_checks(root, "prelock", stage)
+    if stage == "4" and "provenance_verdict" in rd:
+        out.append(("Execution provenance", rd["provenance_verdict"] == PASS, rd["provenance_signals"]))
     bad = [c["check"] for c in rd["checks"] if c["result"] != PASS]
     out.append(("readiness PASS at prelock, nothing pending", rd["result"] == PASS and rd["counts"].get("PENDING", 0) == 0,
                 f"{rd['counts']}" + (f"; failing: {bad[:6]}" if bad else "")))
@@ -279,6 +281,8 @@ def lock(root, stage, expect=None, ledger=None, run=None):
     rrec = {k: rd[k] for k in ("tool", "stage", "phase", "result", "counts", "checked_at_utc")}
     rrec["checks"] = [{"check": c["check"], "result": c["result"]} for c in rd["checks"]]
     rrec["inputs"] = rd["inputs"]
+    if "provenance_verdict" in rd:
+        rrec["provenance_status"] = rd["provenance_verdict"]
     rref = _write_once(root, f"{DIR}/stage{stage}_readiness_{stamp}.json", _dumps(rrec))
     _crash("after_readiness")
     pin = ref_of(root, PIN)
@@ -447,6 +451,9 @@ def _recomputed(root, stage, rec, t):
     rr = rec.get("readiness") if isinstance(rec.get("readiness"), dict) else {}
     rdoc, err = load_json_strict(os.path.join(root, rr.get("path", ""))) if safe_rel(root, rr.get("path", "") or "") else (None, "missing")
     chk = rdoc.get("checks") if isinstance(rdoc, dict) and isinstance(rdoc.get("checks"), list) else []
+    if stage == "4" and "provenance_verdict" in rd:
+        if rd["provenance_verdict"] != PASS or not isinstance(rdoc, dict) or rdoc.get("provenance_status") != PASS:
+            probs.append("execution provenance not verified at lock and replay")
     names = [c.get("check") for c in chk if isinstance(c, dict)]
     notpass = [c.get("check") for c in chk if not (isinstance(c, dict) and c.get("result") == PASS)]
     cnt = (rdoc or {}).get("counts") if isinstance(rdoc, dict) else None

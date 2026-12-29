@@ -25,9 +25,12 @@ def catalog(root):
         require(not any(re.match(r"CREATE\s+VIRTUAL", obj["sql"] or "", re.I) for obj in objects),
                 "virtual tables unsupported")
         for obj in objects:
+            obj.pop("sql")  # DDL can contain examples and literal defaults.
             name = obj["name"]
             if obj["type"] in ("table", "view"):
                 obj["columns"] = pragma("table_xinfo", name)
+                for column in obj["columns"]:
+                    column["dflt_value"] = None
             if obj["type"] == "table":
                 obj["foreign_keys"] = pragma("foreign_key_list", name)
                 obj["indexes"] = pragma("index_list", name)

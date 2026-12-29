@@ -1,5 +1,7 @@
 # AI-Augmented Analyst Workflow — Version 1 (Production)
 
+**V3 development.** Follow the [slim harness](docs/hardened_harness.md) and [re-entry rules](docs/reentry.md). Record the builder at each stage and run feasibility after locking Stage 2. Replay historical slim evidence with its recorded workflow commit.
+
 AI models can produce confident but wrong analysis.
 In this supervised workflow, the Stakeholder locks the business decisions at Stages 1, 2 and 5 (a simulated Stakeholder in simulation mode), the Parent locks Stages 3 and 4 after their checks pass, while deterministic Python gates, blind SQL-versus-R parity checks and SHA-256 receipts enforce the rules at Stages 3 and 4.
 

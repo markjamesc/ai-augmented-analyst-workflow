@@ -125,7 +125,7 @@ def fixture_exercise(root):
                                 "G4b cannot be rehearsed on the fixtures")
                 continue
             outputs[o.get("name")] = hit
-        rec_o = {"fixtures": {i: dict(fixtures) for i in SG.IMPLS}, "outputs": {i: dict(outputs) for i in SG.IMPLS}}
+        rec_o = {"fixture_only": True, "fixtures": {i: dict(fixtures) for i in SG.IMPLS}, "outputs": {i: dict(outputs) for i in SG.IMPLS}}
         os.makedirs(os.path.join(mirror, "artifacts/stage4"), exist_ok=True)
         with open(os.path.join(mirror, SG.OUTPUTS), "w", encoding="utf-8") as fh:
             json.dump(rec_o, fh)
@@ -146,7 +146,7 @@ def fixture_exercise(root):
         and any(c["gate"] == "G4a" and c["check"].endswith("matches worked answer") for c in counted) \
         and any(c["gate"] == "G4b" and c["check"].endswith("exact match") for c in counted)
     dedup = list({(r["path"], r["sha256"]): r for r in inputs if isinstance(r, dict) and r.get("path")}.values())
-    return {"mode": lock_mode.mode(root), "tool": "lockprecheck", "result": PASS if ok else FAIL, "checked_at_utc": now_utc(), "inputs": dedup,
+    return {"mode": lock_mode.mode(root), "tool": "lockprecheck", "fixture_only": True, "result": PASS if ok else FAIL, "checked_at_utc": now_utc(), "inputs": dedup,
             "problems": problems, "checks": checks,
             "failing": problems + [f"{c['gate']}: {c['check']}" for c in counted if c["result"] != PASS]}
 

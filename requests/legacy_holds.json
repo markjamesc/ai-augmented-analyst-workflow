@@ -1,0 +1,41 @@
+[
+  {
+    "hold_id": "v2-nyc-dob-complaints",
+    "case_id": "nyc-dob-complaints",
+    "source_ref": {
+      "path": "requests/index.md",
+      "sha256": "248166e5a47db75539e16e4b30f8ddba2283f375d24982acbdf57afdbb069ecc"
+    },
+    "scope": "Act now (shift inspection capacity or update triage) only where a segment has at least 500 complaints, at least 10% of workload and a timeliness gap of at least 7 days over the division baseline; otherwise keep current operations; wait or run a 90-day pilot if complaint-record gaps exceed 15% (or property-join gaps, for a property-level rule). Urgent and life-safety categories and minimum five-borough coverage are held outside reallocation.",
+    "restriction": "Recommend a 90-day pilot for SPOPS and Queens. Keep building-class allocations unchanged.",
+    "status": "active",
+    "provenance_status": "unverified_v2",
+    "verification_run_ref": null
+  },
+  {
+    "hold_id": "v2-austin-open-policing",
+    "case_id": "austin-open-policing",
+    "source_ref": {
+      "path": "requests/index.md",
+      "sha256": "b865dcab3622fc8761a68240dd5f8ac5ed9f69a2e9c2236f641fa4405d98a560"
+    },
+    "scope": "If core-field missingness exceeds 15% or discretionary and mandatory searches cannot be separated, hold for a 90-day supervisory audit and reporting fix. Otherwise revise discretionary search policy where a group with at least 1,000 stops and 100 searches clears both a 1.5 search-rate ratio and a 5-point hit-rate gap; else keep current policy.",
+    "restriction": "Hold policy changes, run a 90-day supervisory audit and correct reporting gaps.",
+    "status": "active",
+    "provenance_status": "unverified_v2",
+    "verification_run_ref": null
+  },
+  {
+    "hold_id": "v2-lafd-response-metrics",
+    "case_id": "lafd-response-metrics",
+    "source_ref": {
+      "path": "requests/index.md",
+      "sha256": "5cb848a3e587e401e4d54627143677498d14c01e99436928fa25b4bd8aa2d9d0"
+    },
+    "scope": "If core-field missingness exceeds 15% or emergency calls cannot be separated, pause for a 60-day CAD logging and timestamp fix. Otherwise run a 90-day repositioning and turnout pilot in districts with at least 500 emergency incidents whose p90 is at least 60 seconds and median at least 30 seconds above the overall emergency figures; else keep current deployment.",
+    "restriction": "Pause repositioning for 60 days to correct dispatch logging and timestamps.",
+    "status": "active",
+    "provenance_status": "unverified_v2",
+    "verification_run_ref": null
+  }
+]
