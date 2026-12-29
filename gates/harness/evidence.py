@@ -309,7 +309,7 @@ def validate_locks(root):
 
 def integrity(root):
     start = frozen(root / "run_start.json")
-    require(start.get("runner_files") == runner_files(), "run start runner mismatch")
+    require(start.get("runner_files") == runner_files(), f"run start runner mismatch, use recorded workflow_commit {start.get('workflow_commit')}")
     require(start.get("workflow_version") == WORKFLOW_VERSION and start.get("schema_versions") == SCHEMA_VERSIONS,
             "incompatible run evidence version")
     complexity_mode(start.get("complexity_mode", "standard"))
@@ -334,6 +334,16 @@ def integrity(root):
                 f"changed input: {name}")
     for p in files(root):
         require(not p.name.endswith((".tmp", "-wal", "-shm")), f"temporary or SQLite sidecar: {p}")
+
+
+def locked_snapshot(root, stage):
+    """Check pinned inputs and lock chain without executing either track."""
+    integrity(root)
+    history(root)
+    path = latest(root / "gates", f"stage{stage}_gate.json")
+    lock = frozen(latest(root / f"stage{stage}", "lock.json"))
+    require(lock["receipt"]["path"] == str(path.relative_to(root))
+            and lock["artifacts"] == inputs(root, stage), f"stage {stage} needs a current locked PASS")
 
 
 def lock(root, stage, by, approval):

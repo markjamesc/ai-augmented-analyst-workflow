@@ -1,0 +1,18 @@
+{
+  "declaration": {
+    "schema_version": 1, "status": "declared", "rule_id": "quality_rule",
+    "rule": {
+      "inputs": {"rate": {"unit": "percent", "pointer": "/rate"}},
+      "action_pointer": "/action",
+      "branches": [{"action": "expand", "when": [{"input": "rate", "operator": ">=", "threshold": 80}]}],
+      "otherwise": "hold_steady"
+    },
+    "ranges": [{"id": "rate", "kind": "input", "unit": "percentage_points", "lower_change": -1,
+                "upper_change": 1, "step": 0.1, "basis": "Documented correction scenario",
+                "source_ref": "Quality note", "constraints": []}],
+    "combination_policy": "one_at_a_time"
+  },
+  "stage4_result": {"rate": 80.1, "action": "expand"},
+  "expected": {"baseline_action": "expand", "result": "flip_found", "nearest_flip": {"change": "-0.2", "value": "79.9"},
+               "alternative_action": "hold_steady", "resolution": "0.1"}
+}

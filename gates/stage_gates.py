@@ -753,6 +753,7 @@ def g3_core_checks(g):
     root = g.root
     s3 = r_stage_checks(g, "design")
     d = g.load(GROK_DESIGN, "Grok design") or {}
+    DI.plausible_ranges(g, d)
     g.add("ML mode explicit", M.is_list(s3) and M.dollar(s3, "ml_mode") in ("None", "A", "B"), "ml_mode None | A | B")
     fx = d.get("fixtures")
     ok = isinstance(fx, list) and len(fx) > 0
@@ -1645,6 +1646,7 @@ def g5(root):
     if ap5 is not None:
         g.use(FINISH_APPROVAL)
     comps = companion_checks(g, root, c, approval=ap5)
+    DF.finish_holds(g, _plain(GROK_DESIGN, g) or {}, _plain("artifacts/workflow_pin.json", g), comps)
     status_word_checks(g, root, [pth for pth in dpaths if text(pth)] + comps)
     stale_nested_ref_checks(g, root, "finish")
     finish_order_checks(g, root, c, ap5 or {}, comps)
@@ -2129,6 +2131,7 @@ def g5p(root, ledger=CLAIMS):
     claim_checks(g, root, c, dpaths)
     finish_content_checks(g, root, dpaths)
     comps = companion_checks(g, root, c, approval=None)
+    DF.finish_holds(g, _plain(GROK_DESIGN, g) or {}, _plain("artifacts/workflow_pin.json", g), comps)
     status_word_checks(g, root, [pth for pth in dpaths if text(pth)] + comps)
     stale_nested_ref_checks(g, root, "finish")
     # Repair round 1 (2026-11-22): bind the precheck to every report it reviewed, not only the ledger. Each deliverable and

@@ -3,7 +3,7 @@ import re
 from decimal import Decimal
 from pathlib import Path
 
-from gates import lock_mode, stage1_advisor
+from gates import fragility, holds, lock_mode, review_identity, stage1_advisor
 from gates.common import sha256_file
 from . import catalog
 from .files import base, capture_files, files, latest, next_path, read, require, save, stamp, versions
@@ -411,8 +411,11 @@ def locked_holds(text):
         bullet = re.match(r"(?:[-*+] |\d+[.)] )(.+)", line)
         body = bullet[1].strip() if bullet else line
         if re.match(r"HOLD:", body, re.I):
-            yield body.partition(":")[2].strip()
-        elif section and bullet:
+            body = body.partition(":")[2].strip()
+        elif not (section and bullet):
+            continue
+        if not _NONE_ITEM.match(body) and not re.fullmatch(
+                r"No (?:operational )?(?:holds|restrictions)(?: apply| found)?\.?", body, re.I):
             yield body
 
 
@@ -453,7 +456,7 @@ def hold_terms(text):
 
 
 def _hold_numbers(text):
-    return set(re.findall(r"\b\d+(?:\.\d+)?\b", text))
+    return {m[0].replace(",", "") for m in holds.NUMBER.finditer(text)}
 
 
 def _line_carries_hold(hold, h_terms, unique, line, l_terms):
@@ -477,12 +480,12 @@ def _line_carries_hold(hold, h_terms, unique, line, l_terms):
     return len(h_terms & l_terms) >= min(3, len(h_terms)) and (not unique or bool(unique & l_terms))
 
 
-def check_stage5_holds_and_limits(root):
+def check_stage5_holds_and_limits(root, restrictions=None):
     directory = root / "stage5"
     first = latest(root / "stage1", "stage1_decision.md", "stage1_framing.md").read_text()
     conclusion = latest(directory, "stage5_conclusion.md").read_text()
     data = read(latest_submission(directory))
-    holds = list(locked_holds(first))
+    holds = list(locked_holds(first) if restrictions is None else restrictions)
     # Match within a single statement. Shared vocabulary cannot by itself
     # discharge two distinct holds (e.g. staffing floors in different districts).
     raw_evidence = conclusion.splitlines() + stage1_advisor.leaf_text(data, keys=True).splitlines()
@@ -514,6 +517,9 @@ def latest_submission(directory):
 def stage_checks(root, stage, gate_time, approval=None, *, aid=None, replay=False):
     directory = root / f"stage{stage}"
     for p in files(directory):
+        if base(p) in (root / "stage3/plausible_ranges.json", root / "stage5/holds.json",
+                       root / "stage5/fragility.json", root / "stage5/post_hoc_ranges.json"):
+            continue
         if p.suffix == ".json" and p == versions(base(p))[-1]:
             read(p)
     if stage == 2:
@@ -559,20 +565,30 @@ def stage_checks(root, stage, gate_time, approval=None, *, aid=None, replay=Fals
         # (S4-5 "missing Track A SQL"); reject a design that omits it before Stage 3 locks.
         require(re.search(r'stage4/[^\s`"\'()\[\]{},;:]+\.sql\b', design.read_text(), re.IGNORECASE),
                 "Stage 3 design must declare a standalone stage4/*.sql file for Track A")
-        expected(fixtures)
+        note = fragility.check_design(root, expected(fixtures))
         latest(directory, "stage3_fixtures.py")
         subjects = [p for p in files(directory) if base(p) != directory / "lock.json"
                     and base(p) not in (directory / "stage3_claude_review.md", directory / "stage3_codex_review.md")
                     and p == versions(base(p))[-1]]
         review(root, stage, "review", subjects, gate_time)
+        return note
     if stage == 4:
         return run_tracks(root, aid, replay)
     if stage == 5:
         submission = latest_submission(directory)
         data = read(submission)
         require(isinstance(data, dict) and data, "empty or invalid submission")
-        check_stage5_holds_and_limits(root)
-        review(root, stage, "critique", [latest(directory, "stage5_conclusion.md"), submission], gate_time)
+        conclusion = latest(directory, "stage5_conclusion.md").read_text()
+        errors = []
+        for check in (lambda: check_stage5_holds_and_limits(root, holds.restrictions(holds.sources(root))),
+                      lambda: fragility.check_finish(root, conclusion, data),
+                      lambda: holds.check_finish(root, gate_time),
+                      lambda: review(root, stage, "critique", review_identity.subjects(root, 5), gate_time)):
+            try:
+                check()
+            except ValueError as exc:
+                errors.append(str(exc))
+        require(not errors, "\n".join(errors))
 
 
 def execution_checks(result):

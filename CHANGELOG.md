@@ -4,6 +4,8 @@ All notable changes to this design draft are recorded here. Dates are America/Ch
 
 ## Unreleased
 
+- V3 binds plausible ranges at Stage 3, reports one-input fragility and post hoc changes in the existing Stage 5 critique, and registers approved holds with the finish lock. Project gates validate optional design declarations and require reviewed hold companions for V3 owner holds.
+
 - V3 slim Stage 4 isolates each track with read-only inputs and verifies execution provenance separately from parity. Gate receipts preserve path order for nested results and retried attempts.
 - A valid review rerun can resolve earlier crashes, missing or malformed verdicts, omitted effort or prompts, and invalid or conflicting model labels. Earlier findings and the first response hash are retained. Evidence tampering and use of the builder model still block review.
 - Replay V2 slim runs with their recorded workflow commit. V3 never reinterprets a V2 approval as a V3 approval.

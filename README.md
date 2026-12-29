@@ -2,6 +2,8 @@
 
 **v3.0.0-dev** builds on the released **v2.0.0**. The [slim harness](docs/hardened_harness.md) records builder and reviewer identities. Stage 2 shares only structural information before lock and checks feasibility afterward. Stage 4 isolates each track with read-only inputs and records execution provenance separately from parity.
 
+Stage 3 locks plausible changes before execution. Stage 5 reports the nearest tested change that would alter the action, preserves the actual decision and registers structured holds after approval. See the [finish procedure](docs/hardened_harness.md#fragility-and-structured-holds).
+
 Follow the [re-entry rules](docs/reentry.md) when inputs or decisions change. Legacy holds remain active as `unverified_v2`. Replay V2 slim runs with their recorded workflow commit.
 
 AI models can produce confident but wrong analysis.
@@ -60,7 +62,7 @@ For each case, the conclusion was locked before anyone consulted the published r
 | Austin Open Policing | Should vehicle search policy change? | Stop type was missing for 22.82% of stops, above the 15% limit. | Hold policy changes for a 90-day supervisory audit and reporting fixes. | Pierson et al. (2020) also excluded non-discretionary searches. Their six-city analysis excluded Austin. | [Austin case](case-studies/austin-open-policing/) |
 | LAFD Response Metrics | Should apparatus move to slower districts? | Unusable arrival times affected 15.21% of eligible emergency unit rows, above the 15% limit. | Pause moves for 60 days to correct dispatch records. | LAFD methodology and citywide summary informed a check of definitions and scope only. | [LAFD case](case-studies/lafd-response-metrics/) |
 
-**1,530 passing tests** · [Workflow history](docs/lineage.md) · Executive PDFs are included in each case study below
+[Workflow history](docs/lineage.md) · Executive PDFs are included in each case study below
 
 The experimental ML branch `ml-branch/v01h` stays separate.
 

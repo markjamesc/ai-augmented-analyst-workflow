@@ -2,7 +2,7 @@
 
 For V3, complete the [identity command](hardened_harness.md#independent-review-and-tool-capture) after each capture and before the gate. Keep the first response blind. After the Stage 2 lock, run `harness feasibility "$run"` and route only term and failure type to a [new round](reentry.md).
 
-Use these templates on every V2 run for the blind Stage 3 design review, the blind Stage 5 critique and the blind Stage 4 Track B Codex run. They encode the mechanical contract the harness enforces and the operational fixes learned on the BTS airline V2 showcase. The Gate Runner runs every harness command; the Parent drafts the prompt files and checks the captured output. The evidence rules in [hardened_harness.md](hardened_harness.md#independent-review-and-tool-capture) still govern.
+Use these templates on every V3 run for the blind Stage 3 design review, the blind Stage 5 critique and the blind Stage 4 Track B Codex run. They encode the mechanical contract the harness enforces and the operational fixes learned on the BTS airline V2 showcase. The Gate Runner runs every harness command; the Parent drafts the prompt files and checks the captured output. The evidence rules in [hardened_harness.md](hardened_harness.md#independent-review-and-tool-capture) still govern.
 
 Set up once per shell, from the workflow checkout:
 
@@ -36,7 +36,7 @@ cp "$run/logs/reviews/stage3_claude.stdout" "$run/stage3/stage3_claude_review.md
 
 ### Subjects
 
-Stage 3 covers the latest version of every file under `stage3/` except reviews and locks. List each one with its current SHA-256 (`sha256sum "$run"/stage3/*`). The usual subjects are `stage3_design.md`, `stage3_fixtures.py` and `fixtures.json`; add any Stage 3 SQL or other file that is present. Embed the locked Stage 1 decision, the locked Stage 2 question, the Stage 2 catalog and every subject in the prompt, because the reviewer cannot open files. Include the rc24.1 date rule (`CAST(strftime(...) AS INTEGER)`) in the review checklist.
+Stage 3 covers the latest version of every file under `stage3/` except reviews and locks. List each one with its current SHA-256 (`sha256sum "$run"/stage3/*`). The usual subjects are `stage3_design.md`, `stage3_fixtures.py`, `fixtures.json` and `plausible_ranges.json`; add any Stage 3 SQL or other file that is present. Embed the locked Stage 1 decision, the locked Stage 2 question, the Stage 2 catalog and every subject in the prompt, because the reviewer cannot open files. Include the rc24.1 date rule (`CAST(strftime(...) AS INTEGER)`) in the review checklist.
 
 ### Prompt contract
 
@@ -49,8 +49,10 @@ EXACT OUTPUT FORMAT REQUIRED BY THE MECHANICAL GATE:
   stage3_design.md: <sha256 of stage3_design.md>
   stage3_fixtures.py: <sha256 of stage3_fixtures.py>
   fixtures.json: <sha256 of fixtures.json>
+  plausible_ranges.json: <sha256 of plausible_ranges.json>
 - Then write a short prose summary. SCANNER-SAFE WORDING: outside the hashes above, use no digits, no decimals, no defect codes that contain digits, and no spelled-out number words (for example the words for three or five, ordinals, half or dozen). Do not write waiver or parent ruling.
 
+Challenge the source and coverage of each range, measurement steps, feasible combinations, assumptions and hold priority. Check the executable rule against the locked decision and the worked examples. Challenge an unassessable declaration or unexercised rule.
 Check: <design checks for this case, written without digits>
 ```
 
@@ -106,7 +108,7 @@ json.dump(out, sys.stdout, indent=2)
 EOF
 ```
 
-3. Before sending, confirm the extract is faithful: every top-level key of `track_a_result.json` appears in the extract, each long list reports its true row count, and its `flagged_rows` is not empty when the conclusion names flagged rows. If the design flags rows without boolean fields, include those rows by the field the reviewed design names, and say which field was used. Embed the extract, the locked Stage 1 decision, `stage5_conclusion.md` and `stage5_submission.json` in the prompt.
+3. Before sending, confirm the extract is faithful: every top-level key of `track_a_result.json` appears in the extract, each long list reports its true row count, and its `flagged_rows` is not empty when the conclusion names flagged rows. If the design flags rows without boolean fields, include those rows by the field the reviewed design names, and say which field was used. Embed the extract, locked decision, rule, ranges and all current Stage 5 subjects in the prompt. Include the exact values for both tracks at the decisive boundary.
 
 ### Prompt contract
 
@@ -115,10 +117,21 @@ You are the independent Stage 5 critique reviewer. Critically review stage5_conc
 
 STRICT OUTPUT FORMAT REQUIREMENT:
 - Line 1 MUST be literally VERDICT: PASS (no blocking defects) or VERDICT: FAIL (any blocking defect). No markdown bolding, no preamble, no heading before Line 1.
-- Lines 2 and 3 MUST echo the exact subject hashes:
+- Echo the exact subject hashes below, including post_hoc_ranges.json when present.
 stage5_conclusion.md: <sha256 of stage5_conclusion.md>
 stage5_submission.json: <sha256 of stage5_submission.json>
+fragility.json: <sha256 of fragility.json>
+holds.json: <sha256 of holds.json>
+post_hoc_ranges.json: <sha256 if present, otherwise omit this line>
 - Then give blocking defects, non-blocking observations and a scope note. If any required evidence is missing from this packet, say so and do not treat the unverified claim as checked.
+
+Independently recompute the decisive boundary or check the tested range. Check denominator consistency, withdrawn ranges, post hoc disclosure, certainty claims and each hold against its source. Keep the locked action unchanged.
+
+=== LOCKED STAGE 3 RULE AND RANGES ===
+<design and plausible_ranges.json, including any original pre-execution declaration>
+
+=== SUBJECTS FOR LIMITS AND RESTRICTIONS ===
+<fragility.json, holds.json and any post_hoc_ranges.json>
 
 === LOCKED STAGE 1 DECISION ===
 <locked Stage 1 decision>

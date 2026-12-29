@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from gates import lock_mode, review_identity
+from gates import fragility, lock_mode, review_identity
 from gates.common import sha256_file
 from gates.harness import catalog, evidence
 from gates.harness.__main__ import main
@@ -128,7 +128,8 @@ class SyntheticRun:
         self.cli("feasibility")
         return [self.put("stage3/stage3_design.md", "Threshold stage4/track_a.sql stage4/run_track_a.py stage4/track_b.R"),
                 self.put("stage3/fixtures.json", {"fixtures": [{"id": "edge", "inputs": [1], "expected": {"answer": 1}}]}),
-                self.put("stage3/stage3_fixtures.py", "# synthetic")]
+                self.put("stage3/stage3_fixtures.py", "# synthetic"),
+                self.put("stage3/plausible_ranges.json", fragility.DEFAULT)]
 
     def review(self, subjects, n=1, verdict="PASS", stage=3, tool="claude", capture=True):
         label = "review" if stage == 3 else "critique"
@@ -246,6 +247,7 @@ class Harness(SyntheticRun, unittest.TestCase):
         self.put("stage1/stage1_decision.md", "Consider waiting. Required field: id")
         self.test_end_to_end()
         self.assertEqual(read(self.root / "stage5/lock.json")["mode"], "SIMULATED")
+        self.assertEqual(read(self.root / "gates/holds/registered.json")["mode"], "SIMULATED")
 
     def test_declared_tolerance(self):
         self.tracks(r=R.replace('answer":1', 'answer":1.005'), tolerance=True)
@@ -266,7 +268,10 @@ class Harness(SyntheticRun, unittest.TestCase):
         for key in ("parity", "provenance"):
             self.assertEqual(stage4[key]["verdict"], "PASS")
         self.assertFalse((self.root / "scratch-marker").exists())
-        subjects = [self.put("stage5/stage5_conclusion.md", "Wait."),
+        self.cli("fragility")
+        self.cli("holds")
+        subjects = [self.root / "stage5/fragility.json", self.root / "stage5/holds.json",
+                    self.put("stage5/stage5_conclusion.md", "Wait."),
                     self.put("stage5/stage5_submission.json", {"decision": "wait"})]
         self.gate(5, 1)
         self.review(subjects, stage=5)

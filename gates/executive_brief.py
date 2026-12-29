@@ -111,6 +111,36 @@ def key_numbers(data):
     return numbers[:3]
 
 
+def finish_limits(directory):
+    from gates.holds import UNRESOLVED
+    if versions(directory / "fragility.json"):
+        record = read(latest(directory, "fragility.json"))
+        if record["withdrawn"]:
+            yield "Post hoc revision. A previously declared range was withdrawn or changed."
+        if not record["results"]:
+            yield "Fragility could not be assessed. " + " ".join(record.get("limitations", []))
+        for row in record["results"]:
+            label = "Post hoc. " if row["post_hoc"] else ""
+            name = plain(row["variable_id"])
+            flip = row["nearest_flip"]
+            if flip:
+                change = ("An allowed alternative" if flip["change"] is None else
+                          f"Smallest tested change of {flip['change']} {plain(row['unit'])}")
+                yield (f"{label}{change} for {name} (to {flip['value']}) would select "
+                       f"{plain(row['alternative_action'])}. This is an evidence limit.")
+            elif row["result"] == "no_flip_in_range":
+                yield f"{label}No action change for {name} within the tested range."
+            else:
+                yield f"{label}Could not assess {name} due to {plain(row['reason'])}."
+    if versions(directory / "holds.json"):
+        for row in read(latest(directory, "holds.json"))["holds"]:
+            unresolved = [plain(k) for k in (*UNRESOLVED, "metric", "unit", "date") if row[k] == "unknown"]
+            note = " Resolve before monitoring — " + ", ".join(unresolved) if unresolved else ""
+            quote = row["source_ref"]["quote"]
+            yield (f"- {row['status']} ({row['provenance_status']}) {quote} "
+                   f"Owner {row['owner']}. Response {row['required_response']}.{note}")
+
+
 def format_stage5_executive_brief(run_dir):
     root = Path(run_dir)
     first = latest(root / "stage1", "stage1_decision.md", "stage1_framing.md").read_text()
@@ -149,7 +179,7 @@ def format_stage5_executive_brief(run_dir):
     return "\n".join(["What we recommend", sentence(action), "", "Key numbers driving it",
                       *("- " + item for item in numbers or ["No verified numbers recorded."]),
                       "", "What isn't proven & what stays untouched", limits,
-                      *("- " + plain(h) for h in holds), "", advisor.QUESTION,
+                      *("- " + plain(h) for h in holds), *finish_limits(directory), "", advisor.QUESTION,
                       f"Audit appendix: {conclusion.relative_to(root)}"])
 
 

@@ -65,7 +65,7 @@ def runner_files():
     paths = list(Path(__file__).parent.glob("*.py"))
     paths.extend(REPO / "gates" / name for name in (
         "version.py", "review_identity.py", "feasibility.py", "provenance.py",
-        "legacy_holds.py", "project_provenance.py", "producer_trace.py", "attempt.py",
+        "fragility.py", "holds.py", "legacy_holds.py", "project_provenance.py", "producer_trace.py", "attempt.py",
         "common.py", "version_check.py", "stage1_advisor.py", "lock_mode.py", "stakeholder.py"))
     return [ref(REPO, p) for p in sorted(paths)]
 

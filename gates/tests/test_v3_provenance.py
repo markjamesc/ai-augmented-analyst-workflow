@@ -305,7 +305,7 @@ else:
         with self.fork_run():
             self.put("stage3/stage3_fixtures_v2.py", "# updated")
             subjects = [self.root / "stage3" / name for name in (
-                "stage3_design.md", "fixtures.json", "stage3_fixtures_v2.py")]
+                "stage3_design.md", "fixtures.json", "stage3_fixtures_v2.py", "plausible_ranges.json")]
             self.review(subjects, n=2)
             self.close(3)
             self.assertIn("PROV_LOCK_MISMATCH", self.cli("verify", 4, code=2))

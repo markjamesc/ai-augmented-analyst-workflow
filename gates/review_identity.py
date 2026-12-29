@@ -49,7 +49,11 @@ def subjects(root, stage):
     if stage == 5:
         from gates.harness.checks import latest_submission
         from gates.harness.files import latest
-        return [latest(directory, "stage5_conclusion.md"), latest_submission(directory)]
+        names = ["fragility.json", "holds.json"]
+        if versions(directory / "post_hoc_ranges.json"):
+            names.append("post_hoc_ranges.json")
+        return [latest(directory, "stage5_conclusion.md"), latest_submission(directory),
+                *(latest(directory, name) for name in names)]
     return [p for p in files(directory) if base(p).name not in excluded
             and p == versions(base(p))[-1]]
 

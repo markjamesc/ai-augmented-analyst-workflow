@@ -956,3 +956,9 @@ A V3 workflow pin or a `provenance` key in `artifacts/stage4/outputs.json` activ
 G4a and G4b report parity separately. Readiness, G4d and the technical lock recheck those bindings. Fixture-only prechecks cannot establish execution. Supersession cannot waive provenance failures. Projects without either marker retain historical checks and are marked `unverified_v2`. These project checks compare evidence without executing code. A fully fabricated but internally consistent set can escape detection. The slim harness independently replays execution.
 
 See [re-entry rules](reentry.md) for the boundary between schema confirmation and feasibility.
+
+## V3 ranges and finish evidence
+
+Slim gates bind the [ranges, fragility and holds](hardened_harness.md#fragility-and-structured-holds) to the existing reviews. Gate 5 checks exact recomputation and source continuity. Its possible results per variable are `flip_found`, `no_flip_in_range` and `not_assessable`. Registration follows lock and stays outside gate inputs.
+
+For projects, G3 validates `plausible_ranges` when supplied in the Grok design receipt. G5P and G5 require `artifacts/stage5/holds.json` for V3-pinned designs with owner holds. When present, list it with its SHA-256 as a claims ledger companion and carry every owner hold id as an active `hold_id`. Existing exposure and decision-fit checks still apply. The project adapter does not execute the slim fragility calculation.

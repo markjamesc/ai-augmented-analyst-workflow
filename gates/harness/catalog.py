@@ -99,6 +99,14 @@ def prose(root, stage, expected):
                 require(family.name in ("stage2_catalog.json", "stage2_profile.json")
                         and json.dumps(read(path), sort_keys=True) == expected,
                         f"{path.name} differs from schema-only catalog")
+            elif n == 3 and family == directory / "plausible_ranges.json":
+                from pathlib import Path
+                from gates import fragility
+                if path == newest(versions(family)):
+                    # Validate the original bytes, never prose-normalized JSON.
+                    d = fragility.declaration(Path(root))
+                    for value in fragility.disclosure(d):
+                        yield path, "Design text " + " ".join(value.split())
             elif n == 3 and (family in (directory / "fixtures.json", directory / "stage3_fixtures_expected.json")
                              or path.suffix.lower() in (".py", ".r", ".sql", ".sh")):
                 continue

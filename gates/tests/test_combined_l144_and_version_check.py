@@ -132,7 +132,7 @@ class VersionCheck(RepositoryTest):
         for path in ("docs/stage1_advisor.md", "gates/stage1_advisor.py", "gates/harness/checks.py",
                      "gates/harness/__main__.py", "gates/lock_mode.py", "gates/harness/evidence.py",
                      "gates/version.py", "gates/provenance.py", "gates/review_identity.py",
-                     "gates/feasibility.py", "gates/legacy_holds.py", "gates/project_provenance.py",
+                     "gates/feasibility.py", "gates/fragility.py", "gates/holds.py", "gates/legacy_holds.py", "gates/project_provenance.py",
                      "gates/harness/isolation.py", "gates/harness/execution.py", "gates/harness/files.py",
                      "docs/reentry.md", "requests/legacy_holds.json", "requests/index.md"):
             self.write(path, (version_check.ROOT / path).read_text())
@@ -175,6 +175,12 @@ class VersionCheck(RepositoryTest):
     def test_invalid_legacy_holds(self):
         self.write("requests/legacy_holds.json", "[]")
         self.assert_failure("V3")
+
+    def test_finish_probes(self):
+        with patch("gates.fragility.calculate", return_value={}):
+            self.assert_failure("V3")
+        with patch("gates.holds.coverage", return_value=None):
+            self.assert_failure("V3")
 
     def test_provenance_mutations(self):
         for signals in ([], [{"code": "PROV_SNAPSHOT_MISMATCH"}]):

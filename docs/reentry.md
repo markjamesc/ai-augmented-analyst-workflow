@@ -26,3 +26,9 @@ For an incomplete field whose meaning still holds, record the Stakeholder's expl
 ## Historical holds
 
 The three restrictions in [legacy_holds.json](../requests/legacy_holds.json) remain active until authorized review. Each source digest covers its original index row without the newline. Run `python3 -m gates.legacy_holds` to check them. Keep V2 evidence marked `unverified_v2` and reference any new verified run separately.
+
+## Corrections to ranges and holds
+
+Use numbered successors such as `plausible_ranges_v2.json` and `holds_v2.json`. Before execution, correct the declaration and repeat Stage 3 review and lock. After execution, changing the rule or ranges also requires fresh Stage 4 execution and lock. Unchanged implementation files retain their Track B capture. A supplemental post hoc range can use the existing locked rule at Stage 5. Disclose changes and withdrawals. Regenerate fragility, repeat the existing critique for any changed finish subject and obtain new sign-off and lock. A failed registration alone needs only `register-holds`. Use the original workflow commit to replay runs with earlier runner hashes.
+
+To retract a mistakenly added optional post hoc file, append a successor with schema_version 1 and an empty ranges list. Retain the original and review the correction in the finish packet.

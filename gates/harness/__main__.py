@@ -11,7 +11,7 @@ import sys
 import time
 from pathlib import Path
 
-from gates import executive_brief, lock_mode, feasibility, review_identity
+from gates import fragility, holds, executive_brief, lock_mode, feasibility, review_identity
 from gates.common import ToolError, sha256_bytes, sha256_file
 from . import catalog, evidence
 from .checks import record_stage2_no_surprise_skip
@@ -125,6 +125,8 @@ def status(root):
         mode = complexity_mode(read(root / "run_start.json").get("complexity_mode", "standard"))
     except (OSError, ValueError, AttributeError) as exc:
         missing.append(str(exc))
+    if (root / "stage5/lock.json").exists() and not holds.registered(root):
+        missing.append("missing or outdated hold registration, run register-holds")
     print(json.dumps(dict(mode=lock_mode.mode(root), missing=missing, complexity_mode=mode, captures=captures)))
     return int(bool(missing))
 
@@ -132,10 +134,12 @@ def status(root):
 def parser():
     cli = argparse.ArgumentParser(prog="python3 -m gates.harness")
     commands = cli.add_subparsers(dest="action", required=True)
-    for name in ("identity", "feasibility", "exec-brief", "signoff-brief", "stage2-skip",
+    for name in ("fragility", "holds", "register-holds", "identity", "feasibility", "exec-brief", "signoff-brief", "stage2-skip",
                  "init", "signoff", "catalog", "gate", "verify", "lock", "stakeholder", "review", "tool-run", "timing", "status"):
         p = commands.add_parser(name)
         p.add_argument("root", type=Path)
+        if name == "holds":
+            p.add_argument("--new", action="store_true")
         if name == "identity":
             p.add_argument("--stage", required=True, type=int, choices=range(1, 6))
             p.add_argument("--builder-tool", required=True)
@@ -183,7 +187,14 @@ def dispatch(root, a, cmd):
         start = read(root / "run_start.json")
         if str(start.get("workflow_version", "")).lower().startswith("v2") or "workflow_version" not in start:
             raise ValueError(f"legacy run requires recorded workflow_commit {start.get('workflow_commit')}")
-    if a.action == "identity":
+    if a.action in ("fragility", "holds"):
+        evidence.locked_snapshot(root, 4)
+        print(holds.generate(root, a.new) if a.action == "holds" else
+              fragility.write_current(root / "stage5/fragility.json", fragility.report(root)))
+    elif a.action == "register-holds":
+        evidence.locked_snapshot(root, 5)
+        print(holds.register(root))
+    elif a.action == "identity":
         print(review_identity.emit(root, a))
     elif a.action == "feasibility":
         failures = feasibility.run(root)
@@ -216,6 +227,11 @@ def dispatch(root, a, cmd):
         print(evidence.signoff(root, a.file.read_text()))
     elif a.action == "lock":
         print(evidence.lock(root, a.stage, a.by, a.approval))
+        if a.stage == 5:
+            try:
+                holds.register(root)
+            except (OSError, ValueError) as exc:
+                print(f"Lock saved, run harness register-holds {root}: {exc}", file=sys.stderr)
     elif a.action == "status":
         return status(root)
     return 0
@@ -232,7 +248,7 @@ def main(argv=None):
             return 0
         require(root.is_dir(), "missing run directory")
         for name in ("input", "logs", "logs/reviews", "logs/stakeholder", "gates", "gates/attempts",
-                     "gates/provenance", "gates/reviews", "gates/feasibility",
+                     "gates/provenance", "gates/holds", "gates/reviews", "gates/feasibility",
                      *(f"stage{i}" for i in range(1, 6))):
             require(not (root / name).is_symlink(), f"symlink in run: {name}")
         event = getattr(a, "event", a.action + (f"_{a.stage}" if hasattr(a, "stage") else ""))

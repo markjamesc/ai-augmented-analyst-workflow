@@ -152,3 +152,15 @@ def stage4_checks(g, d, o):
               f"missing or valueless decision input(s): {missing}" if missing else
               ("design decision_rule.inputs is empty" if not names else
                f"all {len(names)} decision input(s) printed with a value in every implementation: {names}"))
+
+
+def plausible_ranges(g, design):
+    """The design receipt binds this optional project declaration."""
+    if "plausible_ranges" in design:
+        from gates import fragility
+        try:
+            fragility.validate(design["plausible_ranges"])
+        except ValueError as exc:
+            g.add("Plausible ranges", False, str(exc))
+        else:
+            g.add("Plausible ranges", True, "Validated design declaration")

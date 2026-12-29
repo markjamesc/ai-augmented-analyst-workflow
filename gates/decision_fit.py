@@ -21,7 +21,9 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 import os
+import re
 
 from gates import stakeholder as SH
 from gates.common import load_json_strict, ref_current, safe_rel, text
@@ -273,3 +275,23 @@ def stage4_checks(g, d, o):
     g.add("Decision fit: Risk Reviewer exposes every triggered owner hold", not problems,
           "; ".join(problems) if problems else
           f"exactly the triggered hold ids exposed ({sorted(want or [])}); {triggered} triggered row(s)")
+
+
+def finish_holds(g, design, pin, companions):
+    """Carry every project owner hold into the reviewed claims package."""
+    path = "artifacts/stage5/holds.json"
+    owner = design.get("owner_holds")
+    declared = owner.get("holds") if isinstance(owner, dict) else None
+    expected = {h["id"] for h in declared if isinstance(h, dict) and text(h.get("id"))} if isinstance(declared, list) else set()
+    if not os.path.lexists(os.path.join(g.root, path)):
+        if expected and re.search(r'\bv3\.', json.dumps(pin), re.I):
+            g.add("Structured holds", False, "HOLD_FILE_MISSING " + path)
+        return
+    data = g.load(path, "Structured hold records")
+    rows = data.get("holds") if isinstance(data, dict) else None
+    valid = isinstance(rows, list) and all(isinstance(r, dict) and text(r.get("hold_id"))
+                                           and r.get("status") in ("active", "superseded") for r in rows)
+    active = {r["hold_id"] for r in rows if r["status"] == "active"} if valid else set()
+    g.add("Structured holds", valid and len({r["hold_id"] for r in rows}) == len(rows)
+          and path in companions and expected <= active,
+          f"{path} must be a declared companion. Missing active holds {sorted(expected - active)}")
