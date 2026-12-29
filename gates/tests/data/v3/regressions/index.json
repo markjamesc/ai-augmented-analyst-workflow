@@ -1,0 +1,92 @@
+[
+  {
+    "case_id": "F1",
+    "mechanism": "join_fan_out",
+    "invariant_id": "INV_FAN",
+    "discovery_source": "Independent rate_rule/1 mutation audit",
+    "input_ref": "F1-J1.json",
+    "expected_failure_signal": {
+      "first_difference": "eligible",
+      "expected_branch": "threshold_not_met",
+      "observed_branch": "threshold_met"
+    },
+    "defect_id": "J1",
+    "introduced_version": "v3.0.0-dev",
+    "retired": null
+  },
+  {
+    "case_id": "B1",
+    "mechanism": "boundary_flip",
+    "invariant_id": "INV_BOUND",
+    "discovery_source": "Independent rate_rule/1 mutation audit",
+    "input_ref": "B1-X1.json",
+    "expected_failure_signal": {
+      "first_difference": "branch",
+      "expected_branch": "threshold_met",
+      "observed_branch": "threshold_not_met"
+    },
+    "defect_id": "X1",
+    "introduced_version": "v3.0.0-dev",
+    "retired": null
+  },
+  {
+    "case_id": "M1",
+    "mechanism": "missingness_spike",
+    "invariant_id": "INV_MISS",
+    "discovery_source": "Independent rate_rule/1 mutation audit",
+    "input_ref": "M1-N1.json",
+    "expected_failure_signal": {
+      "first_difference": "known",
+      "expected_branch": "threshold_met",
+      "observed_branch": "threshold_not_met"
+    },
+    "defect_id": "N1",
+    "introduced_version": "v3.0.0-dev",
+    "retired": null
+  },
+  {
+    "case_id": "E3",
+    "mechanism": "empty_group",
+    "invariant_id": "INV_EMPTY",
+    "discovery_source": "Independent rate_rule/1 mutation audit",
+    "input_ref": "E3-Z1.json",
+    "expected_failure_signal": {
+      "first_difference": "groups.g2.rate",
+      "expected_branch": "threshold_met",
+      "observed_branch": "threshold_met"
+    },
+    "defect_id": "Z1",
+    "introduced_version": "v3.0.0-dev",
+    "retired": null
+  },
+  {
+    "case_id": "S1",
+    "mechanism": "subgroup_reversal",
+    "invariant_id": "INV_POOL",
+    "discovery_source": "Independent rate_rule/1 mutation audit",
+    "input_ref": "S1-R1.json",
+    "expected_failure_signal": {
+      "first_difference": "group_directions.easy",
+      "expected_branch": "threshold_met",
+      "observed_branch": "threshold_met"
+    },
+    "defect_id": "R1",
+    "introduced_version": "v3.0.0-dev",
+    "retired": null
+  },
+  {
+    "case_id": "A1",
+    "mechanism": "failed_applies_when",
+    "invariant_id": "INV_COND",
+    "discovery_source": "Independent rate_rule/1 mutation audit",
+    "input_ref": "A1-C1.json",
+    "expected_failure_signal": {
+      "first_difference": "branch",
+      "expected_branch": "condition_failed",
+      "observed_branch": "threshold_met"
+    },
+    "defect_id": "C1",
+    "introduced_version": "v3.0.0-dev",
+    "retired": null
+  }
+]

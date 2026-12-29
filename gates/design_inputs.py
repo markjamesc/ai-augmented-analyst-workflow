@@ -164,3 +164,14 @@ def plausible_ranges(g, design):
             g.add("Plausible ranges", False, str(exc))
         else:
             g.add("Plausible ranges", True, "Validated design declaration")
+
+
+def coverage_problem(design):
+    if "adversarial_coverage" in design:
+        from gates import sensitivity
+        rows = design.get("fixtures") if isinstance(design.get("fixtures"), list) else []
+        ids = {r["id"]: None for r in rows if isinstance(r, dict) and isinstance(r.get("id"), str)}
+        try:
+            sensitivity.validate(design["adversarial_coverage"], ids)
+        except ValueError as exc:
+            return str(exc)

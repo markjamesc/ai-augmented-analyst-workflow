@@ -36,7 +36,7 @@ cp "$run/logs/reviews/stage3_claude.stdout" "$run/stage3/stage3_claude_review.md
 
 ### Subjects
 
-Stage 3 covers the latest version of every file under `stage3/` except reviews and locks. List each one with its current SHA-256 (`sha256sum "$run"/stage3/*`). The usual subjects are `stage3_design.md`, `stage3_fixtures.py`, `fixtures.json` and `plausible_ranges.json`; add any Stage 3 SQL or other file that is present. Embed the locked Stage 1 decision, the locked Stage 2 question, the Stage 2 catalog and every subject in the prompt, because the reviewer cannot open files. Include the rc24.1 date rule (`CAST(strftime(...) AS INTEGER)`) in the review checklist.
+Stage 3 covers the latest version of every file under `stage3/` except reviews and locks. List each one with its current SHA-256 (`sha256sum "$run"/stage3/*`). The usual subjects are `stage3_design.md`, `stage3_fixtures.py`, `fixtures.json`, `plausible_ranges.json`, `adversarial.json` and `sensitivity.json` for declared ranges. Add any other current Stage 3 subjects, including SQL. Embed the locked Stage 1 decision, the locked Stage 2 question, the Stage 2 catalog and every subject in the prompt, because the reviewer cannot open files. Include the rc24.1 date rule (`CAST(strftime(...) AS INTEGER)`) in the review checklist.
 
 ### Prompt contract
 
@@ -50,9 +50,11 @@ EXACT OUTPUT FORMAT REQUIRED BY THE MECHANICAL GATE:
   stage3_fixtures.py: <sha256 of stage3_fixtures.py>
   fixtures.json: <sha256 of fixtures.json>
   plausible_ranges.json: <sha256 of plausible_ranges.json>
+  adversarial.json: <sha256 of adversarial.json>
+  sensitivity.json: <sha256 of sensitivity.json when present, omit this line otherwise>
 - Then write a short prose summary. SCANNER-SAFE WORDING: outside the hashes above, use no digits, no decimals, no defect codes that contain digits, and no spelled-out number words (for example the words for three or five, ordinals, half or dozen). Do not write waiver or parent ruling.
 
-Challenge the source and coverage of each range, measurement steps, feasible combinations, assumptions and hold priority. Check the executable rule against the locked decision and the worked examples. Challenge an unassessable declaration or unexercised rule.
+Challenge each adversarial fixture or exclusion, unexpected transitions, priority conditions and competing interpretations. Challenge the source and coverage of each range, measurement steps, feasible combinations, assumptions and hold priority. Check the executable rule against the locked decision and the worked examples. Challenge an unassessable declaration or unexercised rule.
 Check: <design checks for this case, written without digits>
 ```
 

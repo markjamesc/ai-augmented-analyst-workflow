@@ -159,6 +159,7 @@ class Workflow(SyntheticRun, unittest.TestCase):
         d = fixture()["declaration"]
         d["rule"]["inputs"]["quality"] = dict(unit="percent", pointer="/rate")
         subjects[-1].write_text(json.dumps(d))
+        subjects.insert(-1, Path(self.cli("sensitivity").strip()))
         return subjects
 
     def test_disclosure_and_repair(self):
@@ -172,6 +173,7 @@ class Workflow(SyntheticRun, unittest.TestCase):
         self.put("stage3/plausible_ranges_v2.json", bad)
         self.assertIn("possible live statistic", str(self.gate(3, 1)))
         subjects.append(self.put("stage3/plausible_ranges_v3.json", d))
+        subjects[-2] = Path(self.cli("sensitivity").strip())
         self.review(subjects)
         self.assertIn("rule not exercised", str(self.gate(3)))
         self.put("stage3/extra.json", {"x": -1, "rate": "54.3%"})
@@ -231,6 +233,7 @@ class Workflow(SyntheticRun, unittest.TestCase):
             d = read(subjects[-1])
             subjects[-1].write_text("{")
             subjects[-1] = self.put("stage3/plausible_ranges_v2.json", d)
+            subjects[-2] = Path(self.cli("sensitivity").strip())
             with subjects[0].open("a") as design:
                 design.write("\nTOLERANCE rate 0.1 rounding")
             return subjects
@@ -296,6 +299,7 @@ class Workflow(SyntheticRun, unittest.TestCase):
         d = read(self.root / "stage3/plausible_ranges.json")
         d["ranges"][0]["upper_change"] = 2
         self.put("stage3/plausible_ranges_v2.json", d)
+        self.cli("sensitivity")
         self.review(review_identity.subjects(self.root, 3), n=2)
         self.close(3)
         for path in results:
@@ -314,6 +318,7 @@ class Workflow(SyntheticRun, unittest.TestCase):
         d = read(self.root / "stage3/plausible_ranges.json")
         d["ranges"][0]["upper_change"] = 2
         self.put("stage3/plausible_ranges_v2.json", d)
+        self.cli("sensitivity")
         self.review(review_identity.subjects(self.root, 3), n=2)
         self.close(3)
         # Use only the corrected files so earlier mtimes cannot mask a skipped receipt.
@@ -342,6 +347,7 @@ class Workflow(SyntheticRun, unittest.TestCase):
         d = read(self.root / "stage3/plausible_ranges.json")
         d["ranges"][0]["upper_change"] = 2
         self.put("stage3/plausible_ranges_v2.json", d)
+        self.cli("sensitivity")
         self.review(review_identity.subjects(self.root, 3), n=2)
         self.close(3)
         self.close(4)

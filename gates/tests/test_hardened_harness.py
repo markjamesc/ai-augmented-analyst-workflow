@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from gates import fragility, lock_mode, review_identity
+from gates import sensitivity, fragility, lock_mode, review_identity
 from gates.common import sha256_file
 from gates.harness import catalog, evidence
 from gates.harness.__main__ import main
@@ -129,6 +129,7 @@ class SyntheticRun:
         return [self.put("stage3/stage3_design.md", "Threshold stage4/track_a.sql stage4/run_track_a.py stage4/track_b.R"),
                 self.put("stage3/fixtures.json", {"fixtures": [{"id": "edge", "inputs": [1], "expected": {"answer": 1}}]}),
                 self.put("stage3/stage3_fixtures.py", "# synthetic"),
+                self.put("stage3/adversarial.json", sensitivity.DEFAULT),
                 self.put("stage3/plausible_ranges.json", fragility.DEFAULT)]
 
     def review(self, subjects, n=1, verdict="PASS", stage=3, tool="claude", capture=True):

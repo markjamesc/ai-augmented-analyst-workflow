@@ -95,6 +95,10 @@ def fixture_exercise(root):
         inputs.append(r)
         if r["sha256"] is None:
             problems.append(f"{rel} missing")
+    from gates.design_inputs import coverage_problem
+    problem = coverage_problem(d)
+    if problem:
+        problems.append(problem)
     fx = d.get("fixtures") if isinstance(d.get("fixtures"), list) else []
     outs = (d.get("reconciliation") or {}).get("outputs") if isinstance(d.get("reconciliation"), dict) else None
     outs = outs if isinstance(outs, list) else []

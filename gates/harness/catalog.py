@@ -99,6 +99,16 @@ def prose(root, stage, expected):
                 require(family.name in ("stage2_catalog.json", "stage2_profile.json")
                         and json.dumps(read(path), sort_keys=True) == expected,
                         f"{path.name} differs from schema-only catalog")
+            elif n == 3 and family in (directory / "adversarial.json", directory / "sensitivity.json"):
+                from pathlib import Path
+                from gates import sensitivity
+                if path == newest(versions(family)):
+                    if family.name == "sensitivity.json":
+                        sensitivity.check_record(Path(root))
+                    else:
+                        data, _ = sensitivity.declaration(Path(root))
+                        for value in sensitivity.disclosure(data):
+                            yield path, "Design text " + " ".join(value.split())
             elif n == 3 and family == directory / "plausible_ranges.json":
                 from pathlib import Path
                 from gates import fragility

@@ -1,0 +1,99 @@
+{
+  "id": "M1",
+  "inputs": {
+    "records": [
+      {
+        "id": "r7",
+        "site": "s1",
+        "group": "g1",
+        "arm": "new",
+        "flag": 1
+      },
+      {
+        "id": "r8",
+        "site": "s1",
+        "group": "g1",
+        "arm": "new",
+        "flag": 1
+      },
+      {
+        "id": "r9",
+        "site": "s1",
+        "group": "g1",
+        "arm": "new",
+        "flag": 1
+      },
+      {
+        "id": "r10",
+        "site": "s1",
+        "group": "g1",
+        "arm": "new",
+        "flag": 1
+      },
+      {
+        "id": "r11",
+        "site": "s1",
+        "group": "g1",
+        "arm": "new",
+        "flag": 1
+      },
+      {
+        "id": "r12",
+        "site": "s1",
+        "group": "g1",
+        "arm": "new",
+        "flag": 1
+      },
+      {
+        "id": "r13",
+        "site": "s1",
+        "group": "g1",
+        "arm": "new",
+        "flag": 1
+      },
+      {
+        "id": "r14",
+        "site": "s1",
+        "group": "g1",
+        "arm": "new",
+        "flag": 1
+      },
+      {
+        "id": "r16",
+        "site": "s1",
+        "group": "g1",
+        "arm": "new",
+        "flag": 0
+      },
+      {
+        "id": "r17",
+        "site": "s1",
+        "group": "g1",
+        "arm": "new",
+        "flag": 0
+      },
+      {
+        "id": "r20",
+        "site": "s1",
+        "group": "g1",
+        "arm": "new",
+        "flag": null
+      }
+    ],
+    "groups": [
+      "g1"
+    ],
+    "sites": [
+      {
+        "site": "s1",
+        "in_scope": 1
+      }
+    ],
+    "conditions": [],
+    "rule": {
+      "threshold_pct": 80,
+      "operator": ">=",
+      "max_missing_pct": 15
+    }
+  }
+}

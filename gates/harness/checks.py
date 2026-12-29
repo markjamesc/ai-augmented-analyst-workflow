@@ -3,7 +3,7 @@ import re
 from decimal import Decimal
 from pathlib import Path
 
-from gates import fragility, holds, lock_mode, review_identity, stage1_advisor
+from gates import sensitivity, fragility, holds, lock_mode, review_identity, stage1_advisor
 from gates.common import sha256_file
 from . import catalog
 from .files import base, capture_files, files, latest, next_path, read, require, save, stamp, versions
@@ -517,7 +517,8 @@ def latest_submission(directory):
 def stage_checks(root, stage, gate_time, approval=None, *, aid=None, replay=False):
     directory = root / f"stage{stage}"
     for p in files(directory):
-        if base(p) in (root / "stage3/plausible_ranges.json", root / "stage5/holds.json",
+        if base(p) in (root / "stage3/adversarial.json", root / "stage3/sensitivity.json",
+                       root / "stage3/plausible_ranges.json", root / "stage5/holds.json",
                        root / "stage5/fragility.json", root / "stage5/post_hoc_ranges.json"):
             continue
         if p.suffix == ".json" and p == versions(base(p))[-1]:
@@ -570,8 +571,9 @@ def stage_checks(root, stage, gate_time, approval=None, *, aid=None, replay=Fals
         subjects = [p for p in files(directory) if base(p) != directory / "lock.json"
                     and base(p) not in (directory / "stage3_claude_review.md", directory / "stage3_codex_review.md")
                     and p == versions(base(p))[-1]]
+        coverage = sensitivity.check_design(root)
         review(root, stage, "review", subjects, gate_time)
-        return note
+        return "; ".join(filter(None, [note, coverage]))
     if stage == 4:
         return run_tracks(root, aid, replay)
     if stage == 5:

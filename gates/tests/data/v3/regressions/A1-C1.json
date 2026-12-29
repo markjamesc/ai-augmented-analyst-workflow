@@ -1,0 +1,35 @@
+{
+  "id": "A1",
+  "inputs": {
+    "records": [
+      {
+        "id": "r9",
+        "site": "s1",
+        "group": "g1",
+        "arm": "new",
+        "flag": 1
+      }
+    ],
+    "groups": [
+      "g1"
+    ],
+    "sites": [
+      {
+        "site": "s1",
+        "in_scope": 1
+      }
+    ],
+    "conditions": [
+      {
+        "id": "roster",
+        "source": "locked",
+        "status": "failed"
+      }
+    ],
+    "rule": {
+      "threshold_pct": 80,
+      "operator": ">=",
+      "max_missing_pct": 15
+    }
+  }
+}

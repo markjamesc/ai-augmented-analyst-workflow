@@ -1198,6 +1198,14 @@ def flag_basis(root, x, p, hroots):
     return chr(10).join(parts)
 
 
+def adversarial_checks(g, d):
+    """The project contract resolves coverage against the same worked fixtures as G4a."""
+    if "adversarial_coverage" in d:
+        from gates.design_inputs import coverage_problem
+        problem = coverage_problem(d)
+        g.add("Adversarial fixture coverage", not problem, problem or "Validated fixture references")
+
+
 def contract_checks(g, d):
     root = g.root
     c = g.load(CONTRACT, "Check contract")

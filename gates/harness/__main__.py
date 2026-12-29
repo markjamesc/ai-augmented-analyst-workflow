@@ -11,7 +11,7 @@ import sys
 import time
 from pathlib import Path
 
-from gates import fragility, holds, executive_brief, lock_mode, feasibility, review_identity
+from gates import sensitivity, fragility, holds, executive_brief, lock_mode, feasibility, review_identity
 from gates.common import ToolError, sha256_bytes, sha256_file
 from . import catalog, evidence
 from .checks import record_stage2_no_surprise_skip
@@ -134,7 +134,7 @@ def status(root):
 def parser():
     cli = argparse.ArgumentParser(prog="python3 -m gates.harness")
     commands = cli.add_subparsers(dest="action", required=True)
-    for name in ("fragility", "holds", "register-holds", "identity", "feasibility", "exec-brief", "signoff-brief", "stage2-skip",
+    for name in ("sensitivity", "fragility", "holds", "register-holds", "identity", "feasibility", "exec-brief", "signoff-brief", "stage2-skip",
                  "init", "signoff", "catalog", "gate", "verify", "lock", "stakeholder", "review", "tool-run", "timing", "status"):
         p = commands.add_parser(name)
         p.add_argument("root", type=Path)
@@ -187,10 +187,22 @@ def dispatch(root, a, cmd):
         start = read(root / "run_start.json")
         if str(start.get("workflow_version", "")).lower().startswith("v2") or "workflow_version" not in start:
             raise ValueError(f"legacy run requires recorded workflow_commit {start.get('workflow_commit')}")
-    if a.action in ("fragility", "holds"):
+    if a.action == "sensitivity":
+        data = sensitivity.report(root)
+        print(fragility.write_current(root / "stage3/sensitivity.json", data))
+        require(not data["unexpected_transitions"], "SENS_UNEXPECTED_TRANSITION")
+    elif a.action in ("fragility", "holds"):
         evidence.locked_snapshot(root, 4)
         print(holds.generate(root, a.new) if a.action == "holds" else
               fragility.write_current(root / "stage5/fragility.json", fragility.report(root)))
+        if a.action == "holds":
+            from .checks import latest_submission
+            directory = root / "stage5"
+            try:
+                fragility.check_trace(root, latest(directory, "stage5_conclusion.md").read_text(),
+                                      read(latest_submission(directory)), fragility.report(root)["baseline_action"])
+            except (ValueError, OSError, TypeError, AttributeError, KeyError) as exc:
+                print("Warning:", exc, file=sys.stderr)
     elif a.action == "register-holds":
         evidence.locked_snapshot(root, 5)
         print(holds.register(root))
@@ -258,7 +270,7 @@ def main(argv=None):
             try:
                 return dispatch(root, a, argv[split+1:])
             finally:
-                if a.action not in ("verify", "status", "exec-brief", "signoff-brief"):
+                if a.action not in ("verify", "status", "sensitivity", "exec-brief", "signoff-brief"):
                     timing(root, event)
         finally:
             os.close(handle)

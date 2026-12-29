@@ -25,6 +25,8 @@ harness identity "$run" --stage 2 --builder-tool "$tool" --builder-model "$model
 harness gate "$run" 2
 harness lock "$run" 2 --by stakeholder --approval "I lock this framing."
 harness feasibility "$run"
+# Prepare the design, fixtures, adversarial coverage and ranges before review.
+harness sensitivity "$run"  # required for declared ranges
 # After each respective gate passes, the Parent runs the corresponding lock.
 harness lock "$run" 3 --by parent
 harness lock "$run" 4 --by parent
@@ -40,7 +42,7 @@ harness lock "$run" 5 --by stakeholder --approval "I lock this finish package."
 harness status "$run"
 ```
 
-Init requires an empty or new directory and a passing `python3 -m gates.version_check`. It records the report, branch, commit, clock and input hashes in `run_start.json`. It byte-copies `input/brief.md` and `input/data.sqlite` read-only. It creates `stage1/` through `stage5/`, `gates/attempts/`, `logs/reviews/`, `logs/stakeholder/` and an append-only-by-convention `timings.log` with local timestamps and epoch seconds. Verify, status, exec-brief and signoff-brief are read-only. Other commands log an event. The gate checks that the two initial timing events survive. Supply a consistent, closed snapshot. Sidecars, symlinks and leftover .tmp files fail the gate.
+Init requires an empty or new directory and a passing `python3 -m gates.version_check`. It records the report, branch, commit, clock and input hashes in `run_start.json`. It byte-copies `input/brief.md` and `input/data.sqlite` read-only. It creates `stage1/` through `stage5/`, `gates/attempts/`, `logs/reviews/`, `logs/stakeholder/` and an append-only-by-convention `timings.log` with local timestamps and epoch seconds. Verify, status, exec-brief and signoff-brief are read-only. Sensitivity writes only its versioned report. Other commands log an event. The gate checks that the two initial timing events survive. Supply a consistent, closed snapshot. Sidecars, symlinks and leftover .tmp files fail the gate.
 
 **Real runs are the default.** Use the Stakeholder's exact unconditional words for each approval. The Analyst reply file contains `signed off`. The sign-off binds the current Stage 5 PASS. A new PASS needs a new sign-off.
 
@@ -94,6 +96,8 @@ harness identity "$run" --stage 2 --builder-tool "$tool" --builder-model "$model
 harness gate "$run" 2
 harness lock "$run" 2 --by parent
 harness feasibility "$run"
+# Prepare the design, fixtures, adversarial coverage and ranges before review.
+harness sensitivity "$run"  # required for declared ranges
 ```
 
 The skip writes `STAGE2_CHECK: no_surprise_skip` and a schema confirmation to the versioned Stage 2 log. This is a technical lock with no approval. Declare dependencies as `Required tables: orders` and `Required fields: orders.price, customer_id` in Stage 1. A missing dependency or structural surprise in Stage 2 notes requires the Stakeholder path. Review field meaning manually.
@@ -132,7 +136,7 @@ Run each example at its stage before gating. The command after -- runs with the 
 
 Copy the captured stdout to `stage3/stage3_claude_review.md` or `stage5/stage5_claude_critique.md`, substituting codex for claude when appropriate. The gate compares bytes after removing at most one final LF from each file. It checks the latest capture and document for each participating tool. At least one tool is required and every latest review must pass. The first nonblank line must be `VERDICT: PASS`. Waivers and parent rulings fail. “No waivers” and “without waiver” are allowed.
 
-Include the full SHA-256 of each current subject. Both capture start and document mtime must follow every subject mtime and precede gate start. Stage 3 covers the latest version of every file under stage3/ except reviews and locks, including stage3_design.md, fixtures.json (or stage3_fixtures_expected.json), stage3_fixtures.py, plausible_ranges.json and any SQL. Re-review repairs. Stage 5 covers stage5_conclusion.md, fragility.json, holds.json, post_hoc_ranges.json when present, and the submission object stage5_submission.json (also stage5_answer.json, submission.json or cNN.json). Submit those exact bytes.
+Include the full SHA-256 of each current subject. Both capture start and document mtime must follow every subject mtime and precede gate start. Stage 3 covers the latest version of every file under stage3/ except reviews and locks, including stage3_design.md, fixtures.json (or stage3_fixtures_expected.json), stage3_fixtures.py, plausible_ranges.json, adversarial.json, sensitivity.json when present and any SQL. Re-review repairs. Stage 5 covers stage5_conclusion.md, fragility.json, holds.json, post_hoc_ranges.json when present, and the submission object stage5_submission.json (also stage5_answer.json, submission.json or cNN.json). Submit those exact bytes.
 
 ## Stage 4 runner contract
 
@@ -194,3 +198,57 @@ Use `decision_action` in the submission for the actual action if `decision` cont
 Run `harness holds "$run"` and inspect the draft. Use a numbered successor for edits, or `--new` to draft again. Each active operational restriction carries its hold and case ids, scope, quoted source with hash, source lock date, provenance and predecessor if any. Check the metric, operator, threshold, unit and whether the comparison being true or false triggers review. Use null comparison fields and manual review for qualitative conditions. A `wait_ending_condition` may cite the current conclusion with a null hash because the critique binds that file. Set the owner, cadence, persistence rule, required response and expiry (ISO date or none). Mark missing information unknown and resolve it before monitoring. Retain prior active records, marking a removed restriction superseded only after renewed approval. Legacy records remain active and unverified.
 
 Include the current files in the same critique, then record identity, gate, Analyst sign-off and Stakeholder lock. Gate 5 recomputes the report and checks the hold records independently of the prose restatement. The lock registers the approved records in `gates/holds/registered.json` with mode and evidence hashes. If status reports missing or outdated registration, run `harness register-holds "$run"`. This appends a replacement if needed. Earlier restrictions continue until replaced. Registration performs no monitoring or automatic expiry.
+
+## Adversarial coverage and synthetic sensitivity
+
+Preserve all hand-worked fixtures. Before the existing design review, write `stage3/adversarial.json`. For a design with no applicable classes, explain why in the short form.
+
+```json
+{"schema_version":1,"status":"not_applicable","reason":"This decision has no quantitative comparison."}
+```
+
+Otherwise adapt this declaration. Use actual fixture IDs. Give a reason for each exclusion and avoid digits and number words in prose because disclosure scanning still applies. The reviewer judges coverage, including competing interpretations and the priority of locked conditions. The project layout accepts this coverage as optional `adversarial_coverage` on the design with project fixture IDs.
+
+```json
+{"schema_version":1,"status":"declared",
+ "classes":{
+  "join_fan_out":{"fixtures":["dup_lookup"]},
+  "boundary_flip":{"fixtures":["at_limit","above_limit"]},
+  "missingness_spike":{"fixtures":["blank_spike"]},
+  "empty_group":{"not_applicable":"Every unit has records by construction."},
+  "subgroup_reversal":{"not_applicable":"The decision covers a single unit."},
+  "failed_applies_when":{"fixtures":["roster_failed"]}},
+ "expected_order":{"rate":["hold_steady","expand"]}}
+```
+
+The optional `expected_order` maps a range ID to actions in allowed order. Omit it where monotonicity is unjustified. Run `harness sensitivity "$run"` before review for declared plausible ranges. Only synthetic worked answers supply baselines. The sweep holds other inputs fixed, recomputes dependent ratios and applies the locked first-match rule. It considers at most three assessable fixtures per range, boundary cases first, then ID order. Numeric grids retain endpoints, baseline and direct threshold neighborhoods within the cap of 401 positions. Categorical alternatives follow the baseline in declared order. Review limitations for skipped fixtures, infeasible points and coarsening. Coarse sampling can miss transitions. Gate 3 recomputes the record and checks hashes. Re-run the command after any change to fixtures, ranges or coverage, including withdrawal of previously swept ranges.
+
+Only use the optional seeded suite for compatible slim designs. `gates.adversarial.generate(seed)` returns neutral input rows and a separate class index. Add selected rows to list-form fixtures with worked answers from `gates.adversarial_oracle.evaluate(row["inputs"])` on the judging side. Add `"generated":{"generator_version":1,"seed":7,"case_ids":["case_001"]}` using the chosen seed and IDs. No other run needs this generator. Both tracks receive IDs and inputs only. Never send worked answers, the class index, judge code or the [reviewer's examples](../gates/tests/data/v3/adversarial/oracle.json) to a fixture runner. Gate 3 regenerates twice and verifies the answers. Gate 4 batches the cases and records per-track verdicts with the fixture invocation duration. Use the seed and ID to replay, excluding time from reproducibility comparisons.
+
+Run `python3 -B -m gates.tests.test_v3_planted_defects` for machine-readable mutation results. For offline repair use `shrink(case, evaluate_batch)` with a callback returning ordered judge records. Keep the invariant, first differing field and both branches fixed. Add the minimized input and exact signal to the [regression index](../gates/tests/data/v3/regressions/index.json) using the test module's `preserve` helper. Retain retired files and rows. Retire only redundant cases with a version, reason, independent reviewer and replacement.
+
+Reviewer audits are separate from gate audits. At acceptance, after a reviewer procedure change or after a significant miss, use `gates.tests.reviewer_audit.build(packet, key, seed)` with separate external paths. Give only the packet to the reviewer. Call `score(raw_response_bytes, capture_path, key_path)` once. It saves and hashes the first response before opening the key. Record misses and false positives separately and inspect the returned reasons for mechanism agreement. Routine tests use stubs.
+
+## Fallback and publication
+
+Give locked conditions priority over favorable metrics. Model certification as a category with a pointer to the evidence output. Put `{"action":"hold","when":[{"input":"roster_status","operator":"!=","threshold":"met"}]}` before the numeric expansion branch. Report status as `met`, `failed` or `unknown`. Disclose unavailable analyst checks as limits. When a later matching branch would give a different action, include an `Operational Action: Hold` line and the decisive reason in the conclusion. Put the following trace in the submission, adapting the evidence and reason. Branch indices start at zero. Cite the first different matching action and the applied branch's distinct inputs in rule order.
+
+```json
+{"decision_action":"hold","decision_trace":{"action":"hold","applied_branch":0,"rejected_alternative":"expand","decisive_inputs":["roster_status"],"reason":"The site roster was not certified complete."}}
+```
+
+Run `harness holds "$run"` before critique to surface warnings. After sign-off and the final lock, publish the locked content outside the run. Include an explicit operational action line, every active restriction verbatim, the trace reason and a simulation label for simulated work. Check the PDF with `python3 -B -m gates.published_output "$run" --pdf "$pdf" --out "$receipts"`. The external numbered receipt binds the lock and PDF digest. Use pdftotext for normal PDFs. The built-in reader supports only simple uncompressed literal text. Inspect layout and meaning independently.
+
+| Signal | Recovery |
+|---|---|
+| ADV_MISSING, ADV_INVALID, ADV_UNKNOWN_FIXTURE | Supply coverage, correct the latest declaration or reword flagged prose in a numbered successor. |
+| ADV_SEED_MISMATCH, ADV_ORACLE_MISMATCH | Regenerate the selected inputs and check the independent answers. Use hand-worked cases for other designs. |
+| FRAG_RULE_FIXTURE_MISMATCH | Check the priority branch, evidence pointer and worked answer. |
+| SENS_MISSING, SENS_STALE | Run sensitivity again before review. |
+| SENS_UNEXPECTED_TRANSITION | Inspect the saved transition, correct the rule or justified order, then rerun. |
+| SENS_THRESHOLD_RELOCK | Version the Stage 1 decision and obtain a new Stakeholder lock. Repeat downstream stages. |
+| FALLBACK_ACTION_LINE, FALLBACK_TRACE_REQUIRED, FALLBACK_TRACE_MISMATCH | Correct the conclusion or submission in a new version and repeat the existing critique. |
+| PUB_NOT_LOCKED | Restore a current approved package through normal re-entry. |
+| Other PUB errors | Correct the external PDF or extraction tool and check again. Leave the lock intact. |
+
+A numeric unit and value removed since the last declared Stage 3 lock requires a newer Stage 1 lock. Added sourced values and operator changes appear for review. This comparison cannot detect swapping thresholds between inputs of the same unit. An unassessable rule cannot independently establish the correct action.

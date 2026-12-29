@@ -754,6 +754,7 @@ def g3_core_checks(g):
     s3 = r_stage_checks(g, "design")
     d = g.load(GROK_DESIGN, "Grok design") or {}
     DI.plausible_ranges(g, d)
+    CC.adversarial_checks(g, d)
     g.add("ML mode explicit", M.is_list(s3) and M.dollar(s3, "ml_mode") in ("None", "A", "B"), "ml_mode None | A | B")
     fx = d.get("fixtures")
     ok = isinstance(fx, list) and len(fx) > 0

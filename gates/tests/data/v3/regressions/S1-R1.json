@@ -1,0 +1,37 @@
+{
+  "id": "S1",
+  "inputs": {
+    "records": [
+      {
+        "id": "r13",
+        "site": "s1",
+        "group": "hard",
+        "arm": "new",
+        "flag": 1
+      },
+      {
+        "id": "r20",
+        "site": "s1",
+        "group": "hard",
+        "arm": "old",
+        "flag": 0
+      }
+    ],
+    "groups": [
+      "easy",
+      "hard"
+    ],
+    "sites": [
+      {
+        "site": "s1",
+        "in_scope": 1
+      }
+    ],
+    "conditions": [],
+    "rule": {
+      "threshold_pct": 50,
+      "operator": ">=",
+      "max_missing_pct": 15
+    }
+  }
+}

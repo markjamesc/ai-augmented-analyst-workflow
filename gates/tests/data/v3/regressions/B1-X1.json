@@ -1,0 +1,57 @@
+{
+  "id": "B1",
+  "inputs": {
+    "records": [
+      {
+        "id": "r1",
+        "site": "s1",
+        "group": "g1",
+        "arm": "new",
+        "flag": 1
+      },
+      {
+        "id": "r2",
+        "site": "s1",
+        "group": "g1",
+        "arm": "new",
+        "flag": 1
+      },
+      {
+        "id": "r3",
+        "site": "s1",
+        "group": "g1",
+        "arm": "new",
+        "flag": 1
+      },
+      {
+        "id": "r4",
+        "site": "s1",
+        "group": "g1",
+        "arm": "new",
+        "flag": 1
+      },
+      {
+        "id": "r5",
+        "site": "s1",
+        "group": "g1",
+        "arm": "new",
+        "flag": 0
+      }
+    ],
+    "groups": [
+      "g1"
+    ],
+    "sites": [
+      {
+        "site": "s1",
+        "in_scope": 1
+      }
+    ],
+    "conditions": [],
+    "rule": {
+      "threshold_pct": 80,
+      "operator": ">=",
+      "max_missing_pct": 15
+    }
+  }
+}

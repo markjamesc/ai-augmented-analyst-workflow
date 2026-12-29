@@ -1,0 +1,30 @@
+{
+  "id": "E3",
+  "inputs": {
+    "records": [
+      {
+        "id": "r4",
+        "site": "s1",
+        "group": "g1",
+        "arm": "new",
+        "flag": 1
+      }
+    ],
+    "groups": [
+      "g1",
+      "g2"
+    ],
+    "sites": [
+      {
+        "site": "s1",
+        "in_scope": 1
+      }
+    ],
+    "conditions": [],
+    "rule": {
+      "threshold_pct": 80,
+      "operator": ">=",
+      "max_missing_pct": 15
+    }
+  }
+}

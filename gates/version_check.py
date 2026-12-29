@@ -88,10 +88,13 @@ def _live_checks(root, failures):
 
 V3_IDENTITY = {
     "WORKFLOW_VERSION": "v3.0.0-dev",
-    "SCHEMA_VERSIONS": {"run_start": 3, "stage_gate": 3, "provenance": 1, "lock": 2, "ranges": 1, "fragility": 1, "holds": 1},
-    "CAPABILITIES": ("isolated_tracks", "execution_provenance", "independent_parity", "lock_replay", "fragility", "structured_holds"),
+    "SCHEMA_VERSIONS": {"run_start": 3, "stage_gate": 3, "provenance": 1, "lock": 2, "ranges": 1, "fragility": 1, "holds": 1,
+                       "adversarial": 1, "sensitivity": 1, "publication": 1},
+    "CAPABILITIES": ("isolated_tracks", "execution_provenance", "independent_parity", "lock_replay", "fragility", "structured_holds",
+                     "adversarial", "sensitivity", "fallback_trace", "publication"),
 }
 V3_MODULES = ("version.py", "provenance.py", "review_identity.py", "feasibility.py",
+              "adversarial.py", "adversarial_oracle.py", "sensitivity.py",
               "fragility.py", "holds.py", "legacy_holds.py", "project_provenance.py")
 
 
@@ -100,7 +103,7 @@ def _v3_static(root, failures):
         return (root / "gates" / path).read_text(encoding="utf-8")
 
     for path in [*("gates/" + name for name in V3_MODULES), "gates/harness/isolation.py",
-                 "gates/harness/execution.py", "docs/reentry.md", "requests/legacy_holds.json"]:
+                 "gates/harness/execution.py", "gates/published_output.py", "docs/reentry.md", "requests/legacy_holds.json"]:
         if not (root / path).is_file():
             failures.append(f"missing {path}")
 
@@ -121,7 +124,7 @@ def _v3_static(root, failures):
         if name not in literals:
             failures.append(f"runner_files missing {name}")
     checks = source("harness/checks.py")
-    for call in ("fragility.check_design(", "fragility.check_finish(", "holds.check_finish("):
+    for call in ("sensitivity.check_design(", "fragility.check_design(", "fragility.check_finish(", "holds.check_finish("):
         if call not in checks:
             failures.append(f"missing finish check {call}")
     if "_check_skip_data" in checks:
@@ -235,6 +238,18 @@ def _probe_finish(failures):
     d = dict(schema_version=1, status="declared", rule_id="test", rule=rule, ranges=[grid],
              combination_policy="one_at_a_time")
     fragility.validate(d)
+    from gates import adversarial, adversarial_oracle, sensitivity, published_output
+    batch = adversarial.generate(7)
+    sweep = sensitivity.sweep(d, {"edge": {"rate": 80.1}}, {})
+    if (batch != adversarial.generate(7) or len(batch["cases"]) != 30
+            or sweep["branch_transitions"][0]["at"] != "80"):
+        failures.append("invalid synthetic replay")
+    subjects = [c for c in batch["cases"] if batch["classes"][c["id"]] == "failed_applies_when"]
+    if not any(adversarial_oracle.evaluate(c["inputs"])["branch"] == "condition_failed" for c in subjects):
+        failures.append("missing condition fallback")
+    if published_output.compare("Operational Action: Expand", {"mode": "REAL"},
+                                {"decision_action": "hold"}, [], rule) != ["PUB_ACTION_MISMATCH"]:
+        failures.append("publication action substitution accepted")
     flip = fragility.calculate(d, {"rate": 80.1})
     if (flip["results"][0]["nearest_flip"] != {"change": "-0.2", "value": "79.9"}
             or flip["overall"] != "flip_found"

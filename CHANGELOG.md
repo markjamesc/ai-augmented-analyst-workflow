@@ -4,6 +4,9 @@ All notable changes to this design draft are recorded here. Dates are America/Ch
 
 ## Unreleased
 
+- V3 Milestone 3 adds seeded adversarial coverage and synthetic sensitivity before the existing Stage 3 review. A removed numeric threshold requires a new Stakeholder lock. Gate 5 checks priority decisions against the conclusion and submission. An external publication receipt checks the locked action, restrictions, reason and simulation label in the final PDF.
+- Targeted build evidence on 2026-12-29 includes 20 new tests in 58.289 seconds. The 26 independent examples and 30 generated cases ran together in four track invocations. All 26 mutation checks across 20 defect types detected their expected signals with zero clean-control alarms. Six minimized regressions are retained. The blinded reviewer audit awaits independent scoring. Full discovery was outside this build.
+
 - V3 binds plausible ranges at Stage 3, reports one-input fragility and post hoc changes in the existing Stage 5 critique, and registers approved holds with the finish lock. Project gates validate optional design declarations and require reviewed hold companions for V3 owner holds.
 
 - V3 slim Stage 4 isolates each track with read-only inputs and verifies execution provenance separately from parity. Gate receipts preserve path order for nested results and retried attempts.

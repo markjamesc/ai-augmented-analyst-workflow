@@ -212,10 +212,14 @@ def matches(x, op, y, category=False):
     return OPS[op](x, number(y))
 
 
+def branch_matches(rule, branch, values):
+    return all(matches(values[c["input"]], c["operator"], c["threshold"],
+                       rule["inputs"][c["input"]]["unit"] == "category") for c in branch["when"])
+
+
 def decide(rule, values):
     for branch in rule["branches"]:
-        if all(matches(values[c["input"]], c["operator"], c["threshold"],
-                       rule["inputs"][c["input"]]["unit"] == "category") for c in branch["when"]):
+        if branch_matches(rule, branch, values):
             return branch["action"]
     return rule["otherwise"]
 
@@ -480,7 +484,47 @@ def check_finish(root, conclusion, submission):
         if not re.search(r"\bpost[-_ ]hoc\b", conclusion, re.I):
             errors.append("FRAG_POST_HOC_UNDISCLOSED")
     try:
+        check_trace(root, conclusion, submission, data["baseline_action"])
+    except ValueError as exc:
+        errors.append(str(exc))
+    try:
         check_claims(conclusion + "\n" + "\n".join(strings(submission)), data["overall"])
     except ValueError as exc:
         errors.append(str(exc))
+    require(not errors, "\n".join(errors))
+
+
+def action_lines(body, actions):
+    for line in body.replace("**", "").splitlines():
+        match = re.match(r"^[#\s*+-]*Operational\s+Action\s*:\s*(.*)", line, re.I)
+        if match:
+            value = normalized(match[1])
+            yield max((a for a in actions if value == a or value.startswith(a + "_")), key=len, default=None)
+
+
+def check_trace(root, conclusion, submission, action):
+    if not action:
+        return
+    rule = declaration(root)["rule"]
+    values, _, _ = baseline(rule, evidence_values(newest(live_paths(root / "stage4", "track_a"))))
+    branches = rule["branches"]
+    hits = [i for i, branch in enumerate(branches) if branch_matches(rule, branch, values)]
+    applied = hits[0] if hits else len(branches)
+    rejected = next((branches[i]["action"] for i in hits if branches[i]["action"] != action), None)
+    actions = {rule["otherwise"], *(b["action"] for b in branches)}
+    lines = list(action_lines(conclusion, actions))
+    errors = []
+    if (rejected and not lines) or any(a != action for a in lines):
+        errors.append("FALLBACK_ACTION_LINE Operational Action: " + action)
+    if rejected or "decision_trace" in submission:
+        inputs = list(dict.fromkeys(c["input"] for c in branches[applied]["when"])) if hits else []
+        template = dict(action=action, applied_branch=applied, rejected_alternative=rejected,
+                        decisive_inputs=inputs, reason="Explain the decisive evidence here.")
+        trace = submission.get("decision_trace")
+        if "decision_trace" not in submission:
+            errors.append("FALLBACK_TRACE_REQUIRED " + json.dumps({"decision_trace": template}))
+        elif (not isinstance(trace, dict) or not text(trace.get("reason"))
+              or " ".join(trace["reason"].split()) not in " ".join(conclusion.split())
+              or not identical(trace, dict(template, reason=trace["reason"]))):
+            errors.append("FALLBACK_TRACE_MISMATCH")
     require(not errors, "\n".join(errors))
