@@ -91,7 +91,8 @@ def runtime(root, name, tools):
 def command(tools, tmp, mounts, binds, payload, fd=None):
     args = [tools["strace"]["path"], "-ff", "-q", "-ttt", "-y", "--kill-on-exit",
             "-s", "65535", "-e", "trace=" + SYSCALLS, "-o", str(tmp / "t"),
-            tools["bwrap"]["path"], "--unshare-all", "--unshare-net", "--die-with-parent",
+            tools["bwrap"]["path"], "--unshare-all", "--unshare-net", "--unshare-user",
+            "--disable-userns", "--cap-drop", "ALL", "--die-with-parent",
             "--new-session", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",
             "--bind", str(tmp / "work"), "/work", "--chdir", "/work"]
     for path in mounts:

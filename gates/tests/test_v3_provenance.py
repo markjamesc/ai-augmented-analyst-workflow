@@ -255,6 +255,26 @@ else:
             self.assertNotIn("PROV_TRACE_INCOMPLETE", codes(rec))
             self.assert_tracees_exited(rec)
 
+    def test_nested_results_lock_and_replay(self):
+        self.tracks()
+        for track in ("track_a", "track_b"):
+            directory = self.root / "stage4" / track
+            directory.mkdir()
+            directory.with_name(track + "_result.json").rename(directory / "results.json")
+        self.close(4)
+        self.cli("verify", 4)
+
+    def test_retry_with_extended_attempt_id(self):
+        self.tracks()
+        # Leave identity missing on the first attempt, after both tracks execute.
+        self.cli("gate", 4, "--attempt", "c01-s4", code=1)
+        first = read(self.root / "gates/stage4_gate.json")
+        self.assertEqual(first["stage4"]["provenance"]["verdict"], "PASS")
+        self.assertIn("missing review identity", str(first["checks"]))
+        rec = self.gate(4, 0, "--attempt", "c01-s4-retry")
+        self.assertEqual(rec["inputs"], evidence.inputs(self.root, 4))
+        self.cli("verify", 4)
+
     def test_replay_history_and_supersession(self):
         self.tracks()
         first = self.gate(4)
@@ -411,6 +431,18 @@ class ProjectAdapter(unittest.TestCase):
             self.assertIn(signal, rd["provenance_signals"])
             self.assertIn("execution provenance not verified", replay())
             path.write_bytes(before)
+
+        manifest = read(self.root / "ra.json")
+        for issues, expected in (([{"code": "PROV_UNAUTHORIZED_READ"}, "PROV_NO_SNAPSHOT_OPEN"],
+                                  ["PROV_NO_SNAPSHOT_OPEN", "PROV_UNAUTHORIZED_READ"]),
+                                 ([{"code": []}], ["PROV_TRACE_INCOMPLETE"]),
+                                 ([], ["PROV_TRACE_INCOMPLETE"])):
+            manifests["ra"] = self.write("ra.json", dict(manifest, verdict="FAIL", signals=issues))
+            self.write(pp.OUTPUTS, o)
+            g = Gate("G4a", self.root)
+            pp.check(g, o)
+            self.assertEqual(g.extra["provenance_verdict"], "FAIL")
+            self.assertEqual(g.extra["provenance_signals"], expected)
 
     def test_fixture_only_precheck(self):
         from gates import lockprecheck as lp

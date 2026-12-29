@@ -1,7 +1,7 @@
 """Check project execution references without running project code."""
 import os
 
-from gates import lock_mode
+from gates import lock_mode, provenance
 from gates.common import gate_record_read, load_json_strict, ref_current, safe_rel, text
 
 OUTPUTS = "artifacts/stage4/outputs.json"
@@ -64,8 +64,13 @@ def check(g, outputs=None, *, downstream=False):
                 or m.get("stage3_lock") != lock or m.get("mode") != lock_mode.mode(root)
                 or m.get("fixture_only")):
             signals.add("PROV_LOCK_MISMATCH")
-        if m.get("verdict") != "PASS" or m.get("signals") != []:
+        issues = m.get("signals")
+        if not isinstance(issues, list) or (not issues and m.get("verdict") != "PASS"):
             signals.add("PROV_TRACE_INCOMPLETE")
+        else:
+            for issue in issues:
+                code = issue.get("code") if isinstance(issue, dict) else issue
+                signals.add(code if isinstance(code, str) and code in provenance.CODES else "PROV_TRACE_INCOMPLETE")
         if m.get("end_lock", lock) != lock:
             signals.add("PROV_LOCK_MISMATCH")
         snap = m.get("snapshot")

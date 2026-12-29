@@ -412,7 +412,7 @@ def gate(root, stage, aid=None):
             # Preserve the pre-execution snapshot for all existing inputs.
             directory = root / "gates/provenance" / aid
             rec["inputs"].extend(dict(**ref(root, p), mtime_ns=p.stat().st_mtime_ns) for p in files(directory))
-            rec["inputs"].sort(key=lambda i: i["path"])
+            rec["inputs"].sort(key=lambda i: Path(i["path"]))
         if rec["verdict"] == "PASS":
             check("stage artifacts and controls", execute)
         if "stage4" not in rec:

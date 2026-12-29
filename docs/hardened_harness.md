@@ -153,6 +153,18 @@ Fixture mode runs with `--fixtures ABS_JSON --fixture-out ABS_DIR` appended and 
 
 Live mode runs the same declared command without appended fixture flags or fixture environment variables. Write fresh JSON to `HARNESS_LIVE_OUT`, the absolute path of scratch `stage4/track_a_result.json` or `stage4/track_b_result.json`. Each output must match its saved JSON exactly in value, with no numeric tolerance. The gate also compares the two saved live results. Keys and list order must match. Numbers compare exactly unless the reviewed design declares an absolute field tolerance on its own line, e.g. `TOLERANCE accuracy_pct 1e-12 rounding of percentages`. The gate hashes the original tree before and after execution.
 
+### Stage 4 provenance signals
+
+| Signal | Meaning |
+| --- | --- |
+| `PROV_SNAPSHOT_MISMATCH` | The snapshot differs from the approved input or changed during execution. |
+| `PROV_UNAUTHORIZED_READ` | A track attempted prohibited access. |
+| `PROV_NO_SNAPSHOT_OPEN` | No open of the approved snapshot was observed during live execution. |
+| `PROV_SOURCE_MISMATCH` | Executed code differs from the reviewed source. |
+| `PROV_OUTPUT_MISMATCH` | The saved result does not match the fresh runner output. |
+| `PROV_TRACE_INCOMPLETE` | Execution evidence is missing or incomplete. |
+| `PROV_LOCK_MISMATCH` | Execution evidence does not match the current design lock. |
+
 ## Limits
 
 Read-only files, timestamps and local digests provide consistency checks. Anyone with full filesystem access can rewrite all evidence. Keep independent archives for stronger assurance. Locker identities, model labels, independence and review substance need human verification. The harness cannot prove that a runner generalizes, that a session stayed blind or that an exporter was independent. SQL scanning is lexical. Stage 4 runs each track separately under bubblewrap with read-only grants and traced descendants. Replay checks the original manifests in temporary storage. An observed open proves access only. It cannot prove that the result used those bytes. Model labels are self-declared. Run trusted scripts under appropriate OS isolation and restrict access to prompts, traces and transcripts.

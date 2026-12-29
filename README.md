@@ -1,6 +1,8 @@
-# AI-Augmented Analyst Workflow — Version 1 (Production)
+# AI-Augmented Analyst Workflow — V3 development
 
-**V3 development.** Follow the [slim harness](docs/hardened_harness.md) and [re-entry rules](docs/reentry.md). Record the builder at each stage and run feasibility after locking Stage 2. Replay historical slim evidence with its recorded workflow commit.
+**v3.0.0-dev** builds on the released **v2.0.0**. The [slim harness](docs/hardened_harness.md) records builder and reviewer identities. Stage 2 shares only structural information before lock and checks feasibility afterward. Stage 4 isolates each track with read-only inputs and records execution provenance separately from parity.
+
+Follow the [re-entry rules](docs/reentry.md) when inputs or decisions change. Legacy holds remain active as `unverified_v2`. Replay V2 slim runs with their recorded workflow commit.
 
 AI models can produce confident but wrong analysis.
 In this supervised workflow, the Stakeholder locks the business decisions at Stages 1, 2 and 5 (a simulated Stakeholder in simulation mode), the Parent locks Stages 3 and 4 after their checks pass, while deterministic Python gates, blind SQL-versus-R parity checks and SHA-256 receipts enforce the rules at Stages 3 and 4.
@@ -61,7 +63,6 @@ For each case, the conclusion was locked before anyone consulted the published r
 **1,530 passing tests** · [Workflow history](docs/lineage.md) · Executive PDFs are included in each case study below
 
 The experimental ML branch `ml-branch/v01h` stays separate.
-Next is **Version 2**, a Stage 1 executive advisor that helps the stakeholder shape the decision.
 
 Each [case study](case-studies/) includes an executive PDF and a dashboard screenshot.
 The local bslib Shiny dashboards returned HTTP 200 in smoke tests and showed no runtime errors in browser checks.
@@ -101,8 +102,8 @@ The [case verification guide](docs/hardened_harness.md) explains how to replay c
 
 ## Known limits
 
-1. **Snapshot identity.** Stage 4 records name a snapshot but cannot prove which snapshot produced each output.
-2. **Gate records.** Records are unsigned and lack writer restrictions. Someone with write access could alter both the current record and its history.
+1. **Snapshot access.** In V3 slim runs, a traced open proves access to the approved snapshot. It cannot establish that the calculation used those bytes.
+2. **Identity and evidence.** Model labels are self-declared. Anyone with full filesystem access can rewrite all evidence.
 3. **Certificate coverage.** The R final certificate omits companion files. Python gate G6 checks and records their hashes.
 
 ## Copyright

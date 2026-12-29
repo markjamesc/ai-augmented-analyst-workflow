@@ -3,7 +3,7 @@ import time
 import unittest
 
 from gates import review_identity
-from gates.harness.files import read
+from gates.harness.files import read, ref
 from gates.tests.test_hardened_harness import SyntheticRun
 
 
@@ -83,6 +83,48 @@ class Identity(SyntheticRun, unittest.TestCase):
         path = self.emit(4)
         self.reject(path, review_capture_ref=read(self.root / "gates/reviews/stage3.json")["review_capture_ref"])
         self.reject(path, reviewer_session="none")
+
+    def test_recover_incomplete_review(self):
+        subjects = self.design()
+        for problem in ("crash", "missing model", "malformed verdict"):
+            with self.subTest(problem=problem), self.fork_run():
+                tool = self.home / "claude"
+                original = tool.read_bytes()
+                if problem == "crash":
+                    tool.write_text("#!/bin/sh\nexit 7\n")
+                model = [] if problem == "missing model" else ["--model", "fake"]
+                body = "**VERDICT: PASS**" if problem == "malformed verdict" else "VERDICT: PASS"
+                try:
+                    self.cli("review", "--stage", 3, "--tool", "claude", "--prompt", self.note,
+                             "--effort", "high", *model, "--", tool, body, code=7 if problem == "crash" else 0)
+                finally:
+                    tool.write_bytes(original)
+                self.emit(code=2)
+                self.review(subjects, 2)
+                item = read(self.emit())
+                first = self.root / "logs/reviews/stage3_claude.stdout"
+                self.assertEqual(item["first_response_sha256"], ref(self.root, first)["sha256"])
+                self.assertEqual(item["findings"], [ref(self.root, first)])
+                self.assertEqual(item["resolved_findings"], item["findings"])
+                self.assertEqual(item["verdict"], "PASS")
+                self.cli("gate", 3)
+
+    def test_latest_failure_overrides_pass(self):
+        subjects = self.design()
+        self.review(subjects)
+        self.review(subjects, 2, "FAIL")
+        item = read(self.emit())
+        self.assertEqual(item["verdict"], "FAIL")
+        self.assertEqual(item["resolved_findings"], [])
+        with self.assertRaises(ValueError):
+            review_identity.validate(self.root, 3, time.time_ns())
+
+    def test_earlier_builder_model_rejected_across_tools(self):
+        subjects = self.design()
+        self.cli("review", "--stage", 3, "--tool", "claude", "--prompt", self.note,
+                 "--model", " BUILDER-MODEL ", "--effort", "high", "--", self.home / "claude", "aborted")
+        self.review(subjects, 2)
+        self.emit(tool="codex", code=2)
 
     def test_missing_model(self):
         self.design()

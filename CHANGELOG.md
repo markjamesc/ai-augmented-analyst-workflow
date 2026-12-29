@@ -4,6 +4,8 @@ All notable changes to this design draft are recorded here. Dates are America/Ch
 
 ## Unreleased
 
+- V3 slim Stage 4 isolates each track with read-only inputs and verifies execution provenance separately from parity. Gate receipts preserve path order for nested results and retried attempts. A valid review rerun can recover from an incomplete capture while retaining the original evidence.
+- Replay V2 slim runs with their recorded workflow commit. V3 never reinterprets a V2 approval as a V3 approval.
 - V3 development adds review identity records, post-lock feasibility, Stage 4 project provenance checks and an active register of V2 restrictions.
 
 - Added collaborative Stage 1 decision framing, modular tidyverse Track B guidance and Stage 4 complexity modes. Bound captures to CLI names, expanded disclosure and lock checks, restricted scratch files to reviewed code and inputs, and capped track timeouts at 86,400 seconds.

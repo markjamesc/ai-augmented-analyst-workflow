@@ -1,7 +1,7 @@
 """Bind local, self-reported identities to immutable review captures."""
 import time
 
-from gates.harness.files import (base, capture_files, files, next_path, numbered, read,
+from gates.harness.files import (base, capture_evidence, capture_files, files, next_path, numbered, read,
                                  ref, require, save, versions)
 
 
@@ -11,15 +11,27 @@ def label(value):
     return value.strip()
 
 
-def captured(path, tool):
-    data, output = capture_files(path, (tool,))
-    model = label(data["model"])
+def captured(path, tool, *, historical=False, builder_model=None):
+    check = capture_evidence if historical else capture_files
+    data, output = check(path, (tool,))
+    model = data.get("model")
+    if historical and (model is None or isinstance(model, str) and not model.strip()):
+        model = None
+    else:
+        model = label(model)
+    if builder_model and model:
+        require(model.casefold() != builder_model.casefold(), "same builder and reviewer model")
     cmd = data["cmd"]
     for i, arg in enumerate(cmd):
         if arg in ("-m", "--model"):
-            require(cmd[i+1:i+2] == [model], "capture model mismatch")
+            named = cmd[i+1] if i+1 < len(cmd) else ""
         elif arg.startswith(("-m=", "--model=")):
-            require(arg.split("=", 1)[1] == model, "capture model mismatch")
+            named = arg.split("=", 1)[1]
+        else:
+            continue
+        if builder_model:
+            require(named.strip().casefold() != builder_model.casefold(), "same builder and reviewer model")
+        require(model is None or named == model, "capture model mismatch")
     return data, output
 
 
@@ -67,14 +79,15 @@ def build(root, stage, tool, model, session, reviewed_at, builder_capture=None):
             reviewer = family.stem.split("_")[-1]
             for i, meta in enumerate(captures, 1):
                 require(meta == numbered(family, i), "missing review version")
-                data, output = captured(meta, reviewer)
-                require(label(data["model"]).casefold() != model.casefold(), "same builder and reviewer model")
+                historical = i < len(captures)
+                data, output = captured(meta, reviewer, historical=historical, builder_model=model)
                 paths.extend(meta.with_suffix(s) for s in (".json", ".stdout", ".stderr", ".prompt"))
                 if i == 1:
                     first = data["stdout_sha256"]
-                line = output.read_text().strip().splitlines()[0:1]
-                require(line in (["VERDICT: PASS"], ["VERDICT: FAIL"]), "missing captured verdict")
-                if line == ["VERDICT: FAIL"]:
+                line = output.read_text(errors="replace" if historical else "strict").strip().splitlines()[0:1]
+                if not historical:
+                    require(line in (["VERDICT: PASS"], ["VERDICT: FAIL"]), "missing captured verdict")
+                if data["exit_code"] != 0 or not (data.get("model") or "").strip() or line != ["VERDICT: PASS"]:
                     record["findings"].append(ref(root, output))
             verdicts.append(line == ["VERDICT: PASS"])
             sid = str(meta.relative_to(root))
