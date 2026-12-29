@@ -124,6 +124,8 @@ The owner holds the copyright. No license is granted to copy, modify or reuse th
 | [Lineage](docs/lineage.md) | How the workflow evolved and which checks survived |
 | [Explainer](docs/explainer.md) | Plain-language tour of the five stages |
 | [Stages](docs/stages.md) | Stage requirements and handoffs |
+| [Mode-selection guide](docs/mode_selection.md) | How the Designer chooses the analysis mode in Stage 3 |
+| [Mode-selection cases](docs/mode_selection_cases.md) | Settled decisions and questions for checking mode choices |
 | [Gates](docs/gates.md) | What each check decides |
 | [Verification guide](docs/hardened_harness.md) | Commands and evidence requirements |
 | [Handoff](docs/handoff.md) | What each role receives |

@@ -100,6 +100,8 @@ Owner approval 2026-12-02, 12:27 CT (workflow role review v01).
 - Search and open only the input paths listed in the packet; never widen a search to neighbouring files or a directory-wide glob. If you open an unlisted file, report the exposure in your reply separately from any claim that you did not use it.
 - In `PRODUCED FILES:`, write each path exactly as the packet's EXPECTED OUTPUT spells it: relative to the project root, never an absolute path.
 
+Use the [Designer mode-selection guide](../mode_selection.md) to choose among the normal run, model verification, experiment, root-cause and cost and benefit modes, and their supported combinations, from the locked decision and question before seeing results.
+
 Raise any need for an experiment with the Stakeholder before the decision or framing lock. In Stage 3 choose from the locked decision and question and lock the [experiment plan](../stages.md#optional-experiment-mode) before assignment.
 
 Choose [root-cause mode](../stages.md#optional-root-cause-mode) from the locked decision and question. Lock the metric, windows, dimensions, predictions, method, contribution bar, coverage limits and causal support before results.
