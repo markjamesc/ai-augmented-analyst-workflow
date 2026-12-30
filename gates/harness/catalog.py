@@ -166,6 +166,8 @@ def validate(root, stage=2, approval=None):
     artifacts = ([(root / f"stage{stage}/lock.json", approval)] if approval is not None
                  else prose(root, stage, expected))
     for path, body in artifacts:
+        if hasattr(root, "scan_approval") and base(path) in (root / "stage1/lock.json", root / "stage2/lock.json"):
+            body = root.scan_approval(path.parent.name, body)
         for line in body.splitlines():
             declaration = PARAM.fullmatch(line.strip())
             if declaration:

@@ -19,6 +19,17 @@ Keep prompt drafts, extracts and scratch files outside the run root. Anything wr
 
 Give the Designer the current request, dictionary names and meanings, and the relevant filtered advisor view. Exclude the full index, README, case studies, prior run folders and any answer about a past result. Share only commitments and active hold scope and status. Keep past conclusions, effect sizes, observed metrics and trip proximity out. Use at most three sourced and dated conflicts in the one existing round.
 
+## Confirmations in Analysis requests
+
+These prompts apply only to the harness. In the project layout, use the existing recap confirmation. In the Analysis requests group chat, send the summary, explanations and alternatives in earlier messages. Replace the ellipsis with the agreed wording. Send only the applicable final prompt.
+
+- Stage 1 — "Here's the decision: ... Do you confirm it?"
+- Stage 2 — "Here's the question: ... Do you confirm it?"
+
+Capture the prompt and immediate reply together as described in the [harness instructions](hardened_harness.md). If the owner changes anything, update the record and ask again.
+
+After Stage 5 passes, post the Analyst sign-off request in Analysis requests. Accept the owner's exact reply `signed off` there and record it against that PASS before requesting the separate Stakeholder lock.
+
 ## Template 1: Stage 3 blind Claude design review
 
 Harness command: `gates.harness review --stage 3`.
@@ -182,5 +193,5 @@ The Track B prompt tells Codex to read only the reviewed Stage 3 design and its 
 ## Operational guardrails learned in the V2 showcase
 
 - **Stakeholder logs.** Keep `run/logs/stakeholder/` strictly for Stages 1 and 2: `stage1.md` and `stage2.md` (and their versions) only. The blind scan reads every file under `logs/`, so a Stage 5 Stakeholder dialogue saved there is scanned for live statistics at gate 5. Save the Stage 5 Stakeholder dialogue outside `run/`, beside the run folder.
-- **Executive lock messages.** In the Stage 1 lock message in the executive chat, include a short two- to three-sentence plain-English summary of the locked Stage 1 Decision. In the Stage 2 lock message, include a short plain-English summary of the locked Stage 2 Question. Keep the full audit specs on disk.
+- **Executive lock messages.** Send a two- to three-sentence plain-English summary of the Stage 1 decision or a short summary of the Stage 2 question in an earlier message. The final harness prompt contains only the agreed decision or question and the confirmation ask. Keep the full audit specs on disk.
 - **Modification times.** Copy staged artifacts into the run with plain `cp`, not `cp -p`, after `init` or the prior stage lock, so modification times stay strictly sequential. `cp -p` preserves the older source time and can put a file before the evidence it must follow.

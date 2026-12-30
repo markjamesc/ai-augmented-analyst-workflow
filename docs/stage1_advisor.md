@@ -25,7 +25,7 @@ Give the executive three sentences explaining the recommended approach and why i
 
 ## Round record
 
-Raise at most three relevant historical conflicts across both frames in the same confirm-or-correct round. Cite source and date in ordinary words. “Your December 22 LAFD decision set a 15% missing-data limit. Keep it here?” The Stakeholder can accept, reject or override each proposal. Rejection here leaves the original hold active. A past value becomes a `PARAM` only when the latest recap includes it and the Stakeholder confirms that recap.
+Raise at most three relevant historical conflicts across both frames in the same confirm-or-correct round. In chat, cite the source and date in ordinary words, for example “Your December 22 LAFD decision set a 15% missing-data limit. Keep it here?” In the log, put the date in the citation only. Copy the proposed limit into the frame point without the chat introduction. The Stakeholder can accept, reject or override each proposal. Rejection here leaves the original hold active. A past value becomes a `PARAM` only when the latest recap includes it and the Stakeholder confirms that recap.
 
 For a commitment, record a point such as `Frame A [PROPOSED from LEDGER: v2-lafd-response-metrics 2026-12-22] Consider a 15% missing-data limit.` Use the exact ID and source date from the frozen view. Repeating an ID counts once. For INDEX use the full case folder name to keep the live lookup unambiguous as rows accumulate.
 

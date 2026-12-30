@@ -170,6 +170,8 @@ def freeze(root, domain, ledger, new):
     path = root / SNAPSHOT
     prior = versions(path)
     if prior and not new:
+        require(domain is None or read(prior[-1]).get("domain") == domain,
+                "frozen commitments use a different domain. Use --new to refresh.")
         return prior[-1]
     require(new or not versions(root / "stage1/lock.json"),
             "Stage 1 locked. Continue without the ledger or use --new to reopen.")

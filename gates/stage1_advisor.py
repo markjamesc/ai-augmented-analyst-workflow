@@ -394,9 +394,36 @@ def round_captures(round_text):
     return [m[1] for line in round_text.splitlines() if (m := REPLY.fullmatch(line.strip()))]
 
 
+def confirmation_pair(words):
+    pair = re.fullmatch(r"Parent: (.+?)\r?\nStakeholder: ([^\r\n]+)", words.strip(), re.S)
+    if pair and ("\n" in pair[1] or "\r" in pair[1]):
+        # Only the final harness prompt can wrap. Never swallow another turn.
+        if (not re.match(r"Here['’]s the (decision|question):", pair[1], re.I)
+                or re.search(r"[\r\n]\s*(?:Parent|Stakeholder)\s*:", pair[1], re.I)):
+            return None
+    return pair
+
+
+def final_confirmation(prompt, reply, stage):
+    """Return None for legacy prompts, otherwise validate the entire exchange."""
+    match = re.fullmatch(r"Here['’]s the (decision|question): (.+)", SH.norm(prompt), re.I)
+    if not match:
+        return None
+    if match[1].lower() != {1: "decision", 2: "question"}.get(stage):
+        return False
+    body = re.fullmatch(r"(.+) Do you confirm it\?", match[2], re.I)
+    if not body or not re.search(r"\w", body[1]):
+        return False
+    return bool(re.fullmatch(r"(?:yes|yep|correct|approved|yes\. i confirm|(?:yes,? )?(?:i confirm(?: it)?|confirmed|that['’]s right))[.!]?",
+                             SH.norm(reply), re.I))
+
+
 def clean_lock(words, log, mode):
-    pair = re.fullmatch(r"Parent: ([^\r\n]+)\r?\nStakeholder: ([^\r\n]+)", words.strip())
+    pair = confirmation_pair(words)
     if pair:
+        confirmation = final_confirmation(pair[1], pair[2], 1)
+        if confirmation is not None:
+            return confirmation
         if mode != "REAL" or not SH.lock_question(pair[1], "1"):
             return False
         words = pair[2]

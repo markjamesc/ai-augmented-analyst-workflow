@@ -14,7 +14,7 @@ from decimal import Decimal
 from pathlib import Path
 from unittest.mock import patch
 
-from gates import monitor, monitor_watchdog as watchdog
+from gates import monitor, monitor_watchdog as watchdog, review_identity
 from gates.common import sha256_file
 from gates.harness import execution, isolation
 from gates.harness.files import REPO, read, save
@@ -126,6 +126,28 @@ class Monitor(unittest.TestCase):
             self.configure(expiry="2020-01-01")
             self.check("trip2", "trip_pending")
             self.assertEqual(list(self.status()["alerts"].values()), [["review_due", "open"]])
+
+    def test_relock_refreshes_open_notices(self):
+        run = monitor_demo.Exercise()
+        self.addCleanup(run.doCleanups)
+        run.simulation = False
+        run.setUp()
+        run.root = shutil.copytree(self.root, self.home / "copy")
+        self.configure(run.root, expiry="2020-01-01", consecutive_trips=1)
+        with patch.object(monitor, "execute", return_value=96):
+            first = self.check("trip1", "trip")
+            run.put("stage5/stage5_conclusion_v2.md", monitor_demo.QUOTE + " Descriptive only.")
+            run.review(review_identity.subjects(run.root, 5), n=2, stage=5)
+            run.close(5)
+            self.configure(run.root, expiry="2020-01-01", consecutive_trips=1)
+            second = self.check("trip2", "trip")
+            for key in ("alert_ref", "expiry_ref"):
+                self.assertNotEqual(first[key], second[key])
+            self.configure(run.root, expiry="2021-01-01", consecutive_trips=1)
+            third = self.check("trip3", "trip")
+            self.assertEqual(second["alert_ref"], third["alert_ref"])
+            self.assertNotEqual(second["expiry_ref"], third["expiry_ref"])
+            self.assertEqual(read(self.mon / third["expiry_ref"]["path"])["expiry"], "2021-01-01")
 
     def test_stale_future_and_older(self):
         with patch.object(monitor, "execute", return_value=95):

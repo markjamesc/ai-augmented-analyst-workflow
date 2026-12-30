@@ -69,7 +69,17 @@ _DATA_COUNT = re.compile(r"\b(?:rows?|records?|picks?|duplicates?|nulls?|observa
 
 def conversation_line(line, historical, dates=()):
     """Only relax the log view. Never hide count tables or database counts."""
-    if catalog.STAT.search(line) or _DATA_COUNT.search(line):
+    if catalog.STAT.search(line):
+        return line
+    if _DATA_COUNT.search(line):
+        # Mask only the rejected historical limit. Scan every later number verbatim.
+        rejection = re.fullmatch(
+            r"\[STAKEHOLDER\] (?:no,? )?(\d+(?:\.\d+)?%) "
+            r"(?:of (?:the )?(?:records|rows) missing|missing (?:records|rows)) "
+            r"is too (?:loose|strict|lenient|permissive)(?: for us)?"
+            r"(?:[.!;,] +(?:use|make it) +\d+(?:\.\d+)?%(?: instead)?)?[.!]?", line, re.I)
+        if rejection and stage1_advisor.numbers(rejection[1]) & historical:
+            return line[:rejection.start(1)] + "prior" + line[rejection.end(1):]
         return line
     for day in dates:
         cited = date.fromisoformat(day)
@@ -184,20 +194,20 @@ def catalog_root(root, stage):
     allowed = numeric_parameters(root)
     current_log = str(latest(root / "logs/stakeholder", "stage1.md").relative_to(root))
 
+    current = {"stage1": {current_log}}
+    if stage >= 2:
+        question = latest(root / "stage2", "stage2_question.md", "stage2_framing.md")
+        rounds = versions(root / "logs/stakeholder/stage2.md")
+        current["stage2"] = {str(p.relative_to(root)) for p in [question, *rounds[-1:]]}
+
     class CatalogPath(type(Path())):
         def rglob(self, pattern, **kwargs):
             for path in super().rglob(pattern, **kwargs):
-                # JSON locks are read directly, outside read_text. The catalog
-                # scans only their approval. Elide a choice only if that leaves
-                # no statistical content. Integrity still checks the original.
-                if base(path) == root / "stage1/lock.json" and not path.is_symlink():
-                    lock = read(path)
-                    # Integrity replays older approvals against their own round.
-                    if not any(item["path"] == current_log for item in lock["artifacts"]):
-                        continue
-                    words = lock["approval"] or ""
-                    prose = approval_prose(words)
-                    if prose != words and not catalog.STAT.search(prose) and not any(catalog.quantities(prose)):
+                # Integrity still checks historical locks against their original inputs.
+                if (path.parent.parent == root and path.parent.name in current
+                        and base(path).name == "lock.json" and not path.is_symlink()):
+                    artifacts = {item["path"] for item in read(path)["artifacts"]}
+                    if not current[path.parent.name] <= artifacts:
                         continue
                 yield path
 
@@ -234,6 +244,11 @@ def catalog_root(root, stage):
                 else:
                     lines.append(line)
             return scan_prose("\n".join(lines), allowed)
+
+        def scan_approval(self, directory, words):
+            if directory == "stage1":
+                words = approval_prose(words)
+            return scan_prose(words, allowed)
 
     return CatalogPath(root)
 
@@ -498,6 +513,8 @@ def hold_terms(text):
 
 
 def _hold_numbers(text):
+    # Restatements can use arbitrary units. Keep structured hold inference stricter.
+    text = re.sub(r"(?<=\d)(?=[^\W\d_])", " ", text)
     return {m[0].replace(",", "") for m in holds.NUMBER.finditer(text)}
 
 
@@ -507,7 +524,8 @@ def _line_carries_hold(hold, h_terms, unique, line, l_terms):
         l_nums = _hold_numbers(line)
         if not (h_nums <= l_nums):
             return False
-        if re.search(r"\bfrom\s+\d+(?:\.\d+)?(?:\s*%|\s+percent|\s+pct)?\s+to\s+\d+(?:\.\d+)?\b", line, re.I) and (l_nums - h_nums):
+        amount = r"\d[\d,]*(?:\.\d+)?(?:\s*%|\s*[a-z]+)?"
+        if l_nums - h_nums and re.search(rf"\bfrom\s+{amount}\s+to\s+{amount}\b", line, re.I):
             return False
     h_rev = {m.group(0).lower()[:3] for m in _REVERSAL.finditer(hold)}
     l_rev = {m.group(0).lower()[:3] for m in _REVERSAL.finditer(line)}

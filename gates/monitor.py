@@ -358,9 +358,16 @@ def notice(directory, cfg, alerts, record, kind):
     row = cfg["hold"]
     reason = record["reason"] if kind in log.FAILURES else kind
     for key, item in alerts.items():
-        if item["result"] == kind and item.get("reason") == reason and (
-                item["status"] == "open" or kind == "review_due" and item.get("expiry") == cfg["expiry"]):
-            return ref(directory, directory / f"alerts/{key}.json")
+        if kind == "trip" and item.get("review_request", {}).get("locked_decision_ref") != cfg["locked_decision_ref"]:
+            continue
+        if item["result"] != kind or item.get("reason") != reason:
+            continue
+        if kind == "review_due":
+            if item.get("expiry") != cfg["expiry"] or item.get("locked_decision_ref") != cfg["locked_decision_ref"]:
+                continue
+        elif item["status"] != "open":
+            continue
+        return ref(directory, directory / f"alerts/{key}.json")
     detail = dict(reason=reason, run_id=record["run_id"])
     message = f'{kind} for {cfg["source_id"]}: {reason}'
     if kind == "trip":
@@ -373,7 +380,7 @@ def notice(directory, cfg, alerts, record, kind):
                                         operator=row["operator"], threshold=row["threshold"],
                                         trip_condition=row["trip_condition"], consecutive_trips=record["consecutive_trips"])
     if kind == "review_due":
-        detail["expiry"] = cfg["expiry"]
+        detail.update(expiry=cfg["expiry"], locked_decision_ref=cfg["locked_decision_ref"])
         message = f'Review due after {cfg["expiry"]}. Hold remains active.'
     return log.alert(directory, cfg, kind, message, **detail)
 

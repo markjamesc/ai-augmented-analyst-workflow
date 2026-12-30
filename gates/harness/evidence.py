@@ -3,13 +3,13 @@ import re
 import time
 from pathlib import Path
 
-from gates import lock_mode, stakeholder
+from gates import lock_mode, stage1_advisor, stakeholder
 from gates.attempt import attempt_id_problem, attempt_id_shape_problem, new_attempt_id
 from gates.common import ToolError, sha256_file
 from gates import provenance, feasibility, review_identity
 from gates.version import WORKFLOW_VERSION, SCHEMA_VERSIONS
 from . import catalog
-from .checks import execution_checks, approval_prose, catalog_root, stage2_skip, stage_checks
+from .checks import execution_checks, catalog_root, stage2_skip, stage_checks
 from .files import (base, complexity_mode, files, latest, next_path, numbered, read, ref, require, runner_files,
                     save, stamp, version, versions, workflow)
 
@@ -234,11 +234,13 @@ def locker(root, stage, lock, rec):
     # Never let the Parent's lock word validate a missing or invalid reply.
     labelled = re.search(r"^\s*parent\s*:|[\r\n]\s*stakeholder\s*:", words, re.I | re.M)
     if labelled:
-        pair = re.fullmatch(r"Parent: ([^\r\n]+)\r?\nStakeholder: ([^\r\n]+)", words.strip())
-        require(stage in (1, 2, 5) and actor == "stakeholder" and pair
-                and stakeholder.lock_question(pair[1], stage)
-                and (stakeholder.pair_answer(pair[2], stage)
-                     or (stakeholder.plain_lock(pair[2], stage) and (stage == 1 or _stated_lock(pair[2])))),
+        pair = stage1_advisor.confirmation_pair(words)
+        valid = stage1_advisor.final_confirmation(pair[1], pair[2], stage) if pair else False
+        if valid is None:
+            valid = (stage in (1, 2, 5) and actor == "stakeholder" and stakeholder.lock_question(pair[1], stage)
+                     and (stakeholder.pair_answer(pair[2], stage)
+                          or (stakeholder.plain_lock(pair[2], stage) and (stage == 1 or _stated_lock(pair[2])))))
+        require(valid,
                 "invalid Stakeholder confirmation pair. " + (stakeholder.RECAP_RETRY if stage == 1 else ""))
         words = pair[2]
     elif stage in (1, 2, 5):
@@ -356,7 +358,7 @@ def lock(root, stage, by, approval):
     validate_run(root, stage)
     gate, rec = current(root, stage, approval)
     if stage <= 3 and approval is not None:
-        catalog.validate(catalog_root(root, stage), stage, approval=approval_prose(approval) if stage == 1 else approval)
+        catalog.validate(catalog_root(root, stage), stage, approval=approval)
     first = root / f"stage{stage}/lock.json"
     if first.exists():
         old = frozen(versions(first)[-1])

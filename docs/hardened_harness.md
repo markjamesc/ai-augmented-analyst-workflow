@@ -46,12 +46,25 @@ Init requires an empty or new directory and a passing `python3 -m gates.version_
 
 **Real runs are the default.** Use the Stakeholder's exact unconditional words for each approval. The Analyst reply file contains `signed off`. The sign-off binds the current Stage 5 PASS. A new PASS needs a new sign-off.
 
-At Stage 1 a direct “Yes” confirms the latest recap. For other bare affirmatives or at Stage 2 or 5, the Parent records the explicit lock question and immediate reply in one two-line `--approval` argument. Ask “Lock it? yes/no” (a named stage must be the current one) and preserve the exact words. The reply must be just yes, yep, yeah, ok, okay, sure or y, ignoring case and surrounding punctuation or space. A question alone cannot lock. At Stage 2 or 5 an unpaired yes cannot lock. Stage 5 still requires prior Analyst sign-off.
+For the final Stage 1 and Stage 2 prompts in [Analysis requests](orchestration_templates.md#confirmations-in-analysis-requests), send the summary and explanations in earlier messages. Check the agreed decision or question against the current artifact yourself. The harness checks the exchange and locks the file on disk without comparing the two texts. The prompt may span multiple sentences or lines. Start the immediate reply on a new line and pass the whole exchange as one `--approval` argument. In real and simulation modes, either prompt accepts “Yes”, “Yes, I confirm it.”, “I confirm”, “Confirmed”, “Yes, confirmed”, “That's right”, “Yes. I confirm.”, “Yep”, “Correct” or “Approved”. A question, condition, negation or ambiguous reply requires a fresh confirmation.
+
+Save each exact exchange in a plain text file outside the run. For example, put these lines in `stage1.txt` and the corresponding Stage 2 exchange in `stage2.txt`.
+
+```text
+Parent: Here's the decision: Keep the $40 limit. Do you confirm it?
+Stakeholder: Yes, I confirm it.
+```
+
+Run each command after its stage passes. Quoted command substitution preserves dollar amounts, apostrophes and internal line breaks. The shell removes trailing newlines.
 
 ```sh
-harness lock "$run" 1 --by stakeholder --approval "Parent: Lock it? yes/no
-Stakeholder: Yes!"
+harness lock "$run" 1 --by stakeholder --approval "$(cat stage1.txt)"
+harness lock "$run" 2 --by stakeholder --approval "$(cat stage2.txt)"
 ```
+
+A direct “Yes” still confirms the latest Stage 1 recap. An unpaired yes cannot lock Stage 2 or 5. Existing real-run pairs such as `Parent: Lock it? yes/no` followed by `Stakeholder: Yes!` remain valid. A named stage must be current.
+
+Post the Stage 5 Analyst sign-off request in Analysis requests. Capture the owner's `signed off` there. The confirmations above cannot replace that reply. The separate Stage 5 Stakeholder lock still requires prior Analyst sign-off.
 
 **Test runs only.** Add `--simulation` to init in a fresh directory. This sets `simulation_mode` in `run_start.json` once. Omission means false. Editing the start record invalidates the run. For Stages 1, 2 and 5 use the simulated locker as below. Locks and gate reports carry `"mode": "SIMULATED"`. The Parent commands and Analyst sign-off stay the same.
 
@@ -317,7 +330,7 @@ Give locked conditions priority over favorable metrics. Model certification as a
 {"decision_action":"hold","decision_trace":{"action":"hold","applied_branch":0,"rejected_alternative":"expand","decisive_inputs":["roster_status"],"reason":"The site roster was not certified complete."}}
 ```
 
-Run `harness holds "$run"` before critique to surface warnings. After sign-off and the final lock, publish the locked content outside the run. Include an explicit operational action line, every active restriction verbatim, the trace reason and a simulation label for simulated work. Put only the locked action after the label and leave a blank line after it so a wrapped paragraph cannot be mistaken for an action continuation. Check the PDF with `python3 -B -m gates.published_output "$run" --pdf "$pdf" --out "$receipts"`. The external numbered receipt binds the lock and PDF digest. Use pdftotext for normal PDFs. The built-in reader supports only simple uncompressed literal text. Inspect layout and meaning independently.
+Run `harness holds "$run"` before critique to surface warnings. After sign-off and the final lock, publish the locked content outside the run. Include an explicit operational action line, every active restriction verbatim, the trace reason and a simulation label for simulated work. Put only the locked action after the label and leave a full blank line after it so a wrapped paragraph cannot be mistaken for an action continuation. Check the PDF with `python3 -B -m gates.published_output "$run" --pdf "$pdf" --out "$receipts"`. The external numbered receipt binds the lock and PDF digest. Use pdftotext for normal PDFs. The built-in reader supports only simple uncompressed literal text. Inspect layout and meaning independently.
 
 | Signal | Recovery |
 |---|---|
@@ -329,7 +342,7 @@ Run `harness holds "$run"` before critique to surface warnings. After sign-off a
 | SENS_THRESHOLD_RELOCK | Version the Stage 1 decision and obtain a new Stakeholder lock. Repeat downstream stages. |
 | FALLBACK_ACTION_LINE, FALLBACK_TRACE_REQUIRED, FALLBACK_TRACE_MISMATCH | Correct the conclusion or submission in a new version and repeat the existing critique. |
 | PUB_NOT_LOCKED | Restore a current approved package through normal re-entry. |
-| PUB_ACTION_MISMATCH | If the locked submission lacks a text decision, re-enter Stage 5, supply the decision and repeat review, sign-off and locking. Otherwise put only the locked action after each Operational Action label in the PDF and leave a blank line after it. |
+| PUB_ACTION_MISMATCH | If the locked submission lacks a text decision, re-enter Stage 5, supply the decision and repeat review, sign-off and locking. Otherwise put only the locked action after each Operational Action label in the PDF and leave a full blank line after it. |
 | Other PUB errors | Correct the external PDF or extraction tool and check again. Leave the lock intact. |
 
 A numeric unit and value removed since the last declared Stage 3 lock requires a newer Stage 1 lock. Added sourced values and operator changes appear for review. This comparison cannot detect swapping thresholds between inputs of the same unit. An unassessable rule cannot independently establish the correct action.

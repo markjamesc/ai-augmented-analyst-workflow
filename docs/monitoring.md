@@ -50,7 +50,7 @@ Invalid observations neither advance nor reset persistence. Operational notices 
 
 Invoke the independent watchdog separately even when the monitor never starts. It checks `starts_at` or the latest valid completion since then plus the configured interval, allowing grace. A failed job counts as execution. Inspect `last_result` separately. Exit 0 means on time, 1 means missed and 2 means the check could not run. Repeated checks for the same deadline share one missed-run notice. See `watchdog/` for each check. A subsequent completion recovers that outage.
 
-Keep damaged records for investigation. Inspect `ignored` in status and watchdog output. To correct settings, move a run or follow a new lock or registration, repeat setup with `--new`. It appends a numbered config, resets persistence and preserves open reviews. Repair missing registration with `python3 -B -m gates.harness register-holds "$run"`. If monitoring malfunctions, stop invoking it, preserve the history and inform the owner.
+Keep damaged records for investigation. Inspect `ignored` in status and watchdog output. To correct settings, move a run or follow a new lock or registration, repeat setup with `--new`. Set `starts_at` to the next deadline to avoid an immediate false missed-run alert. Setup appends a numbered config, resets persistence and preserves open reviews. A trip under a new decision lock opens its own review. Repair missing registration with `python3 -B -m gates.harness register-holds "$run"`. If the recorded runner files differ from the current checkout, use the run's original checkout for registration. If monitoring malfunctions, stop invoking it, preserve the history and inform the owner.
 
 ## Synthetic manual exercise
 

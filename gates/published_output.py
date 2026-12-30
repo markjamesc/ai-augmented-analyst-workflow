@@ -15,7 +15,9 @@ from gates.harness.files import latest, next_path, read, ref, require, save
 
 
 def typography(text):
-    return unicodedata.normalize("NFKC", text).translate(str.maketrans({"’": "'", "‘": "'", "`": "", "‐": "-"}))
+    text = re.sub(r"\xad(?=[ \t]*[\r\n])", "-", text).replace("\xad", "")
+    return unicodedata.normalize("NFKC", text).translate(str.maketrans({
+        "’": "'", "‘": "'", "`": "", "‐": "-", "–": "-", "“": '"', "”": '"'}))
 
 
 def unwrap(text, hyphen=""):
@@ -29,8 +31,8 @@ def normalize(text, hyphen=""):
 # Recognize labels before unwrapping can join them to a preceding word.
 # Allow the same discretionary breaks inside either word as unwrap does.
 BREAK = r"(?:-\s*\n\s*)?"
-LABEL = re.compile(r"^[#\s*+•-]*" + BREAK.join("Operational") + r"\s+" +
-                   BREAK.join("Action") + r"\s*:", re.I | re.M)
+LABEL = re.compile(r"(?<![^\W_])" + BREAK.join("Operational") + r"\s+" +
+                   BREAK.join("Action") + r"\s*:", re.I)
 
 
 def action_matches(statement, action, choices, quotes, prose):
@@ -49,7 +51,7 @@ def action_matches(statement, action, choices, quotes, prose):
     rest = " ".join(lines[i + 1:])
     candidate = action + "_" + f.normalized(rest) + "_"
     if any(c.startswith(action + "_") and candidate.startswith(c + "_") for c in choices):
-        return False
+        return None  # A longer known action rules out both readings.
     if re.match(r"^(?:[#*+•-]|[\w ]+:|simulat(?:ion|ed)$|rationale$)", following, re.I):
         return True
     if any(normalize(rest, h).startswith(normalize(q, h)) for q in quotes for h in ("", "-")):
@@ -83,11 +85,26 @@ def compare(text, lock, submission, holds, rule):
     quotes = restrictions + ([reason] if f.text(reason) else [])
     prose = set()
     if action and "decision_action" not in submission:
-        prose = {normalize(submission["decision"], h) for h in ("", "-")}
-    statements = LABEL.split("\n".join(typography(text).replace("**", "").splitlines()))[1:]
-    if not action or not statements or not all(
-            any(action_matches(unwrap(statement, h), action, choices, quotes, prose) for h in ("", "-"))
-            for statement in statements):
+        prose = {normalize(submission["decision"].replace("**", ""), h) for h in ("", "-")}
+        prose.update({value + "." for value in prose if not value.endswith(".")})
+    visible = "".join(ch for ch in typography(text) if unicodedata.category(ch) != "Cf")
+    body = "\n".join(visible.replace("**", "").splitlines())
+    labels = list(LABEL.finditer(body))
+    standalone = False
+    for i, label in enumerate(labels if action else []):
+        # Prefixed labels can contradict a decision but cannot establish one.
+        before = body[:label.start()]
+        previous, _, prefix = before.rpartition("\n")
+        if re.fullmatch(r"[#\s*+•-]*", prefix) and not re.search(r"\w-\s*$", previous):
+            standalone = True
+        end = labels[i + 1].start() if i + 1 < len(labels) else len(body)
+        statement = body[label.end():end]
+        readings = [action_matches(unwrap(statement, h), action, choices, quotes, prose)
+                    for h in ("", "-")]
+        if None in readings or not any(readings):
+            standalone = False
+            break
+    if not action or not standalone:
         errors.append("PUB_ACTION_MISMATCH")
     # A line-end hyphen can be discretionary or part of the original word.
     bodies = [normalize(text, h) for h in ("", "-")]
