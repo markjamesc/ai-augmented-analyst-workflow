@@ -23,16 +23,16 @@ Keep prompt drafts, extracts and scratch files outside the run root. Anything wr
 
 Give the Designer the current request, dictionary names and meanings, and the relevant filtered advisor view. Exclude the full index, README, case studies, prior run folders and any answer about a past result. Share only commitments and active hold scope and status. Keep past conclusions, effect sizes, observed metrics and trip proximity out. Use at most three sourced and dated conflicts in the one existing round.
 
-## Confirmations in Analysis requests
+## Confirmations in the approval channel
 
-These prompts apply only to the harness. In the project layout, use the existing recap confirmation. In the Analysis requests group chat, send the summary, explanations and alternatives in earlier messages. Replace the ellipsis with the agreed wording. Send only the applicable final prompt.
+These prompts apply only to the harness. In the project layout, use the existing recap confirmation. In the owner's approval channel, send the summary, explanations and alternatives in earlier messages. Replace the ellipsis with the agreed wording. Send only the applicable final prompt.
 
 - Stage 1 — "Here's the decision: ... Do you confirm it?"
 - Stage 2 — "Here's the question: ... Do you confirm it?"
 
 Capture the prompt and immediate reply together as described in the [harness instructions](hardened_harness.md). If the owner changes anything, update the record and ask again.
 
-After Stage 5 passes, post the Analyst sign-off request in Analysis requests. Accept the owner's exact reply `signed off` there and record it against that PASS before requesting the separate Stakeholder lock.
+After Stage 5 passes, post the Analyst sign-off request in the owner's approval channel. Accept the owner's exact reply `signed off` there and record it against that PASS before requesting the separate Stakeholder lock.
 
 ## Template 1: Stage 3 blind Claude design review
 

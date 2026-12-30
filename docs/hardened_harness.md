@@ -48,7 +48,7 @@ Init requires an empty or new directory and a passing `python3 -m gates.version_
 
 **Real runs are the default.** Use the Stakeholder's exact unconditional words for each approval. The Analyst reply file contains `signed off`. The sign-off binds the current Stage 5 PASS. A new PASS needs a new sign-off.
 
-For the final Stage 1 and Stage 2 prompts in [Analysis requests](orchestration_templates.md#confirmations-in-analysis-requests), send the summary and explanations in earlier messages. Check the agreed decision or question against the current artifact yourself. The harness checks the exchange and locks the file on disk without comparing the two texts. The prompt may span multiple sentences or lines. Start the immediate reply on a new line and pass the whole exchange as one `--approval` argument. In real and simulation modes, either prompt accepts “Yes”, “Yes, I confirm it.”, “I confirm”, “Confirmed”, “Yes, confirmed”, “That's right”, “Yes. I confirm.”, “Yes. I confirm it.”, “Yep, confirmed”, “Yep”, “Correct” or “Approved”. A question, condition, negation or ambiguous reply requires a fresh confirmation.
+For the final Stage 1 and Stage 2 prompts in [the channel where locks are approved](orchestration_templates.md#confirmations-in-the-approval-channel), send the summary and explanations in earlier messages. Check the agreed decision or question against the current artifact yourself. The harness checks the exchange and locks the file on disk without comparing the two texts. The prompt may span multiple sentences or lines. Start the immediate reply on a new line and pass the whole exchange as one `--approval` argument. In real and simulation modes, either prompt accepts “Yes”, “Yes, I confirm it.”, “I confirm”, “Confirmed”, “Yes, confirmed”, “That's right”, “Yes. I confirm.”, “Yes. I confirm it.”, “Yep, confirmed”, “Yep”, “Correct” or “Approved”. A question, condition, negation or ambiguous reply requires a fresh confirmation.
 
 Save each exact exchange in a plain text file outside the run. For example, put these lines in `stage1.txt` and the corresponding Stage 2 exchange in `stage2.txt`.
 
@@ -66,7 +66,7 @@ harness lock "$run" 2 --by stakeholder --approval "$(cat stage2.txt)"
 
 A direct “Yes” still confirms the latest Stage 1 recap. An unpaired yes cannot lock Stage 2 or 5. Existing real-run pairs such as `Parent: Lock it? yes/no` followed by `Stakeholder: Yes!` remain valid. A named stage must be current.
 
-Post the Stage 5 Analyst sign-off request in Analysis requests. Capture the owner's `signed off` there. The confirmations above cannot replace that reply. The separate Stage 5 Stakeholder lock still requires prior Analyst sign-off.
+Post the Stage 5 Analyst sign-off request in the owner's approval channel. Capture the owner's `signed off` there. The confirmations above cannot replace that reply. The separate Stage 5 Stakeholder lock still requires prior Analyst sign-off.
 
 **Test runs only.** Add `--simulation` to init in a fresh directory. This sets `simulation_mode` in `run_start.json` once. Omission means false. Editing the start record invalidates the run. For Stages 1, 2 and 5 use the simulated locker as below. Locks and gate reports carry `"mode": "SIMULATED"`. The Parent commands and Analyst sign-off stay the same.
 
