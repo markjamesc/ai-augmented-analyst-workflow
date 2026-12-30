@@ -110,12 +110,17 @@ def validate(declaration, allowed=None):
         fields(branch, "action when")
         valid(identifier(branch["action"]) and isinstance(branch["when"], list) and branch["when"], "branch")
         for c in branch["when"]:
+            if isinstance(c, dict) and "compare_to" in c:
+                validate_comparison(c, inputs, allowed)
+                continue
             fields(c, "input operator threshold")
             valid(identifier(c["input"]) and c["input"] in inputs, "input")
             unit = inputs[c["input"]]["unit"]
             valid(c["operator"] in (("==", "!=") if unit == "category" else tuple(OPS)), "operator")
             parameter(c["threshold"], unit, allowed)
-    validate_ranges(d["ranges"], inputs, allowed)
+    # Comparisons still report their current gap when no change has a sourced size.
+    if d["ranges"] != [] or not comparisons(rule):
+        validate_ranges(d["ranges"], inputs, allowed)
     pairs = d.get("pairs")
     if d["combination_policy"] == "one_at_a_time":
         valid("pairs" not in d, f"remove pairs {pairs} or set combination_policy to one_at_a_time_and_pairs")
@@ -133,6 +138,25 @@ def validate(declaration, allowed=None):
             valid(inputs[key]["unit"] != "category", f"{pair} categories are tested alone")
             valid(not set(pair).intersection(inputs[key].get("ratio_of", [])),
                   f"{pair} pair the two counts instead")
+
+
+def validate_comparison(c, inputs, allowed):
+    """One input against another, optionally scaled by a ratio or shifted by a margin."""
+    fields(c, "input operator compare_to", "margin ratio")
+    pair = c["input"], c["compare_to"]
+    valid(all(identifier(k) and k in inputs for k in pair) and pair[0] != pair[1],
+          f"compare_to needs two different inputs, got {pair}")
+    unit = inputs[pair[0]]["unit"]
+    valid(unit != "category" and unit == inputs[pair[1]]["unit"],
+          f"{pair[0]} and {pair[1]} need the same numeric unit")
+    valid(c["operator"] in tuple(OPS), "operator")
+    valid(not {"margin", "ratio"} <= c.keys(), "use margin or ratio, not both")
+    if "margin" in c:
+        valid(numeric(c["margin"]) and c["margin"], "margin must be a nonzero number, or omit it")
+        parameter(abs(c["margin"]), unit, allowed)
+    if "ratio" in c:
+        valid(numeric(c["ratio"]) and c["ratio"] > 0, "ratio must be positive")
+        parameter(c["ratio"], "ratio", allowed)
 
 
 def validate_ranges(ranges, inputs, allowed):
@@ -206,7 +230,7 @@ def disclosure(d):
     for branch in rule["branches"]:
         yield branch["action"]
         for c in branch["when"]:
-            if isinstance(c["threshold"], str):
+            if isinstance(c.get("threshold"), str):
                 yield c["threshold"]
     for r in d["ranges"]:
         yield r["basis"]
@@ -233,9 +257,51 @@ def matches(x, op, y, category=False):
     return OPS[op](x, number(y))
 
 
+def limit(c, values):
+    """The value an input is compared with. Comparisons take it from another input."""
+    if "compare_to" not in c:
+        return c["threshold"]
+    return number(c.get("ratio", 1)) * values[c["compare_to"]] + number(c.get("margin", 0))
+
+
+def condition_matches(rule, c, values):
+    if "compare_to" in c:
+        return OPS[c["operator"]](values[c["input"]], limit(c, values))
+    return matches(values[c["input"]], c["operator"], c["threshold"],
+                   rule["inputs"][c["input"]]["unit"] == "category")
+
+
+def condition_text(c):
+    if "compare_to" not in c:
+        return f"{c['input']} {c['operator']} {c['threshold']}"
+    scale = f"{c['ratio']} * " if "ratio" in c else ""
+    margin = c.get("margin", 0)
+    shift = f" {'+' if margin > 0 else '-'} {abs(margin)}" if margin else ""
+    return f"{c['input']} {c['operator']} {scale}{c['compare_to']}{shift}"
+
+
+def comparisons(rule):
+    """Distinct conditions between two inputs, in rule order."""
+    found = {}
+    for branch in rule["branches"]:
+        for c in branch["when"]:
+            if "compare_to" in c:
+                found.setdefault(condition_text(c), c)
+    return found
+
+
+def flip_points(rule, key, values):
+    """Values of one input where a numeric condition can change, holding the others."""
+    for branch in rule["branches"]:
+        for c in branch["when"]:
+            if c["input"] == key:
+                yield number(limit(c, values))
+            elif c.get("compare_to") == key:
+                yield (values[c["input"]] - number(c.get("margin", 0))) / number(c.get("ratio", 1))
+
+
 def branch_matches(rule, branch, values):
-    return all(matches(values[c["input"]], c["operator"], c["threshold"],
-                       rule["inputs"][c["input"]]["unit"] == "category") for c in branch["when"])
+    return all(condition_matches(rule, c, values) for c in branch["when"])
 
 
 def decide(rule, values):
@@ -304,7 +370,7 @@ def check_conditions(rule, data, fixture=False):
     for branch in rule["branches"]:
         for c in branch["when"]:
             spec = rule["inputs"][c["input"]]
-            if spec["unit"] == "category" and c["threshold"] == "met" and "pointer" in spec:
+            if spec["unit"] == "category" and c.get("threshold") == "met" and "pointer" in spec:
                 try:
                     status = resolve(data, spec["pointer"])
                 except KeyError:
@@ -331,18 +397,38 @@ def check_design(root, fixtures):
         if any(number(r["upper_change"]) - number(r["lower_change"]) >= MAX_AXIS * number(r["step"])
                for r in grids if r["id"] in paired):
             notes.append("pair grid will be coarser than the declared step")
+        ids = {r["id"] for r in d["ranges"]}
+        notes.extend(f"only the current gap will be reported for {name}"
+                     for name, c in comparisons(d["rule"]).items() if not ids & {c["input"], c["compare_to"]})
         return "; ".join(notes) or None
 
 
 def binding_conditions(rule, values, trial):
-    conditions = []
-    for branch in rule["branches"]:
-        for c in branch["when"]:
-            k, op, t = c["input"], c["operator"], c["threshold"]
-            cat = rule["inputs"][k]["unit"] == "category"
-            if matches(values[k], op, t, cat) != matches(trial[k], op, t, cat):
-                conditions.append(f"{k} {op} {t}")
-    return conditions
+    return [condition_text(c) for branch in rule["branches"] for c in branch["when"]
+            if condition_matches(rule, c, values) != condition_matches(rule, c, trial)]
+
+
+def gaps(rule, values, post_hoc):
+    """Exact distance of each comparison from its limit, and the action at and past it."""
+    tiny = Fraction(1, 10**30)
+    for name, c in comparisons(rule).items():
+        key = c["input"]
+        unit = rule["inputs"][key]["unit"]
+        value, target = values[key], limit(c, values)
+
+        def action_at(x):
+            trial = {**values, key: x}
+            # Skip the whole-number test for counts because the limit can fall between counts.
+            possible = x >= 0 if unit == "count" else feasible(unit, x)
+            return decide(rule, trial) if possible and ratios(rule, trial, key) else None
+        met = condition_matches(rule, c, values)
+        # From a tie, move to the side where the comparison changes.
+        up = value < target or value == target and OPS[c["operator"]](target + tiny, target) != met
+        past = target + tiny if up else target - tiny
+        yield dict(condition=name, input=key, compare_to=c["compare_to"], met=met,
+                   unit="percentage_points" if unit == "percent" else unit, input_value=plain(value),
+                   limit_value=plain(target), gap=plain(value - target),
+                   action_at_limit=action_at(target), action_past_limit=action_at(past), post_hoc=post_hoc)
 
 
 def search(rule, r, values, action, reason, post_hoc):
@@ -393,9 +479,10 @@ def search(rule, r, values, action, reason, post_hoc):
     return result
 
 
-def pair_axis(rule, r, x):
+def pair_axis(rule, r, values):
     """Return nonzero changes, regular spacing and coverage. Keep ratio checks joint."""
     key = r["id"]
+    x = values.get(key)
     step = number(r["step"])
     lower, upper = (number(r[k]) for k in ("lower_change", "upper_change"))
     lo, hi = lower // step, upper // step
@@ -403,11 +490,9 @@ def pair_axis(rule, r, x):
     positions = {lo, 0, hi}
     if hi - lo >= MAX_AXIS:
         neighbours = set()
-        for branch in rule["branches"]:
-            for c in branch["when"]:
-                if c["input"] == key and x is not None:
-                    n = (number(c["threshold"]) - x) // step
-                    neighbours.update(i for i in (n-1, n, n+1) if lo <= i <= hi)
+        for point in flip_points(rule, key, values) if x is not None else ():
+            n = (point - x) // step
+            neighbours.update(i for i in (n-1, n, n+1) if lo <= i <= hi)
         positions.update(sorted(neighbours, key=lambda i: (abs(i), i))[:40])
         stride = math.ceil(Fraction(hi - lo, MAX_AXIS - len(positions)))
     positions.update(range(0, lo - 1, -stride))
@@ -424,7 +509,7 @@ def pair_axis(rule, r, x):
 
 
 def search_pair(rule, pair, ranges, values, action, reason, post_hoc):
-    axes = [pair_axis(rule, ranges[k], values.get(k)) for k in pair]
+    axes = [pair_axis(rule, ranges[k], values) for k in pair]
     bounds = {k: [plain(number(ranges[k][field])) for field in ("lower_change", "upper_change")]
               for k in pair}
     full = all(size == (number(ranges[k]["upper_change"]) - number(ranges[k]["lower_change"]))
@@ -483,6 +568,9 @@ def calculate(d, a, b=None, original=None, extra=()):
     withdrawn = [r for r in prior if r["id"] not in retained]
     report = dict(baseline_action=None, overall="not_assessable", reason="declared_not_assessable",
                   results=[], withdrawn=withdrawn)
+    old_rule = original.get("rule")
+    if not same and old_rule and comparisons(old_rule):
+        report["withdrawn_comparisons"] = list(comparisons(old_rule))
     pairs = d.get("pairs", [])
     old_pairs = original.get("pairs", [])
     if pairs or old_pairs:
@@ -513,6 +601,10 @@ def calculate(d, a, b=None, original=None, extra=()):
                                    else "no_flip_in_range")
     rows = [search(rule, r, values, action, reason, r["id"] not in retained)
             for r in [*d["ranges"], *extra]]
+    if comparisons(rule):
+        report["comparisons"] = [] if reason else list(gaps(rule, values, not same))
+        if not d["ranges"]:
+            reason = reason or "no_ranges_declared"
     outcomes = {r["result"] for r in rows if not r["post_hoc"]}
     overall = ("flip_found" if "flip_found" in outcomes else "no_flip_in_range"
                if outcomes == {"no_flip_in_range"} else "not_assessable")
@@ -613,7 +705,9 @@ def check_claims(body, overall, combined=None):
                 continue
             require(m[2] and overall == "no_flip_in_range" and re.search(r"\b(tested|declared range)\b", line),
                     "FRAG_UNSUPPORTED_CLAIM " + line)
-            if combined and any(r["result"] != "no_flip_in_range" for r in combined["results"]):
+            # A withdrawn pair may have flipped, so it limits the claim as well.
+            if combined and (combined["withdrawn"]
+                             or any(r["result"] != "no_flip_in_range" for r in combined["results"])):
                 require(re.search(r"\b(alone|individually|one at a time|single-input)\b", line),
                         "FRAG_UNSUPPORTED_CLAIM limit to inputs moving alone, individually, "
                         "one at a time or single-input changes")
@@ -633,8 +727,9 @@ def check_finish(root, conclusion, submission):
     submitted = submission.get("decision_action", submission.get("decision"))
     if data["baseline_action"] and normalized(submitted) != data["baseline_action"]:
         errors.append("FRAG_ACTION_MISMATCH set decision_action to the locked action")
-    if any(block["withdrawn"] or any(r["post_hoc"] for r in block["results"])
-           for block in (data, data.get("combined")) if block):
+    if data.get("withdrawn_comparisons") or any(r["post_hoc"] for r in data.get("comparisons", ())) or any(
+            block["withdrawn"] or any(r["post_hoc"] for r in block["results"])
+            for block in (data, data.get("combined")) if block):
         if not re.search(r"\bpost[-_ ]hoc\b", conclusion, re.I):
             errors.append("FRAG_POST_HOC_UNDISCLOSED")
     try:
@@ -671,7 +766,8 @@ def check_trace(root, conclusion, submission, action):
     if (rejected and not lines) or any(a != action for a in lines):
         errors.append("FALLBACK_ACTION_LINE Operational Action: " + action)
     if rejected or "decision_trace" in submission:
-        inputs = list(dict.fromkeys(c["input"] for c in branches[applied]["when"])) if hits else []
+        inputs = list(dict.fromkeys(k for c in branches[applied]["when"]
+                                    for k in (c["input"], c.get("compare_to")) if k)) if hits else []
         template = dict(action=action, applied_branch=applied, rejected_alternative=rejected,
                         decisive_inputs=inputs, reason="Explain the decisive evidence here.")
         trace = submission.get("decision_trace")

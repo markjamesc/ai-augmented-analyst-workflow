@@ -3,7 +3,9 @@ import contextlib
 import io
 import shutil
 import sqlite3
+import time
 import unittest
+from decimal import Decimal
 from pathlib import Path
 from unittest.mock import patch
 
@@ -164,3 +166,139 @@ class Reentry(SyntheticRun, unittest.TestCase):
         index.write_text(index.read_text().replace("Should NYC", "Should the NYC"))
         with self.assertRaises(ValueError):
             legacy_holds.validate(self.home)
+
+
+FLIGHTS = """CREATE TABLE flights(id INTEGER, cancelled INTEGER, diverted INTEGER, delay REAL, cause REAL, code TEXT);
+CREATE TABLE other(id INTEGER, cause REAL);
+INSERT INTO flights VALUES (1,0,0,-3,NULL,NULL), (2,0,0,20,12,NULL), (3,0,0,15,0,NULL),
+  (4,0,1,NULL,NULL,NULL), (5,1,0,NULL,NULL,'B'), (6,0,0,14.9,NULL,'NA');
+INSERT INTO other VALUES (1, 5);"""
+LINES = """Across all rows: `id`, `cancelled`, `diverted`
+- Across rows where `cancelled` = 0 and `diverted` = 0: `delay` on completed flights
+- Across rows where `cancelled = 0 and diverted = 0 and delay >= 15`:
+  - `cause` recorded on late flights
+- Across rows where flights.cancelled = 1: `code`"""
+
+
+class EligibleRows(unittest.TestCase):
+    def setUp(self):
+        self.db = sqlite3.connect(":memory:")
+        self.addCleanup(self.db.close)
+        self.db.executescript(FLIGHTS)
+        self.schema = {"tables": {"flights": ["id", "cancelled", "diverted", "delay", "cause", "code"]}}
+
+    def assess(self, question, decision="Required fields: flights.id, flights.delay, flights.cause, flights.code"):
+        return {r["term"]: r for r in feasibility.assess(self.db, self.schema, decision, question)}
+
+    def failures(self, *args):
+        return {k: r["failure_type"] for k, r in self.assess(*args).items() if r["failure_type"]}
+
+    def test_scored_within_eligible_rows(self):
+        # Over all rows each conditional field is incomplete. Within its own rows it is complete.
+        self.assertEqual(self.failures("Check them"), dict.fromkeys(
+            ("flights.delay", "flights.cause", "flights.code"), "field_incomplete"))
+        rows = self.assess(LINES)
+        self.assertFalse(self.failures(LINES))
+        self.assertEqual(rows["flights.cause"]["eligible_rows"], ["cancelled = 0 and diverted = 0 and delay >= 15"])
+        self.assertEqual(rows["flights.id"], dict(term="flights.id", feasible="yes", failure_type=None))
+        # A gap inside the eligible rows still counts, with the same one-in-ten limit.
+        self.db.execute("UPDATE flights SET cause=NULL WHERE id=2")
+        self.assertEqual(self.failures(LINES), {"flights.cause": "field_incomplete"})
+        self.db.execute("UPDATE flights SET cause='N/A' WHERE id=3")
+        self.assertEqual(self.failures(LINES), {"flights.cause": "field_unpopulated"})
+
+    def test_no_eligible_rows_and_missing_selectors(self):
+        self.db.execute("UPDATE flights SET cancelled=0")
+        self.assertEqual(self.failures(LINES)["flights.code"], "field_unpopulated")
+        # A blank condition selects no row, and its own check reports the gap.
+        self.db.execute("UPDATE flights SET cancelled=NULL WHERE id IN (2, 5)")
+        self.assertEqual(self.failures(LINES)["cancelled"], "field_incomplete")
+
+    def test_all_rows_and_other_tables_stay_checked(self):
+        self.assertEqual(self.failures(LINES.replace("`diverted`\n", "`diverted`, `code`\n", 1)),
+                         {"flights.code": "field_incomplete"})
+        self.schema["tables"]["other"] = ["id", "cause"]
+        self.assertFalse(self.failures(LINES, "Required fields: cause"))
+        self.db.execute("UPDATE other SET cause=NULL")
+        self.assertEqual(self.failures(LINES, "Required fields: cause"), {"cause": "field_unpopulated"})
+
+    def test_values_are_data(self):
+        for value, op, literal, expected in (
+                (15, ">=", 15, True), (14.99, ">=", 15, False), ("0.00", "==", 0, True), (" 9 ", ">=", 15, False),
+                ("abc", "!=", 0, False), (None, "!=", 0, False), ("nan", "!=", 0, False), (b"0", "==", 0, False),
+                ("Y ", "==", "Y", True), ("N/A", "!=", "Y", False), ("y", "!=", "Y", True)):
+            literal = literal if isinstance(literal, str) else Decimal(literal)
+            with self.subTest(value=value, op=op, literal=literal):
+                self.assertIs(feasibility.selects(value, op, literal), expected)
+        calls = []
+        self.db.set_trace_callback(calls.append)
+        self.assess(LINES + "\n- Across rows where cancelled = 'x\"); DROP TABLE flights; --': `delay`")
+        self.assertFalse([c for c in calls if "DROP" in c or not c.startswith(("SELECT count(*)", "PRAGMA"))])
+
+    def test_refused_conditions(self):
+        for condition, fields, reason in (
+                ("cancelled = 0 or diverted = 0", "delay", "joined by and"),
+                ("cancelled = 0; DROP TABLE flights", "delay", "joined by and"),
+                ("length(code) = 1", "delay", "joined by and"), ("cancelled = diverted", "delay", "joined by and"),
+                ("cancelled IS NOT NULL", "delay", "joined by and"), ("code > 'A'", "delay", "need a number"),
+                ("absent = 0", "delay", "share a table"), ("other.cancelled = 0", "delay", "share a table"),
+                ("cancelled = 0", "unknown", "names no catalog field"), ("delay >= 0", "delay", "select its own")):
+            with self.subTest(condition=condition), self.assertRaisesRegex(
+                    ValueError, "FEASIBILITY_CONDITION_INVALID.*" + reason):
+                self.assess(f"Across all rows: `id`\nAcross rows where {condition}: `{fields}`")
+        # Two fields cannot vouch for each other, and an unscored field cannot select rows.
+        for question in ("Across rows where delay >= 0: `cause`\nAcross rows where cause >= 0: `delay`",
+                         "Across all rows: `id`\nAcross eligible rows: `delay`\nAcross rows where delay >= 0: `cause`"):
+            with self.subTest(question=question), self.assertRaisesRegex(ValueError, "check every condition field"):
+                self.assess(question)
+
+
+class EligibleRowsWorkflow(SyntheticRun, unittest.TestCase):
+    def setUp(self):
+        super().setUp()
+        with contextlib.closing(sqlite3.connect(self.home / "flights")) as db:
+            db.executescript(FLIGHTS)
+
+    def start(self, question, *flags, name="flights-run"):
+        self.root = self.home / name
+        self.note.write_text("Require 95% in June 2026. Late means 15 minutes.")
+        self.cli("init", *flags, "--brief", self.note, "--db", self.home / "flights", "--case-id", "flights")
+        self.put("stage1/stage1_decision.md", "Consider waiting. Required fields: flights.id, flights.cause")
+        self.stakeholder(1)
+        self.close(1)
+        self.cli("catalog")
+        self.put("stage2/stage2_question.md", question)
+        self.stakeholder(2)
+
+    def test_checked_before_lock_without_reading_rows(self):
+        self.start(LINES.replace(">= 15", ">= 14.9"))
+        connect, calls = sqlite3.connect, []
+
+        def trace(*args, **kwargs):
+            db = connect(*args, **kwargs)
+            db.set_trace_callback(calls.append)
+            return db
+        with patch("sqlite3.connect", trace):
+            self.assertIn("possible live statistic '14.9'", str(self.gate(2, 1)))
+            # The catalog numbers its columns, so the general scan alone would admit this one.
+            self.put("stage2/stage2_question_v2.md", LINES.replace(">= 15", ">= 5"))
+            self.assertIn("FEASIBILITY_CONDITION_UNSOURCED 5", str(self.gate(2, 1)))
+            self.put("stage2/stage2_question_v3.md", LINES.replace("= 1:", "= 1 or `diverted` = 1:"))
+            self.assertIn("FEASIBILITY_CONDITION_INVALID", str(self.gate(2, 1)))
+            self.put("stage2/stage2_question_v4.md", LINES)
+            self.close(2)
+        self.assertFalse([s for s in calls if not s.startswith("PRAGMA") and "sqlite_master" not in s])
+
+    def test_real_and_simulated_records(self):
+        for flags in ((), ("--simulation",)):
+            with self.subTest(flags=flags):
+                self.start(LINES, *flags, name="-".join(("run", *flags)))
+                self.close(2)
+                self.assertEqual(self.cli("feasibility"), "[]\n")
+                feasibility.validate(self.root, time.time_ns())
+                terms = {r["term"]: r for r in read(self.root / "gates/feasibility/stage2.json")["terms"]}
+                self.assertEqual(terms["code"]["eligible_rows"], ["flights.cancelled = 1"])
+        self.start(LINES.replace("`code`", "`cause`"), name="unpopulated")
+        self.close(2)
+        self.assertEqual(self.cli("feasibility", code=1),
+                         '[{"term":"flights.cause","failure_type":"field_unpopulated"}]\n')

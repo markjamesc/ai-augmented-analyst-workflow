@@ -6,6 +6,8 @@ import os
 import re
 import shutil
 import sqlite3
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -50,8 +52,63 @@ class Parser(unittest.TestCase):
         self.assertFalse(prov.parse_traces({}, "/bin/test")["complete"])
 
 
+class Links(unittest.TestCase):
+    def test_only_the_hidden_name_is_exposed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            seen, hidden = Path(tmp, "seen"), Path(tmp, "hidden")
+            for directory in (seen, hidden):
+                directory.mkdir()
+                (directory / "file").touch()
+            for link, target in (("direct", "file"), ("private", "../hidden/file"), ("loop", "loop"),
+                                 ("missing", "../hidden/none"), ("chain", "../hidden/one")):
+                (seen / link).symlink_to(target)
+            (hidden / "one").symlink_to(hidden / "two")
+            (hidden / "two").symlink_to(seen / "file")
+
+            def names(link):
+                return list(isolation.link_names([str(seen / link)], [seen]))
+            self.assertEqual(names("chain"), [hidden / "one"])
+            for link in ("file", "direct", "private", "loop", "missing", "absent"):
+                self.assertEqual(names(link), [], link)
+
+
 @requires_sandbox
 class Execution(SyntheticRun, unittest.TestCase):
+    def alternatives(self, linked=True):
+        """Link which through /etc/alternatives inside isolation. The host link may differ."""
+        farm = self.home / "farm"
+        if not farm.exists():
+            farm.mkdir()
+            for item in Path("/bin").iterdir():
+                if item.name != "which":
+                    (farm / item.name).symlink_to("/bin/" + item.name)
+            (farm / "which").symlink_to("/etc/alternatives/which")
+        original = isolation.command
+
+        def command(*args, **kwargs):
+            argv = original(*args, **kwargs)
+            i = argv.index("/usr/bin")
+            self.assertEqual(argv[i-1:i+2], ["--ro-bind", "/usr/bin", "/usr/bin"])
+            argv[i] = str(farm)
+            return argv
+        return patch.multiple(isolation, command=command, LINKED=(str(farm / "which"),) if linked else ())
+
+    @unittest.skipUnless(Path("/etc/alternatives/which").is_file(), "needs the Debian which link")
+    def test_r_packages_with_which_through_alternatives(self):
+        # Attach what a tidyverse track needs. Loading utils is what calls which.
+        packages = "library(dplyr)\nlibrary(RSQLite)\nlibrary(jsonlite)\n"
+        if subprocess.run(["Rscript", "--vanilla", "-e", packages], capture_output=True).returncode:
+            self.skipTest("dplyr, RSQLite and jsonlite are not installed")
+        self.tracks(r=packages + R)
+        with self.alternatives(linked=False):
+            self.assertIn("error in running command", str(self.gate(4, 1)))
+        with self.alternatives():
+            rec = self.gate(4)
+            self.cli("verify", 4)
+        self.assertEqual(codes(rec), set())
+        mounts = self.manifest(rec, "track_b")["runtime"]["mounts"]
+        self.assertEqual([m for m in mounts if m.startswith("/etc/alternatives")], ["/etc/alternatives/which"])
+
     def manifest(self, rec, track="track_a"):
         return prov.load(self.root / "gates/provenance" / rec["attempt_id"] / (track + ".json"))
 

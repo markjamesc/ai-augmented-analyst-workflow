@@ -1,0 +1,45 @@
+{
+  "declaration": {
+    "schema_version": 1, "status": "declared", "rule_id": "volume_shift",
+    "rule": {
+      "inputs": {
+        "own_rate": {"unit": "percent", "pointer": "/closest/own_rate"},
+        "peer_rate": {"unit": "percent", "pointer": "/closest/peer_rate"},
+        "own_delay": {"unit": "number", "pointer": "/closest/own_delay"},
+        "peer_delay": {"unit": "number", "pointer": "/closest/peer_delay"}
+      },
+      "action_pointer": "/action",
+      "branches": [
+        {"action": "shift_volume", "when": [
+          {"input": "own_rate", "operator": ">", "compare_to": "peer_rate"},
+          {"input": "own_delay", "operator": "<", "compare_to": "peer_delay"}
+        ]}
+      ],
+      "otherwise": "hold_steady"
+    },
+    "ranges": [
+      {"id": "own_rate", "kind": "input", "unit": "percentage_points", "lower_change": -1,
+       "upper_change": 1, "step": 0.1, "basis": "Late corrections", "source_ref": "Quality note", "constraints": []},
+      {"id": "peer_rate", "kind": "input", "unit": "percentage_points", "lower_change": -1,
+       "upper_change": 1, "step": 0.1, "basis": "Late corrections", "source_ref": "Quality note", "constraints": []}
+    ],
+    "combination_policy": "one_at_a_time_and_pairs",
+    "pairs": [["own_rate", "peer_rate"]]
+  },
+  "stage4_result": {
+    "closest": {"own_rate": 81.4, "peer_rate": 80.2, "own_delay": 6.5, "peer_delay": 9.0},
+    "action": "shift_volume"
+  },
+  "expected": {
+    "baseline_action": "shift_volume", "result": "no_flip_in_range",
+    "comparisons": [
+      {"condition": "own_rate > peer_rate", "input": "own_rate", "compare_to": "peer_rate", "met": true,
+       "unit": "percentage_points", "input_value": "81.4", "limit_value": "80.2", "gap": "1.2",
+       "action_at_limit": "hold_steady", "action_past_limit": "hold_steady", "post_hoc": false},
+      {"condition": "own_delay < peer_delay", "input": "own_delay", "compare_to": "peer_delay", "met": true,
+       "unit": "number", "input_value": "6.5", "limit_value": "9", "gap": "-2.5",
+       "action_at_limit": "hold_steady", "action_past_limit": "hold_steady", "post_hoc": false}
+    ],
+    "nearest_joint_flip": {"own_rate": "-0.6", "peer_rate": "0.6"}
+  }
+}

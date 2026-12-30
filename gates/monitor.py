@@ -109,7 +109,7 @@ def eligible(row):
         if not known(row[field]):
             problems.append("unknown " + field)
     if not fragility.numeric(row["threshold"]):
-        problems.append("non-numeric threshold")
+        problems.append("non-numeric threshold, review a comparison between inputs manually")
     return ", ".join(problems)
 
 
@@ -126,6 +126,19 @@ def metric(path, pointer):
 def trips(row, value):
     comparison = fragility.matches(fragility.number(value), row["operator"], row["threshold"])
     return comparison == (row["trip_condition"] == "comparison_true")
+
+
+def relative_figures(rule, pointer):
+    """Margins and ratios for a metric the locked rule compares with another input."""
+    figures = set()
+    for c in fragility.comparisons(rule).values() if "branches" in rule else ():
+        if pointer in (rule["inputs"][c[k]].get("pointer") for k in ("input", "compare_to")):
+            if "margin" in c:
+                figures.add(abs(fragility.number(c["margin"])))
+            if "ratio" in c:  # A ratio of 0.9 can also be stated as 10% below.
+                ratio = fragility.number(c["ratio"])
+                figures.update((ratio, abs(ratio-1), abs(ratio-1)*100))
+    return figures
 
 
 def settings(options, row, output, declaration):
@@ -164,7 +177,11 @@ def settings(options, row, output, declaration):
         value = metric(output, pointer)
     except log.ERRORS:
         errors.append("metric_pointer")
-    inputs = declaration.get("rule", {}).get("inputs", {})
+    rule = declaration.get("rule", {})
+    inputs = rule.get("inputs", {})
+    if abs(fragility.number(row["threshold"])) in relative_figures(rule, pointer):
+        errors.append("metric_pointer is compared with another input and the hold states that margin or ratio, "
+                      "so point to a saved gap or review the hold manually")
     if data.get("unit") != row["unit"] or any(s.get("pointer") == pointer and s["unit"] != row["unit"]
                                              for s in inputs.values()):
         errors.append("unit")

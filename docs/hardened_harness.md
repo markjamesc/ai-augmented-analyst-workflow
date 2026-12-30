@@ -104,9 +104,31 @@ The skip writes `STAGE2_CHECK: no_surprise_skip` and a schema confirmation to th
 
 After gate 5, show the Analyst `harness signoff-brief "$run"`. It covers gates, locks, the live input hash, retries, parity, trace warnings and critique notes before the decision. It summarizes recorded evidence and cannot prove independence. Capture `signed off` with the signoff command before sharing `harness exec-brief "$run" --stage 5`. Keep the full conclusion as the audit appendix. The gate checks Stage 1 Holds or Operational Holds bullets and `HOLD:` lines against the conclusion and submission, and requires a limits disclosure for substantive conclusions or explicit holds or causal design. Check the meaning of each restatement during critique.
 
+The Stage 5 brief leads with the reviewed recommendation. Put one or two plain sentences in the submission's optional `recommendation` field and name the locked action in them, for example `"recommendation": "Shift volume toward carriers X and Y (Option A)."`. The brief uses the field only when it names the locked action, names no other action and does not negate it. Otherwise it uses the chosen option's line from the Options section of the locked Stage 1 decision, such as `| Option A — Shift Volume Now | Act | Move share toward the most reliable carriers. |`. A descriptive `Operational Action:` line in the conclusion is shown as written. If none of these apply, the brief shows only the action label.
+
+Every limit in the conclusion's limits section is carried in full. Fragility findings are grouped so shared wording appears once. A finding is left out only when one sentence in a limits item about fragility already gives its input, its outcome and, for numeric changes, its size. Post hoc findings and withdrawals always appear. The full record stays in `stage5/fragility.json`.
+
 ## Stage 2 catalog and disclosure checks
 
 The Connector runs catalog. Share only `stage2/stage2_catalog.json` and the authorized brief or framing packet. The SQLite connection uses immutable read-only mode and query_only. It reads sqlite_master names, types, owning tables and CREATE text, table_xinfo, foreign keys, index lists and index_info, with byte hashes before and after. The shared catalog omits CREATE text and redacts column defaults. Virtual tables are unsupported. A profile named `stage2_profile.json` must have the same structure and content as the generated catalog. No other profile fields or statistics are allowed. The question may also be named `stage2_framing.md`.
+
+Some fields are filled in only for some rows, such as an arrival delay on completed flights. Declare those rows in the Stage 2 question so the post-lock feasibility check scores each field where it should be present. Put field names in backticks.
+
+```text
+- Across all rows: `Cancelled`, `Diverted`
+- Across rows where `Cancelled` = 0 and `Diverted` = 0: `ArrDelay`
+- Across rows where `Cancelled` = 0 and `Diverted` = 0 and `ArrDelay` >= 15: `CarrierDelay`, `WeatherDelay`
+- Across rows where `Cancelled` = 1: `CancellationCode`
+```
+
+A condition joins `field operator value` terms with `and`. Use `=`, `!=`, `<`, `<=`, `>` or `>=` with a number, or `=` and `!=` with a quoted code such as `'B'`. The harness reads it as data and never runs it as SQL. Functions, `or` and comparisons between fields are refused. Use separate lines for alternatives. Numbers other than zero and one must come from the brief or a Stage 1 PARAM. A field cannot select its own rows, and each condition field needs its own check over all rows or on another of these lines. Condition fields and checked fields must share a table. Blank or unreadable condition values select no row. Take codes from the data dictionary, never from observed data.
+
+Gate 2 checks these lines against the schema alone and reads no rows. After the lock, the same one-in-ten missingness limit applies within the declared rows. An empty set of rows returns `field_unpopulated`. Output still contains only the term and reason code. Existing `Across all rows:` and `Across eligible rows:` lines keep their meaning. The second form leaves its fields unscored, so prefer a condition.
+
+| Signal | Recovery |
+|---|---|
+| FEASIBILITY_CONDITION_INVALID | Correct the condition or the field list in a numbered Stage 2 question. |
+| FEASIBILITY_CONDITION_UNSOURCED | Cite the number in the brief or a Stage 1 PARAM, or remove it. |
 
 Run the restricted coverage and missingness checks only after the Stage 2 lock. Leave outcome distributions and samples until Stage 4. Gate 1 scans Stage 1 artifacts and logs, including side notes. Gate 2 adds Stage 2, where JSON profiles must match the catalog. Gate 3 adds Stage 3 prose, including reviews, and gate 4 repeats the scan before running either track. The scanner reads current Markdown and the latest plausible ranges declaration. Other JSON versions remain subject to their existing checks. Capture evidence, fixture packets and Stage 3 code are separate from prose. Every lock must have the exact harness schema and refer to a matching PASS. Approval text is scanned. Planted locks and extra fields fail.
 
@@ -177,7 +199,7 @@ Live mode runs the same declared command without appended fixture flags or fixtu
 
 ## Limits
 
-Read-only files, timestamps and local digests provide consistency checks. Anyone with full filesystem access can rewrite all evidence. Keep independent archives for stronger assurance. Locker identities, model labels, independence and review substance need human verification. The harness cannot prove that a runner generalizes, that a session stayed blind or that an exporter was independent. SQL scanning is lexical. Stage 4 runs each track separately under bubblewrap with read-only grants and traced descendants. Replay checks the original manifests in temporary storage. An observed open proves access only. It cannot prove that the result used those bytes. Model labels are self-declared. Run trusted scripts under appropriate OS isolation and restrict access to prompts, traces and transcripts.
+Read-only files, timestamps and local digests provide consistency checks. Anyone with full filesystem access can rewrite all evidence. Keep independent archives for stronger assurance. Locker identities, model labels, independence and review substance need human verification. The harness cannot prove that a runner generalizes, that a session stayed blind or that an exporter was independent. SQL scanning is lexical. Stage 4 runs each track separately under bubblewrap with read-only grants and traced descendants. R calls `/usr/bin/which`, which Debian links through `/etc/alternatives/which`. The harness exposes that one name read-only when its final file is already visible, and nothing else in `/etc/alternatives`. A system R that finds BLAS or LAPACK through other alternatives links will not start there. Put an R installation that carries its own libraries first on PATH. Replay checks the original manifests in temporary storage. An observed open proves access only. It cannot prove that the result used those bytes. Model labels are self-declared. Run trusted scripts under appropriate OS isolation and restrict access to prompts, traces and transcripts.
 
 ## Fragility and structured holds
 
@@ -199,6 +221,22 @@ Run `harness holds "$run"` and inspect the draft. Use a numbered successor for e
 
 Include the current files in the same critique, then record identity, gate, Analyst sign-off and Stakeholder lock. Gate 5 recomputes the report and checks the hold records independently of the prose restatement. The lock registers the approved records in `gates/holds/registered.json` with mode and evidence hashes. If status reports missing or outdated registration, run `harness register-holds "$run"`. This appends a replacement if needed. Earlier restrictions continue until replaced. Registration performs no monitoring or automatic expiry.
 
+### Comparisons between inputs
+
+When the locked rule compares two measured values, use `compare_to` in place of `threshold`. Both inputs need the same numeric unit. Add an optional `margin` in that unit or a positive `ratio`, but not both. A margin or ratio must come from the brief or a Stage 1 PARAM. A plain comparison states no number and needs no source. See the hand-worked [relative example](../gates/tests/data/v3/fragility/relative.json).
+
+```jsonl
+{"input": "own_rate", "operator": ">", "compare_to": "peer_rate"}
+{"input": "own_rate", "operator": ">=", "compare_to": "peer_rate", "margin": 2}
+{"input": "own_rate", "operator": ">", "compare_to": "peer_rate", "ratio": 1.1}
+```
+
+These mean above the peer rate, at least 2 percentage points above it, and above 1.1 times the peer rate. For a test over many groups, have both tracks save the deciding pair, such as the closest qualifying carrier's lowest weekly rate and its peers' highest. Point the inputs at those fields and explain the choice in the design. This shows how close a result is, which a yes-or-no category cannot.
+
+The report adds `comparisons` for these rules. Each row gives both values, the exact `gap` between the input and its limit, `action_at_limit` for a tie and `action_past_limit` just beyond it. Other inputs stay fixed. A null action means the limit is outside the unit's possible values. The gap is arithmetic on the saved Track A result. It says nothing about likelihood. If the rule changes after execution, its rows are post hoc and the earlier comparisons appear in `withdrawn_comparisons`. Disclose both in the conclusion.
+
+Declare ranges on either input or both to test sourced changes, and pair them to test joint changes. If no range has a defensible size, set `ranges` to an empty list. This is allowed only with a comparison. The report then shows the current gap, `overall` is `not_assessable` and no robustness claim is supported. The sensitivity sweep covers both sides of a comparison and tracks margins and ratios as thresholds for relock. The monitor tests one saved metric against a fixed number. It refuses a hold whose number is the margin or ratio of a comparison on that metric. Save the gap as its own result field to monitor it, or review that hold manually.
+
 ### Optional joint changes
 
 To add pairs, use these fields in the Stage 3 declaration. See the hand-worked [joint flip](../gates/tests/data/v3/fragility/pair_flip.json) and [no joint flip](../gates/tests/data/v3/fragility/pair_no_flip.json) examples.
@@ -218,7 +256,7 @@ For each move, divide its magnitude by the declared extent in that direction. Mi
 
 The top-level `overall` still describes single changes. Read `combined.overall` separately. A full grid can support `no_flip_in_range`. A coarse grid supports only `no_flip_at_tested_points` when no flip is found. If any pair lacks a full-grid no-flip result, qualify any supported robustness claim, for example “The decision is robust within the tested range when inputs move alone.” Keep the locked action in the submission.
 
-A pair survives relock if the original rule, both range records and the pair match, in either order. Disclose post hoc additions, changes and withdrawals in the conclusion. Only retained pairs contribute to the combined finding. Additional Stage 5 ranges remain single-input only. The Stage 3 sensitivity sweep stays single-input, but its hash binds the whole declaration. Rerun `harness sensitivity "$run"` after any pair edit to a declared design.
+A pair survives relock if the original rule, both range records and the pair match, in either order. Disclose post hoc additions, changes and withdrawals in the conclusion. A pair withdrawn after execution also limits robustness claims to inputs moving alone, because it may have shown a flip. Only retained pairs contribute to the combined finding. Additional Stage 5 ranges remain single-input only. The Stage 3 sensitivity sweep stays single-input, but its hash binds the whole declaration. Rerun `harness sensitivity "$run"` after any pair edit to a declared design.
 
 | Situation | Recovery |
 |---|---|

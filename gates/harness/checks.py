@@ -350,39 +350,56 @@ _SKIP_ERROR = ("no_surprise_skip is not allowed because "
                "a brief Stage 2 surprise round with the Stakeholder is required.")
 
 
-def _missingness_scope(decision, question, refs):
-    """Check all references except subset-only fields in a paired audit."""
-    def mentioned(text):
-        return {name for name, ref in refs.items() if ref.search(text)}
+ROWS_WHERE = re.compile(r"rows where\s+", re.I)
 
-    whole, subset = [], []
+
+def field_populations(question):
+    """List each declared denominator with the text naming its fields."""
+    found = []
     target = None
     for line in question.replace("**", "").expandtabs().splitlines():
         body = line.lstrip()
         indent = len(line) - len(body)
-        match = re.match(r"^(?:[-*+]\s+)?(?:Across ([^:]+ rows)|"
+        match = re.match(r"^(?:[-*+]\s+)?(?:Across (rows where [^:]+|[^:]+ rows)|"
                          r"[\w-]+ missingness rates \(denominator: ([^)]+)\)):\s*(.*)", body, re.I)
         if match:
-            # Unknown denominators cannot establish a conditional exemption.
-            denominator = (match[1] or match[2]).replace("`", "").strip()
-            conditional = re.fullmatch(
-                r"(?:all\s+)?(?:(?:eligible|non-cancell?ed(?: emergency)?) rows|"
-                r"conducted searches(?:\s+search_conducted\s*=\s*1)?)", denominator, re.I)
-            target = subset if conditional else whole
+            target = [match[3]]
             header_indent = indent
-            target.append(match[3])
+            found.append(((match[1] or match[2]).replace("`", "").strip(), target))
         elif target is not None:
             if not body or body.startswith("#") or indent <= header_indent:
                 target = None
             else:
                 target.append(body)
+    result = []
+    for denominator, lines in found:
+        text = "\n".join(lines)
+        # Marked names keep nearby prose such as "completed flights" from naming a field.
+        marked = re.findall("`([^`]+)`", text) if ROWS_WHERE.match(denominator) else []
+        result.append((denominator, "\n".join(marked) or text))
+    return result
+
+
+def _missingness_scope(decision, question, refs):
+    """Check all references except subset-only fields in a paired audit."""
+    def mentioned(text):
+        return {name for name, ref in refs.items() if ref.search(text)}
+
+    whole, subset, scored = [], [], []
+    for denominator, text in field_populations(question):
+        # Unknown denominators cannot establish a conditional exemption.
+        conditional = re.fullmatch(
+            r"(?:all\s+)?(?:(?:eligible|non-cancell?ed(?: emergency)?) rows|"
+            r"conducted searches(?:\s+search_conducted\s*=\s*1)?)", denominator, re.I)
+        (scored if ROWS_WHERE.match(denominator) else subset if conditional else whole).append(text)
 
     referenced = mentioned(decision + "\n" + question)
     population = mentioned("\n".join(whole))
     conditional = mentioned("\n".join(subset))
     if population and conditional:
         referenced -= conditional - population
-    return referenced
+    # Feasibility scores these fields within their own rows instead.
+    return referenced - (mentioned("\n".join(scored)) - population)
 
 
 def _check_skip_flags(schema):
@@ -581,6 +598,9 @@ def stage_checks(root, stage, gate_time, approval=None, *, aid=None, replay=Fals
         return stage1_advisor.uncited(view, log)
     elif stage <= 4:
         catalog.validate(catalog_root(root, stage), stage)
+        if stage == 2:
+            from gates import feasibility  # It imports this module.
+            feasibility.check_populations(root)
     if stage in (3, 4):
         date_rule(directory)
     if stage == 3:

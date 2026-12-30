@@ -1,11 +1,13 @@
 """Read-only views of the slim harness evidence. Never issue a gate or a lock."""
 import re
+from decimal import Context, Decimal
 from pathlib import Path
 from textwrap import shorten
 
 from gates import stage1_advisor as advisor
 from gates.common import sha256_file
-from gates.harness.checks import LIMIT, LIMITS_HEADING, latest_submission, locked_holds, stage2_skip
+from gates.fragility import normalized
+from gates.harness.checks import LIMIT, LIMITS_HEADING, hold_terms, latest_submission, locked_holds, stage2_skip
 from gates.harness.files import base, latest, read, require, versions
 
 
@@ -84,6 +86,75 @@ def action_text(data):
     return plain(label)
 
 
+def name_action(action):
+    return re.sub(r"\boption ([a-z])\b", lambda m: "Option " + m[1].upper(), plain(action))
+
+
+def option_letter(text):
+    match = re.search(r"\bOption ([A-Z])\b", text)
+    return match and match[1]
+
+
+def rule_actions(root):
+    """Actions in the declared rule, used to spot text about a different one."""
+    paths = versions(root / "stage3/plausible_ranges.json")
+    rule = read(paths[-1]).get("rule") if paths else None
+    return {rule["otherwise"], *(b["action"] for b in rule["branches"])} if rule else set()
+
+
+def reviewed_recommendation(data, decision, actions):
+    """The submission's recommendation, only when it names the locked action and no other."""
+    text = data.get("recommendation")
+    if not isinstance(text, str) or not text.strip():
+        return None
+    text = re.sub(r"^Recommendation\s*[:—-]\s*", "", plain(text), flags=re.I)
+    letter = option_letter(decision)
+    if letter:
+        names = set(re.findall(r"\bOption ([A-Z])\b", text)) == {letter}
+        named = "Option " + letter
+    else:
+        named = plain(decision)
+        words = f"_{normalized(text)}_"
+        names = f"_{normalized(named)}_" in words and not any(
+            f"_{a}_" in words for a in actions - {normalized(decision)})
+    if not names:
+        return None
+    for part in re.split(r"(?<=[.!?])\s+", text):
+        before = part.lower().partition(named.lower())
+        if before[1] and re.search(r"\b(?:not|never|no|against|avoid|reject|instead of|rather than)\b|n['’]t\b", before[0]):
+            return None
+    return text[0].upper() + text[1:]
+
+
+def locked_option(body, decision):
+    """The chosen option's locked name and description, when a single line gives them."""
+    letter = option_letter(decision)
+    found = {True: [], False: []}
+    options = False
+    for raw in body.splitlines():
+        line = raw.strip()
+        if line.startswith("#"):
+            options = bool(re.search(r"\b(?:options?|choices|alternatives)\b", line, re.I))
+            continue
+        if line.startswith("|"):
+            cells = [plain(c) for c in line.strip("|").split("|")]
+            name, detail = cells[0], max(cells[1:], key=len, default="")
+        else:
+            name, _, detail = plain(re.sub(r"^(?:[-*+]|\d+[.)])\s+", "", line)).partition(":")
+        name, detail = name.strip(), detail.strip() if re.search("[A-Za-z]{3}", detail) else ""
+        title = re.match(r"Option ([A-Z])\s*[—–:.(-]\s*\S", name)
+        if letter:
+            chosen = title and title[1] == letter or options and detail and name == "Option " + letter
+        else:
+            chosen = options and detail and normalized(name) == normalized(decision)
+        if chosen:
+            text = " ".join(filter(None, [sentence(name) if detail else name, detail]))
+            if text not in found[options]:
+                found[options].append(text)
+    matches = found[True] or found[False]
+    return matches[0] if len(matches) == 1 else None
+
+
 def key_numbers(data):
     results = data.get("verified_results") or data.get("key_numbers") or data.get("results") or data
     if isinstance(results, list):
@@ -111,7 +182,7 @@ def key_numbers(data):
     return numbers[:3]
 
 
-def pair_limit(row):
+def pair_limit(row, baseline=None):
     pair = row["pair"]
     names = " and ".join(map(plain, pair))
     label = "Post hoc. " if row["post_hoc"] else ""
@@ -123,44 +194,128 @@ def pair_limit(row):
     changes = row["nearest_flip"]["changes"]
     moves = " and ".join(f"{plain(k)} by {changes[k]} {plain(row['units'][k])}" for k in pair)
     action = row["alternative_action"]
-    notes = []
+    notes = []  # Name what each change does alone when it leaves the locked action.
     for key in pair:
         alone = row["each_alone"][key]
         if alone is None:
             notes.append(f"The change to {plain(key)} is infeasible alone.")
         elif alone == action:
             notes.append(f"The change to {plain(key)} does so alone.")
-    return (f"{label}Moving {moves} together would select {plain(action)}. "
+        elif baseline and alone != baseline:
+            notes.append(f"The change to {plain(key)} alone would select {name_action(alone)} instead.")
+    return (f"{label}Moving {moves} together would select {name_action(action)}. "
             + (" ".join(notes) or "Neither change does so alone.")
             + " Smallest tested joint change. This is an evidence limit.")
 
 
-def finish_limits(directory):
+def figure(value):
+    """Shorten an exact figure for reading, never a whole number's digits."""
+    x = Decimal(value)
+    return f"{Context(prec=max(4, x.adjusted() + 1)).create_decimal(x).normalize():,f}"
+
+
+def gap_limit(row, baseline):
+    size = Decimal(row["gap"])
+    label = "Post hoc. " if row["post_hoc"] else ""
+    unit = " percentage points" if row["unit"] == "percentage_points" else ""
+    other = plain(re.split(r" (?:[<>]=?|[=!]=) ", row["condition"], maxsplit=1)[1]).replace(" * ", " times ")
+    place = (f"equals {other}" if not size else
+             f"is {figure(abs(size))}{unit} {'above' if size > 0 else 'below'} {other}")
+    text = f"{label}{plain(row['input']).capitalize()} ({figure(row['input_value'])}) {place} ({figure(row['limit_value'])})."
+    past, tie = row["action_past_limit"], row["action_at_limit"]
+    if past not in (None, baseline):
+        return f"{text} Crossing that limit would select {name_action(past)}."
+    if size and tie not in (None, baseline):
+        return f"{text} A tie would select {name_action(tie)}."
+    return text + ("" if past is None else " Crossing that limit would not change the action.")
+
+
+def single_limits(rows):
+    """One line per kind of finding, so shared wording appears once."""
+    flips, steady, unknown = [], [], {}
+    for row in rows:
+        name, flip = plain(row["variable_id"]), row["nearest_flip"]
+        if flip:
+            action = name_action(row["alternative_action"])
+            flips.append(f"If {name} were {plain(str(flip['value']))} instead of {plain(str(row['baseline_value']))}, "
+                         f"the rule would select {action}."
+                         if flip["change"] is None else
+                         f"Smallest tested change of {flip['change']} {plain(row['unit'])} for {name} "
+                         f"(to {flip['value']}) would select {action}.")
+        elif row["result"] == "no_flip_in_range":
+            steady.append(name)
+        else:
+            unknown.setdefault(plain(row["reason"]), []).append(name)
+    if flips:
+        yield " ".join(flips) + (" This is an evidence limit." if len(flips) == 1 else " These are evidence limits.")
+    if steady:
+        yield f"No action change for {', '.join(steady)} within the tested range."
+    for reason, names in unknown.items():
+        yield f"Could not assess {', '.join(names)} due to {reason}."
+
+
+def unstated(record, stated, ranges):
+    """Drop a finding only when one reviewed fragility sentence gives its input, outcome and size."""
+    baseline = record["baseline_action"]
+    lines = [part for item in stated if re.search(r"\b(?:fragil|flip|sensitiv)", item, re.I)
+             for part in re.split(r"(?<=[.!?])\s+", item) if re.search(r"\b(?:would|flips?|switch(?:es)?)\b", part, re.I)]
+    basis = {r["id"]: r["basis"] for r in ranges}
+    keys = {r["variable_id"] for r in record["results"]} | {k for r in record.get("comparisons", ())
+                                                            for k in (r["input"], r["compare_to"])}
+    terms = {k: hold_terms(plain(k) + " " + basis.get(k, "")) - {"whether", "some"} for k in keys}
+
+    def given(inputs, action, *sizes):  # Each size lists its acceptable spellings.
+        own = [terms[k].difference(*(terms[o] for o in keys if o != k)) for k in inputs]
+        return any(re.search(r"\b" + re.escape(name_action(action)) + r"\b", line, re.I)
+                   and all(words & hold_terms(line) for words in own)
+                   and all(any(re.search(rf"(?<![\d.]){re.escape(s)}(?!\.?\d)", line) for s in size) for size in sizes)
+                   for line in lines)
+
+    def sizes(change, value):
+        return [change.lstrip("-"), value]
+
+    def single(row):
+        flip = row["nearest_flip"]
+        if row["post_hoc"] or row["result"] == "not_assessable" or not baseline:
+            return False
+        size = [sizes(flip["change"], flip["value"])] if flip and flip["change"] is not None else []
+        return given([row["variable_id"]], row["alternative_action"] if flip else baseline, *size)
+
+    def comparison(row):
+        return not row["post_hoc"] and row["action_past_limit"] is not None and given(
+            [row["input"], row["compare_to"]], row["action_past_limit"], [figure(abs(Decimal(row["gap"])))])
+
+    def joint(row):
+        flip = row["nearest_flip"]
+        return flip and not row["post_hoc"] and given(
+            row["pair"], row["alternative_action"], *(sizes(flip["changes"][k], flip["values"][k]) for k in row["pair"]))
+    return [[r for r in rows if not said(r)] for rows, said in (
+        (record["results"], single), (record.get("comparisons", ()), comparison),
+        ((record.get("combined") or {}).get("results", ()), joint))]
+
+
+def finish_limits(directory, stated=()):
     from gates.holds import UNRESOLVED
     if versions(directory / "fragility.json"):
         record = read(latest(directory, "fragility.json"))
+        baseline = record["baseline_action"]
         if record["withdrawn"]:
             yield "Post hoc revision. A previously declared range was withdrawn or changed."
+        if record.get("withdrawn_comparisons"):
+            yield "Post hoc revision. The rule comparing two inputs was withdrawn or changed."
         if not record["results"]:
-            yield "Fragility could not be assessed. " + " ".join(record.get("limitations", []))
-        for row in record["results"]:
-            label = "Post hoc. " if row["post_hoc"] else ""
-            name = plain(row["variable_id"])
-            flip = row["nearest_flip"]
-            if flip:
-                change = ("An allowed alternative" if flip["change"] is None else
-                          f"Smallest tested change of {flip['change']} {plain(row['unit'])}")
-                yield (f"{label}{change} for {name} (to {flip['value']}) would select "
-                       f"{plain(row['alternative_action'])}. This is an evidence limit.")
-            elif row["result"] == "no_flip_in_range":
-                yield f"{label}No action change for {name} within the tested range."
-            else:
-                yield f"{label}Could not assess {name} due to {plain(row['reason'])}."
+            yield ("No changes were tested. Only the current gap is shown." if record.get("comparisons") else
+                   "Fragility could not be assessed. " + " ".join(record.get("limitations") or [sentence(record["reason"]).capitalize()]))
+        declared = versions(directory.parent / "stage3/plausible_ranges.json")
+        rows, comparisons, pairs = unstated(record, stated, read(declared[-1]).get("ranges", []) if declared else [])
+        yield from (gap_limit(row, baseline) for row in comparisons)
+        yield from single_limits([r for r in rows if not r["post_hoc"]])
+        yield from ("Post hoc. " + line for line in single_limits([r for r in rows if r["post_hoc"]]))
         combined = record.get("combined")
         if combined:
             for pair in combined["withdrawn"]:
                 yield "Post hoc revision. The pair " + " and ".join(map(plain, pair)) + " was withdrawn or changed."
-            yield from map(pair_limit, combined["results"])
+            yield from (pair_limit(row, baseline) for row in pairs)
     if versions(directory / "holds.json"):
         for row in read(latest(directory, "holds.json"))["holds"]:
             unresolved = [plain(k) for k in (*UNRESOLVED, "metric", "unit", "date") if row[k] == "unknown"]
@@ -183,6 +338,10 @@ def format_stage5_executive_brief(run_dir):
     option = re.search(r"\bOption [A-Z]\b", decision)
     if option and option[0] not in action:
         action = option[0] + " — " + action
+    if normalized(action) == normalized(decision) or re.fullmatch(r"Option [A-Z]\.?", action):
+        # A bare label says too little. Use reviewed text about the same action.
+        action = (reviewed_recommendation(data, decision, rule_actions(root))
+                  or locked_option(first, decision) or action)
     raw_lines = conclusion.read_text().splitlines()
     section_limits = []
     in_limits = False
@@ -203,12 +362,13 @@ def format_stage5_executive_brief(run_dir):
                        and not re.fullmatch(r"(?:Limits|Limitations|Caveats|Unproven):?", line, re.I)]
         limits = next((line for line in disclosures if re.match(r"(?:Unproven|Limits|Caveats|Limitations)\b", line, re.I)
                        and len(line.split()) > 1), next(iter(disclosures), "No explicit limits identified in the conclusion."))
+        section_limits = [limits]
     holds = list(locked_holds(first)) or data.get("holds", [])
     numbers = key_numbers(data)
     return "\n".join(["What we recommend", sentence(action), "", "Key numbers driving it",
                       *("- " + item for item in numbers or ["No verified numbers recorded."]),
                       "", "What isn't proven & what stays untouched", limits,
-                      *("- " + plain(h) for h in holds), *finish_limits(directory), "", advisor.QUESTION,
+                      *("- " + plain(h) for h in holds), *finish_limits(directory, section_limits), "", advisor.QUESTION,
                       f"Audit appendix: {conclusion.relative_to(root)}"])
 
 

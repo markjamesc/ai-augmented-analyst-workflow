@@ -77,8 +77,9 @@ def disclosure(data):
     yield from f.strings(data.get("expected_order", {}))
 
 
-def grid(rule, r, x, limits):
+def grid(rule, r, values, limits):
     key = r["id"]
+    x = values[key]
     if r["kind"] == "category":
         choices = [x] + [v for v in r["alternatives"] if not f.matches(x, "==", v, True)]
         if len(choices) > 401:
@@ -91,11 +92,9 @@ def grid(rule, r, x, limits):
         return [x+i*step for i in range(lo, hi+1)], step
     limits.append(key + " coarsened grid with boundary points")
     indices = {lo, hi, 0}
-    for branch in rule["branches"]:
-        for c in branch["when"]:
-            if c["input"] == key:
-                n = (f.number(c["threshold"])-x) // step
-                indices.update(i for i in (n-1, n, n+1) if lo <= i <= hi)
+    for point in f.flip_points(rule, key, values):
+        n = (point-x) // step
+        indices.update(i for i in (n-1, n, n+1) if lo <= i <= hi)
     if len(indices) > 401:
         limits.append(key + " threshold neighborhoods exceed cap")
         indices = {lo, hi, 0, *sorted(indices - {lo, hi, 0})[:398]}
@@ -126,13 +125,15 @@ def sweep(d, fixtures, coverage):
         else:
             limits.append(f"{fid} skipped fixture cap")
     report["fixture_ids"] = [fid for fid, _ in eligible]
+    if not d["ranges"]:
+        limits.append("No ranges declared, so only current gaps are reported at Stage 5")
     for r in d["ranges"]:
         key = r["id"]
         order = orders.get(key)
         if not order:
             limits.append(key + " no order declared")
         for fid, values in eligible:
-            points, step = grid(rule, r, values[key], limits)
+            points, step = grid(rule, r, values, limits)
             previous = None
             count = 0
             for value in points:
@@ -177,8 +178,12 @@ def check_record(root):
 
 def thresholds(rule):
     units = rule["inputs"]
-    return {(units[c["input"]]["unit"], f.number(c["threshold"]), c["operator"])
-            for b in rule["branches"] for c in b["when"] if f.numeric(c["threshold"])} | {
+    relative = set()
+    for c in f.comparisons(rule).values():
+        kind = "ratio" if "ratio" in c else "margin"
+        relative.add((f"{units[c['input']]['unit']} comparison {kind}", f.number(c.get(kind, 0)), c["operator"]))
+    return relative | {(units[c["input"]]["unit"], f.number(c["threshold"]), c["operator"])
+            for b in rule["branches"] for c in b["when"] if f.numeric(c.get("threshold"))} | {
                 (s["unit"], f.number(s["locked_value"]), "locked") for s in units.values()
                 if f.numeric(s.get("locked_value"))}
 

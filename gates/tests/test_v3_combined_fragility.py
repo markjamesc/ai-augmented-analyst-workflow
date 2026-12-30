@@ -258,6 +258,23 @@ class Search(unittest.TestCase):
         f.check_claims(claim + " when inputs move alone.", "no_flip_in_range", block)
         f.check_claims(claim, "no_flip_in_range", combined(self.d, dict(self.data, volume=120)))
 
+    def test_withdrawn_pair_limits_claims(self):
+        # The declared pair flips. Dropping it after execution must not allow a broader claim.
+        singles = dict(self.d, combination_policy="one_at_a_time")
+        del singles["pairs"]
+        report = f.calculate(singles, self.data, original=self.d)
+        self.assertEqual((report["overall"], report["combined"]["results"]), ("no_flip_in_range", []))
+        claim = "The decision is robust within the tested range"
+        with TemporaryDirectory() as tmp, patch.object(f, "report", return_value=report), patch.object(f, "check_trace"):
+            directory = Path(tmp) / "stage5"
+            directory.mkdir()
+            (directory / "fragility.json").write_text(json.dumps(report))
+            with self.assertRaisesRegex(ValueError, "FRAG_UNSUPPORTED_CLAIM.*alone"):
+                f.check_finish(Path(tmp), "Post hoc. " + claim + ".", {"decision": "expand"})
+            f.check_finish(Path(tmp), "Post hoc. " + claim + " when inputs move alone.", {"decision": "expand"})
+        # A pair dropped before execution was never part of the locked design.
+        self.assertNotIn("combined", f.calculate(singles, self.data, original=singles))
+
     def test_notes_and_single_flip(self):
         with patch.object(f, "declaration", return_value=self.d):
             self.d["ranges"][1]["upper_change"] = 100

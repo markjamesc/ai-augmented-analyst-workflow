@@ -14,6 +14,8 @@ SYSCALLS = ("?open,openat,?openat2,?creat,execve,?execveat,clone,?clone3,?fork,?
             "?open_by_handle_at,?io_uring_setup,ptrace")
 BASE = ("/usr/bin", "/usr/lib", "/usr/lib64", "/usr/share/zoneinfo", "/usr/share/locale",
         "/bin", "/lib", "/lib64", "/etc/ld.so.cache", "/etc/localtime", "/etc/R")
+# R calls this path directly. Debian links it through /etc/alternatives.
+LINKED = ("/usr/bin/which",)
 
 
 def environment(prefix=None):
@@ -42,6 +44,22 @@ def probe(cmd, **kwargs):
         return out.decode().strip()
 
 
+def link_names(names, exposed):
+    """Find the one hidden name each link needs. Its file must already be exposed."""
+    def visible(path):
+        return any(path.is_relative_to(p) for p in exposed)
+
+    for name in names:
+        path = Path(name)
+        if not path.is_file() or not visible(path.resolve()):
+            continue
+        while path.is_symlink():
+            path = Path(os.path.normpath(path.parent / os.readlink(path)))
+            if not visible(path):
+                yield path  # The read-only bind follows any remaining links.
+                break
+
+
 def roots(root, extra=()):
     paths = []
     for name in (*BASE, *extra):
@@ -52,7 +70,7 @@ def roots(root, extra=()):
             raise ToolError(f"unsafe runtime mount {path}")
         if path.exists() and not any(path.is_relative_to(p) for p in paths):
             paths.append(path)
-    return list(map(str, paths))
+    return list(map(str, paths + list(link_names(LINKED, paths))))
 
 
 def runtime(root, name, tools):
