@@ -58,7 +58,7 @@ def invoke(root, bundle, manifest, mode, sources, packet, result, timeout, env):
         fd = None
         if live:
             snap = manifest["snapshot"]
-            approved = root / snap["path"]
+            approved = root / snap.get("origin", snap["path"])
             if sha256_file(approved) != snap["expected_sha256"]:
                 raise ValueError("PROV_SNAPSHOT_MISMATCH: changed approved input")
             mounted = snapshot_source(approved, track)
@@ -140,13 +140,15 @@ def invoke(root, bundle, manifest, mode, sources, packet, result, timeout, env):
         return value, error
 
 
-def runtime_identity(root, command, tools):
+def runtime_identity(root, command, tools, *, model=False):
     if command[0].startswith("stage4/"):
         digest = sha256_file(root / command[0])
         interpreter = dict(path="/work/" + command[0], sha256=digest)
         mounts, env, version = isolation.roots(root), isolation.environment(), digest
     else:
         interpreter, mounts, env, version = isolation.runtime(root, command[0], tools)
+    if model:
+        env.update(OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1", MKL_NUM_THREADS="1")
     runtime = dict(mounts=mounts, environment=env, version=version, dependencies=[])
     policy = sha256_bytes(json.dumps([runtime, sha256_file(isolation.__file__)], sort_keys=True).encode())
     return dict(interpreter=interpreter, runtime=runtime, isolation_policy_sha256=policy), env

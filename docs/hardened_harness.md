@@ -46,7 +46,7 @@ Init requires an empty or new directory and a passing `python3 -m gates.version_
 
 **Real runs are the default.** Use the Stakeholder's exact unconditional words for each approval. The Analyst reply file contains `signed off`. The sign-off binds the current Stage 5 PASS. A new PASS needs a new sign-off.
 
-For the final Stage 1 and Stage 2 prompts in [Analysis requests](orchestration_templates.md#confirmations-in-analysis-requests), send the summary and explanations in earlier messages. Check the agreed decision or question against the current artifact yourself. The harness checks the exchange and locks the file on disk without comparing the two texts. The prompt may span multiple sentences or lines. Start the immediate reply on a new line and pass the whole exchange as one `--approval` argument. In real and simulation modes, either prompt accepts “Yes”, “Yes, I confirm it.”, “I confirm”, “Confirmed”, “Yes, confirmed”, “That's right”, “Yes. I confirm.”, “Yep”, “Correct” or “Approved”. A question, condition, negation or ambiguous reply requires a fresh confirmation.
+For the final Stage 1 and Stage 2 prompts in [Analysis requests](orchestration_templates.md#confirmations-in-analysis-requests), send the summary and explanations in earlier messages. Check the agreed decision or question against the current artifact yourself. The harness checks the exchange and locks the file on disk without comparing the two texts. The prompt may span multiple sentences or lines. Start the immediate reply on a new line and pass the whole exchange as one `--approval` argument. In real and simulation modes, either prompt accepts “Yes”, “Yes, I confirm it.”, “I confirm”, “Confirmed”, “Yes, confirmed”, “That's right”, “Yes. I confirm.”, “Yes. I confirm it.”, “Yep, confirmed”, “Yep”, “Correct” or “Approved”. A question, condition, negation or ambiguous reply requires a fresh confirmation.
 
 Save each exact exchange in a plain text file outside the run. For example, put these lines in `stage1.txt` and the corresponding Stage 2 exchange in `stage2.txt`.
 
@@ -169,6 +169,8 @@ harness identity "$run" --stage "$stage" --builder-tool "$tool" --builder-model 
 ```
 
 Supply a run-relative metadata path with `--builder-capture` when available. Stages 1 and 2 record the builder alone. Stages 3 and 5 use the captured reviewer. Track A is the Stage 4 builder and the independent Track B session supplies its review. Begin the Track B response with `VERDICT: PASS` or `VERDICT: FAIL`. Preserve the first response, including failures. Use different models even across tools. Store repaired work under new names and repeat affected reviews. See [re-entry rules](reentry.md) for feasibility failures and downstream invalidation.
+
+Before the Stage 3 design review, have the Gate Runner seal the reviewer's [blind mode choice](orchestration_templates.md#blind-mode-check). Include that answer in the comparison packet. Record Stage 3 identity after the full review.
 
 Parent prompt contracts and exact commands: [orchestration templates](orchestration_templates.md).
 
@@ -374,7 +376,7 @@ python3 -m gates.commitments append --run "$run" --file rows.json
 python3 -m gates.commitments append --source decision.md --date 2026-12-22 --file rows.json
 ```
 
-Use a separate `--ledger PATH` for simulations. For a written owner decision or project, cite the source with its date and supply a case_id if needed. Use exact quotes for text commitments and policies. Numeric run values must appear in the locked recap. For a correction give a new ID and `supersedes` naming the active item in the same domain and kind. To close a non-hold early, name its ID in the written decision and submit `{"event":"expired","commitment_id":"limit-a"}` or use `superseded`. Status follows the event sequence. Expiry applies after the stated day. Holds remain active past review dates. Only a superseding registration can retire a verified hold. Original V2 restrictions remain active and unverified.
+Use a separate `--ledger PATH` for simulations. For a written owner decision or project, cite the source with its date and supply a case_id if needed. Use exact quotes for text commitments and policies. Numeric run values must appear in the locked recap. For a correction give a new ID and `supersedes` naming the active item in the same domain and kind. To close a non-hold early, name its ID in the written decision and submit `{"event":"expired","commitment_id":"limit-a"}` or use `superseded`. Status follows the event sequence. Expiry applies after the stated day. Holds remain active past review dates. If a relock changes the source of an already recorded hold, omit its duplicate row from the append. The original stays active. Only a superseding registration can retire a verified hold. Use a new hold ID when restoring a retired hold. Original V2 restrictions remain active and unverified.
 
 | Situation | Recovery |
 | --- | --- |
@@ -388,4 +390,4 @@ Use a separate `--ledger PATH` for simulations. For a written owner decision or 
 
 See [monitoring](monitoring.md) for one registered hold, the local review outbox and the independent missed-run check.
 
-Project-layout model verification is outside the slim harness, which remains descriptive only.
+See [optional harness modes](harness_modes.md) for model verification, experiment intake, root cause, tradeoffs and supported combinations.

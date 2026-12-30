@@ -278,6 +278,15 @@ class Workflow(SyntheticRun, unittest.TestCase):
                 expected = declaration if name in ("runners.json", "track_a.sql") else {}
                 self.assertEqual(f.pre_execution_declaration(self.root, [[current]]), expected)
 
+    def test_stage5_receipt_before_any_stage4_attempt(self):
+        current = self.put("stage4/track_a_result.json", {"rate": 80})
+        path = "stage3/plausible_ranges.json"
+        self.put(path, fixture()["declaration"])
+        self.put("stage3/lock.json", dict(locked_at_epoch_ns=20, artifacts=[dict(path=path)]))
+        self.put("gates/stage5_gate.json", dict(gate_started_epoch_ns=30,
+                 inputs=[dict(path="stage4/track_a_result.json", mtime_ns=10)]))
+        self.assertEqual(f.pre_execution_declaration(self.root, [[current]]), {})
+
     def test_aborted_execution_before_relock(self):
         live = json.dumps(fixture()["stage4_result"])
         self.tracks(PYTHON.replace('{"answer":1}', live, 1), R.replace('{"answer":1}', live, 1))

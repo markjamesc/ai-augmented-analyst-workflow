@@ -678,11 +678,12 @@ def d_uncertainty(g, md):
           "(group for grouped splits), level .80-.99, 200-10000 replicates, integer seed and lift use")
 
 
-def d_identification(g, md, design):
+def d_identification(g, md, design, allowed=None):
     from gates.stage_gates import _valid_causal_design
     ident = _dict(md.get("identification"))
-    locked = PP.document(g.root, LOCKED_REL)
-    allowed = _dict(_dict(locked.get("methodology")).get("analytical_target")).get("allowed_claim_types")
+    if allowed is None:
+        locked = PP.document(g.root, LOCKED_REL)
+        allowed = _dict(_dict(locked.get("methodology")).get("analytical_target")).get("allowed_claim_types")
     claim = ident.get("claim_type")
     assumptions = ident.get("assumptions")
     ok = (claim in ("descriptive", "associational", "predictive", "causal")
@@ -741,7 +742,7 @@ def d_model_only(g, mode, md, design):
     g.add(D_MODEL_ONLY, not errors, f"{DESIGN_REL}: " + _join(errors, "model-only comparisons bounded"))
 
 
-def design_checks(g, ml_mode, design):
+def design_checks(g, ml_mode, design, allowed=None):
     """G3 checks. `design` is the parsed artifacts/stage3_grok_design.json object (or None if it did not load)."""
     mode = normalise_mode(ml_mode)
     if mode is INVALID:
@@ -759,7 +760,7 @@ def design_checks(g, ml_mode, design):
                            (D_CONFINED, d_confined, (md,)), (D_BASELINE, d_baseline, (md,)),
                            (D_METRICS, d_metrics, (md,)), (D_REPRO, d_repro, (md,)), (D_MODE_A, d_mode_a, (mode, md)),
                            (D_MODE_B, d_mode_b, (mode, md, design)), (D_UNCERTAINTY, d_uncertainty, (md,)),
-                           (D_IDENTIFICATION, d_identification, (md, design)),
+                           (D_IDENTIFICATION, d_identification, (md, design, allowed)),
                            (D_MODEL_ONLY, d_model_only, (mode, md, design))):
         _guard(g, name, fn, *args)
     for row in g.checks[start:]:
@@ -806,7 +807,7 @@ class _Run:
     """Everything one builder's Stage 4 checks read, loaded once. Each item is a value or None plus an error text.
     RV-14: each referenced file is read once; the hash recorded and compared is the hash of exactly the bytes parsed."""
 
-    def __init__(self, g, mode, design, builder):
+    def __init__(self, g, mode, design, builder, evidence=None, replay=None):
         self.g, self.root, self.mode, self.builder = g, g.root, mode, builder
         self.dir = f"{ML_DIR}/{builder}"
         self.receipt_rel = f"{self.dir}/{RECEIPT_NAME}"
@@ -819,6 +820,23 @@ class _Run:
         self.md = raw if isinstance(raw, dict) else None
         if self.md is None:
             self.err["md"] = "ml_design missing or not an object in the design"
+        if evidence is not None:
+            self.receipt = evidence
+            self.metrics, self.rerun = evidence["metrics"], replay["metrics"]
+            self.uncertainty = evidence["uncertainty"]
+            for attr, key, columns in (
+                    ("manifest", "split_manifest", MANIFEST_COLS), ("usage", "usage_log", USAGE_COLS),
+                    ("frame", "modeling_frame", ("row_id",)), ("predictions", "predictions", PRED_COLS),
+                    ("draws", "uncertainty_draws", ("replicate", "improvement")),
+                    ("rerun_pred", "predictions", PRED_COLS)):
+                source = replay if attr == "rerun_pred" else evidence
+                rows, header, err = parse_csv(source[key].encode())
+                if err or not set(columns) <= set(header):
+                    raise ValueError(f"{key}: {err or 'missing columns'}")
+                setattr(self, attr, rows)
+                if attr == "frame":
+                    self.frame_header = header
+            return
         self.receipt = self._load_receipt()
         self.lock, lerr, _ = _snap_json(g, LOCK_REL)           # MF-7: one read per gate run, shared by both builders
         if lerr:
@@ -1576,7 +1594,6 @@ def r_repro(g, c):
                 probs.append(f"rerun baseline {primary} is not what the rerun .pred_baseline gives ({bprob or round(bgot, 6)})")
             # v01f (MF-5): the rerun baseline column is checked against the official train-derived constant, as the main one
             rcells = [second[i][".pred_baseline"] for i in test_ids]
-            train_y = [by_id[i][target] for i in by_id if c.partitions().get(i) == "train"]
             part = c.partitions()
             train_y = [by_id[i][target] for i in by_id if part.get(i) == "train"]
             cands = _baseline_candidates(bkind, train_y)
@@ -1662,9 +1679,9 @@ def _delivery_problems(g, c):
     fallback = _dict(c.receipt).get("fallback_applied")
     model = _dict(_dict(c.md).get("model_only"))
     specs = _dict(_dict(c.design_in).get("reconciliation")).get("outputs") or []
-    problems, counts = [], {}
+    problems, counts, totals = [], {}, {}
     for name in model.get("outputs") or []:
-        counts[name] = 0
+        totals[name] = counts[name] = 0
         spec = next((s for s in specs if _dict(s).get("name") == name), {})
         tolerance = _dict(spec.get("tolerance"))
         ref = _dict(delivered.get(name))
@@ -1676,6 +1693,7 @@ def _delivery_problems(g, c):
         if err:
             problems.append(f"{name}: {err}")
             continue
+        totals[name] = len(rows)
         for row in rows:
             if "fallback_applied" in header and row["fallback_applied"].lower() != str(fallback).lower():
                 problems.append(f"{name}: fallback_applied contradicts receipt")
@@ -1689,8 +1707,8 @@ def _delivery_problems(g, c):
                 break
         expected = "row_id" in (spec.get("keys") or header) and ".pred" in (model.get("score_fields") or [])
         if expected and not counts[name]:
-            problems.append(f"{name}: expected .pred for shared row_id values")
-    return problems, f"{sum(counts.values())} rows compared" + "".join(f", {k}={v}" for k, v in counts.items())
+            problems.append(f"{name}: expected .pred for shared row_id values. Use a different key for a disjoint scoring population")
+    return problems, f"{sum(counts.values())} rows compared" + "".join(f", {k}={v} of {totals[k]}" for k, v in counts.items())
 
 
 def r_guard(g, c):
@@ -1775,12 +1793,12 @@ def _auc(y, s):
     """Rank-based AUC (ties count one half). None when y is not 0/1 with both classes present."""
     if any(v not in (0.0, 1.0) for v in y):
         return None
-    pos = [x for v, x in zip(y, s) if v == 1.0]
-    neg = [x for v, x in zip(y, s) if v == 0.0]
-    if not pos or not neg:
+    positives = sum(v == 1 for v in y)
+    negatives = len(y) - positives
+    if not positives or not negatives:
         return None
-    wins = sum(1.0 if a > b else 0.5 if a == b else 0.0 for a in pos for b in neg)
-    return wins / (len(pos) * len(neg))
+    rank_sum = sum(rank for v, rank in zip(y, _ranks(s)) if v == 1)
+    return (rank_sum - positives * (positives + 1) / 2) / (positives * negatives)
 
 
 def _metric(name, y_cells, p_cells):
@@ -1970,7 +1988,7 @@ def _close(v, w):
     return a is None and b is None and (v or "").strip() == (w or "").strip()   # the CSV reader has already stripped cells
 
 
-def r_shared(g, runs):
+def r_shared(g, runs, *, check_fallback=True):
     """Mode A: both builders used the same locked split, exact ordered feature list, seed, design and input values, and
     share no evidence file (MF-1, SF-3)."""
     probs = []
@@ -1981,7 +1999,7 @@ def r_shared(g, runs):
     if probs:
         return g.add(R_SHARED, False, "; ".join(probs))
     (_, ca), (_, cb) = runs.items()
-    if ca.receipt.get("fallback_applied") is not cb.receipt.get("fallback_applied"):
+    if check_fallback and ca.receipt.get("fallback_applied") is not cb.receipt.get("fallback_applied"):
         probs.append("the builders disagree on fallback_applied")
     if ca.partitions() != cb.partitions():
         probs.append("the builders' split manifests assign rows to different partitions")

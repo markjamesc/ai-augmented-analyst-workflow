@@ -1,6 +1,8 @@
 # Parent orchestration: review and tool-run templates
 
-For V3, complete the [identity command](hardened_harness.md#independent-review-and-tool-capture) after each capture and before the gate. Keep the first response blind. After the Stage 2 lock, run `harness feasibility "$run"` and route only term and failure type to a [new round](reentry.md).
+See the [slim harness mode contract](harness_modes.md) for mode records, independent builds, outcome intake and worked examples.
+
+For V3, complete the [identity command](hardened_harness.md#independent-review-and-tool-capture) after the full review or Track B capture and before the gate. Keep the first response blind. After the Stage 2 lock, run `harness feasibility "$run"` and route only term and failure type to a [new round](reentry.md).
 
 Use these templates on every V3 run for the blind Stage 3 design review, the blind Stage 5 critique and the blind Stage 4 Track B Codex run. They encode the mechanical contract the harness enforces and the operational fixes learned on the BTS airline V2 showcase. The Gate Runner runs every harness command; the Parent drafts the prompt files and checks the captured output. The evidence rules in [hardened_harness.md](hardened_harness.md#independent-review-and-tool-capture) still govern.
 
@@ -33,6 +35,46 @@ After Stage 5 passes, post the Analyst sign-off request in Analysis requests. Ac
 ## Template 1: Stage 3 blind Claude design review
 
 Harness command: `gates.harness review --stage 3`.
+
+### Blind mode check
+
+In V3, start this review with two separate packets, even for a normal run. The Lead Designer chooses the mode and includes the [answer block](mode_selection.md#answer-format) in the design. Keep the two choices separate until both are recorded.
+
+For the first packet, fill `$prep/mode_check_prompt.txt` with the following prompt. Include both locked documents with any Stakeholder records. Withhold the lead's design, reasoning, results and prior answers.
+
+```text
+You are the independent Stage 3 reviewer. Use the guide to choose the mode
+from the locked decision and question. Return only the guide's answer block.
+Explain the closest alternative and flag missing or unseen records.
+
+===== GUIDE =====
+<contents of docs/mode_selection.md>
+===== LOCKED DECISION =====
+<locked Stage 1 decision>
+===== LOCKED QUESTION =====
+<locked Stage 2 question>
+```
+
+Have the Gate Runner capture and seal the answer before releasing the design. Use a separate tool capture so the answer block stays distinct from the verdict.
+
+```sh
+harness tool-run "$run" --name mode_check --tool claude --prompt "$prep/mode_check_prompt.txt" \
+  --model claude-opus-5-6 --effort xhigh \
+  -- claude -p --model claude-opus-5-6 --effort xhigh --tools "" --restricted --strict-mcp-config --output-format text
+```
+
+Check for a successful capture and a complete block in `logs/mode_check.stdout`. Preserve the original. If either lock changes, repeat with a fresh blind reviewer and use the new version, such as `logs/mode_check_v2.stdout`. For the second packet, include the sealed response verbatim with the subjects below. Add this instruction to the design review prompt.
+
+```text
+Compare your sealed choice below with the lead's block against both locks.
+Check the mode, model role, timing, records, status and reasons. Report each
+difference as a finding. Fail for unresolved differences or unconfirmed
+requirements. Use words without numbers for finding labels.
+===== SEALED MODE CHOICE =====
+<captured answer block>
+```
+
+The Parent numbers findings outside the scanned review, confirms unseen records and returns missing requirements or incompatible modes to framing. Resolve differences and repeat review of repairs before lock. Keep the same blind answer for unchanged locks. This is a reviewer check. The harness checks the full design verdict separately.
 
 ### Command
 
@@ -97,15 +139,24 @@ Build the Stage 4 evidence block from the actual file. Never guess key names and
 1. Inspect the real top-level keys and types:
 
 ```sh
-python3 -B -c 'import json,sys; d=json.load(open(sys.argv[1])); print(type(d).__name__); [print(k, type(v).__name__, len(v) if isinstance(v,(list,dict)) else v) for k,v in (d.items() if isinstance(d,dict) else [])]' "$run/stage4/track_a_result.json"
+python3 -B -c 'import json,sys; d=json.load(open(sys.argv[1])); print(type(d).__name__); [print(k, type(v).__name__, len(v) if isinstance(v,(list,dict)) else v) for k,v in (d.items() if isinstance(d,dict) else []) if k != "model_evidence"]' "$run/stage4/track_a_result.json"
 ```
 
-2. Serialize the evidence with the keys exactly as they are. Keep every top-level value that is not a long row list in full. For each long list of row objects, keep the row count and every flagged row, where a flagged row is any row with at least one boolean field set to true (for example a qualification flag), detected from the data rather than assumed by name:
+2. Serialize the evidence with the keys exactly as they are. For mode runs omit raw model CSV strings and attach the verified mode result from the latest passing Stage 4 gate. Keep every other top-level value that is not a long row list in full. For each long list of row objects, keep the row count and every flagged row, where a flagged row is any row with at least one boolean field set to true (for example a qualification flag), detected from the data rather than assumed by name:
 
 ```sh
-python3 -B - "$run/stage4/track_a_result.json" > "$prep/stage5_stage4_extract.json" <<'EOF'
-import json, sys
-data = json.load(open(sys.argv[1]))
+python3 -B - "$run" > "$prep/stage5_stage4_extract.json" <<'EOF'
+import hashlib, json, sys
+from collections import Counter
+from pathlib import Path
+from gates.harness.files import latest, read
+from gates.harness import modes, tracks
+from gates.harness.checks import latest_submission
+root = Path(sys.argv[1])
+data = tracks.live(root / "stage4", "track_a")
+receipt = read(latest(root / "gates", "stage4_gate.json"))
+assert receipt["verdict"] == "PASS"
+verified = receipt["stage4"].get("modes")
 LONG = 50
 
 def flagged(rows):
@@ -113,8 +164,36 @@ def flagged(rows):
 
 out = {"top_level_keys": list(data) if isinstance(data, dict) else None}
 if isinstance(data, dict):
+    if verified:
+        out["verified_modes"] = verified
+        model = verified.get("model", {})
+        if "unit_actions" in model:
+            # Modify in-memory copies only. Keep the full subject hash in the prompt.
+            submission = read(latest_submission(root / "stage5"))
+            units = model.pop("unit_actions")
+            if submission.pop("unit_actions") != units:
+                raise ValueError("Repair the submitted actions before critique")
+            spec, = [s for s in modes.declaration(root)["reconciliation"]["outputs"] if s["name"] == "scores"]
+            key, = spec["keys"]
+            cutoff = modes.governing(root)["model_decision"]["value"]
+            scores = [{str(r[key]): r[".pred"] for r in result["mode_outputs"]["scores"]}
+                      for result in (data, tracks.live(root / "stage4", "track_b"))]
+            ordered = sorted(units, key=lambda r: min(abs(t[r["unit"]] - cutoff) for t in scores))
+            digest = hashlib.sha256(json.dumps(units, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+            model["unit_summary"] = {
+                "total_rows": len(units), "by_action": Counter(r["action"] for r in units),
+                "sha256": digest, "cutoff": cutoff,
+                "nearest": [dict(r, track_a=scores[0][r["unit"]], track_b=scores[1][r["unit"]])
+                            for r in ordered[:10]]}
+            submission["unit_actions"] = {"matches_verified_sha256": digest}
+            out["submission_for_critique"] = submission
     for key, value in data.items():
-        if isinstance(value, list) and len(value) > LONG:
+        if verified and key == "model_evidence":
+            out[key] = "See verified_modes for checked model results"
+        elif verified and key == "mode_outputs":
+            out[key] = {k: v if len(v) <= LONG else {"total_rows": len(v), "flagged_rows": flagged(v)}
+                        for k, v in value.items()}
+        elif isinstance(value, list) and len(value) > LONG:
             out[key] = {"total_rows": len(value), "flagged_rows": flagged(value),
                         "note": "long list: row count plus every row with a true boolean field"}
         else:
@@ -125,7 +204,7 @@ json.dump(out, sys.stdout, indent=2)
 EOF
 ```
 
-3. Before sending, confirm the extract is faithful: every top-level key of `track_a_result.json` appears in the extract, each long list reports its true row count, and its `flagged_rows` is not empty when the conclusion names flagged rows. If the design flags rows without boolean fields, include those rows by the field the reviewed design names, and say which field was used. Embed the extract, locked decision, rule, ranges and all current Stage 5 subjects in the prompt. Include the exact values for both tracks at the decisive boundary.
+3. Before sending, confirm the extract is faithful: every top-level key of `track_a_result.json` appears in the extract, each long list reports its true row count, and its `flagged_rows` is not empty when the conclusion names flagged rows. If the design flags rows without boolean fields, include those rows by the field the reviewed design names, and say which field was used. Embed the extract, locked decision, rule, ranges and current Stage 5 subjects in the prompt. Include the exact values for both tracks at the decisive boundary. For A, use only the extract's `submission_for_critique` for the submission body. Keep the SHA-256 of the complete original submission as the subject hash. The unit digest covers the ordered list in compact sorted-key JSON with ASCII escaping. The packet includes counts by action and the ten closest units across both tracks. Add any other units named in the conclusion. Never paste the full operating list or raw model evidence. The gate checks every submitted action.
 
 ### Prompt contract
 
@@ -160,7 +239,7 @@ Independently recompute the decisive boundary or check the tested range. For eac
 <conclusion>
 
 === SUBJECT: stage5_submission.json ===
-<submission>
+<submission, or refer to submission_for_critique above for A>
 ```
 
 A `VERDICT: FAIL` stays on disk as history. Repair by adding a new conclusion or submission version, rebuild the prompt, rerun the review (the harness writes the next `_vN` capture) and copy that capture's stdout to the matching critique version.

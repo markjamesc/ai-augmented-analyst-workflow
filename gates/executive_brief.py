@@ -426,6 +426,11 @@ def format_stage5_executive_brief(run_dir):
         limits = next((line for line in disclosures if re.match(r"(?:Unproven|Limits|Caveats|Limitations)\b", line, re.I)
                        and len(line.split()) > 1), next(iter(disclosures), "No explicit limits identified in the conclusion."))
         section_limits = [limits]
+    from gates.harness import modes
+    verified = modes.brief(root)
+    if verified:
+        action, detail = verified
+        limits = detail + " " + limits
     holds = list(locked_holds(first)) or data.get("holds", [])
     numbers = key_numbers(data)
     return "\n".join(["What we recommend", sentence(action), "", "Key numbers driving it",

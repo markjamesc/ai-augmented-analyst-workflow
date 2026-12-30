@@ -3,6 +3,7 @@ import math
 import os
 import re
 import shutil
+import sqlite3
 import tempfile
 from pathlib import Path
 
@@ -45,7 +46,11 @@ def compare(left, right, tolerances, location, field=None):
         for i, (a, b) in enumerate(zip(left, right)):
             compare(a, b, tolerances, f"{location}[{i}]", field)
     elif type(left) in (float, int) and type(right) in (float, int):
-        require(abs(left - right) <= tolerances.get(field, 0), f"{location}: numeric mismatch")
+        limit = tolerances.get(field, 0)
+        if isinstance(limit, tuple):
+            absolute, relative = limit
+            limit = max(absolute, relative * max(abs(left), abs(right)))
+        require(abs(left - right) <= limit, f"{location}: numeric mismatch")
     else:
         require(type(left) == type(right) and left == right, f"{location}: mismatch")
 
@@ -195,10 +200,15 @@ def run_tracks(root, aid, replay=False):
     failed_provenance = False
     outputs = {mode: {} for mode in prov.MODES}
 
-    def parity(left, right, label):
+    from . import modes
+    selection = modes.declaration(root)
+    from . import outcomes
+    intake = outcomes.snapshot(root, selection)
+
+    def parity(left, right, label, fixture=False):
         try:
-            compare(left, right, tolerances, label)
-        except ValueError as exc:
+            modes.parity(selection, left, right, tolerances, label, fixture, compare)
+        except (ValueError, TypeError, KeyError, AttributeError) as exc:
             errors.append(str(exc))
 
     from gates import adversarial, fragility
@@ -228,7 +238,10 @@ def run_tracks(root, aid, replay=False):
                        if other not in p and root / p != commands[other][1]
                        and (track in p or root / p == entry or track == "track_a" and p.endswith(".sql"))}
                 require(str(entry.relative_to(root)) in own, "cross-track entry point")
-                runtime, env = runtime_identity(root, cmd, tools)
+                if selection and "model" in selection["active_modes"]:
+                    runtime, env = runtime_identity(root, cmd, tools, model=True)
+                else:
+                    runtime, env = runtime_identity(root, cmd, tools)
                 snap = start["inputs"]["data.sqlite"]
                 m = dict(schema=prov.SCHEMA, emitted_by="gates.harness.execution", case_id=start["case_id"],
                          workflow_version=start["workflow_version"], workflow_commit=start["workflow_commit"],
@@ -239,6 +252,9 @@ def run_tracks(root, aid, replay=False):
                          snapshot=dict(path="input/data.sqlite", expected_sha256=snap, read_only=True),
                          sources=[dict(path=p, reviewed_sha256=h, staged_sha256=h, after_sha256=h)
                                   for p, h in own.items()], invocations={})
+                if intake:
+                    m["snapshot"].update(intake)
+                    snap = intake["expected_sha256"]
                 for mode in prov.MODES:
                     value, error = invoke(root, bundle, m, mode, sources, packet, specs[track]["results"],
                                           timeout, env)
@@ -247,7 +263,7 @@ def run_tracks(root, aid, replay=False):
                     if mode == "fixture":
                         try:
                             value = records(value, "output")
-                            parity(truth, value, track)
+                            parity(truth, value, track, fixture=True)
                         except (ValueError, KeyError, AttributeError, TypeError) as exc:
                             errors.append(str(exc))
                     else:
@@ -292,12 +308,21 @@ def run_tracks(root, aid, replay=False):
     except OSError as exc:
         raise ToolError(f"execution evidence unavailable: {exc}") from exc
     for mode, pair in outputs.items():
-        parity(*pair.values(), f"fresh {mode} parity")
+        parity(*pair.values(), f"fresh {mode} parity", fixture=mode == "fixture")
+    state = None
+    if selection and not errors and not failed_provenance:
+        try:
+            modes.builds(root, refs)
+            state = modes.execute(root, selection, saved, outputs["live"])
+        except (ValueError, KeyError, TypeError, AttributeError, ArithmeticError, IndexError, OSError, sqlite3.Error) as exc:
+            errors.append(f"mode verification: {exc}")
     detail = " / ".join(errors) or f"{len(truth)} fixtures per track and live parity passed. Check independent Track B exports in logs."
     result = dict(parity=dict(verdict="FAIL" if errors else "PASS", detail=detail),
                 provenance=dict(verdict="FAIL" if failed_provenance else "PASS",
                                 signals=sorted(signals, key=lambda s: (s["code"], s["track"], s["subject"])),
                                 manifests=refs))
+    if state:
+        result["modes"] = state
     if generated:
         result["adversarial"] = audits
     return result

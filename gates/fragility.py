@@ -631,7 +631,7 @@ def evidence_values(path):
     return json.loads(path.read_bytes(), parse_float=decimal)
 
 
-def pre_execution_declaration(root, tracks):
+def pre_execution_lock(root, tracks):
     first = min(p.stat().st_mtime_ns for paths in tracks for p in paths)
     # Both saved results are required before execution. Their input snapshots
     # survive partial runs that discard manifests and later identical rewrites.
@@ -648,8 +648,13 @@ def pre_execution_declaration(root, tracks):
     for path in versions(root / "stage3/lock.json"):
         lock = read(path)
         if lock["locked_at_epoch_ns"] < first:
-            original = read(locked_path(root, lock, "stage3/plausible_ranges.json"))
+            original = lock
     return original
+
+
+def pre_execution_declaration(root, tracks):
+    lock = pre_execution_lock(root, tracks)
+    return read(locked_path(root, lock, "stage3/plausible_ranges.json")) if lock else {}
 
 
 def report(root):

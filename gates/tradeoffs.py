@@ -24,7 +24,25 @@ def norm(s):
 
 
 def figures(root, doc, stage, lock):
-    f = doc["tradeoff_figures"]
+    chats = [SH.Conversation(PP.document(root, SH.record_rel(s)), {}, "") for s in ("1", "2") if s <= stage]
+
+    def lookup(sid, message):
+        matches = [c for c in chats if sid in c.statements]
+        require(len(matches) == 1 and any(s.get("statement") == sid for s in doc["sources"]), message)
+        c = matches[0]
+        st = c.statements[sid]
+        cap, quote = c.captures[st["capture"]], st["quote"]
+        require(cap["speaker"] == "stakeholder" and ref_current(root, cap), message)
+        header, body = SH.parse_capture(Path(safe_rel(root, cap["path"])).read_bytes())
+        require(header and header.get("SPEAKER") == "stakeholder" and SH._in(quote, body), message)
+        if lock:
+            require(E.timestamp(cap["timestamp"]) < E.timestamp(chats[-1].captures[lock["capture"]]["timestamp"]), message)
+        return quote
+
+    return validate_figures(doc["tradeoff_figures"], lookup)
+
+
+def validate_figures(f, lookup):
     require(set(f) <= {"currency", "benefit_unit", "horizon", "reach_unit", "figures"}, "Unknown tradeoff_figures key")
     rows = f["figures"]
     RC.identifiers(rows)
@@ -39,23 +57,13 @@ def figures(root, doc, stage, lock):
         require(reach and reach != horizon, "Distinguish reach from horizon")
         units.update(reach=[reach+" per "+horizon])
         units["cost"].append(currency+" per "+reach)
-    chats = [SH.Conversation(PP.document(root, SH.record_rel(s)), {}, "") for s in ("1", "2") if s <= stage]
     for r in rows:
         require(set(r) <= {"id", "role", "amount", "unit", "statement", "option", "reason"}, "Unknown figure key")
         role, amount, sid = r["role"], r["amount"], r["statement"]
         require(F.identifier(r["id"]) and (text(r["option"]) if role == "cost" else "option" not in r), "Check figure ids and options")
         require(norm(r["unit"]) in units[role], "Expected "+" or ".join(units[role]))
         message = "Ask the Stakeholder to state the amount for "+r["id"]
-        matches = [c for c in chats if sid in c.statements]
-        require(len(matches) == 1 and any(s.get("statement") == sid for s in doc["sources"]), message)
-        c = matches[0]
-        st = c.statements[sid]
-        cap, quote = c.captures[st["capture"]], st["quote"]
-        require(cap["speaker"] == "stakeholder" and ref_current(root, cap), message)
-        header, body = SH.parse_capture(Path(safe_rel(root, cap["path"])).read_bytes())
-        require(header and header.get("SPEAKER") == "stakeholder" and SH._in(quote, body), message)
-        if lock:
-            require(E.timestamp(cap["timestamp"]) < E.timestamp(chats[-1].captures[lock["capture"]]["timestamp"]), message)
+        quote = lookup(sid, message)
         if amount is None:
             require(text(r["reason"]), "Explain the unknown figure")
         else:
@@ -96,7 +104,7 @@ def declaration(r, branches):
                 ranges=[dict(r, unit="number", kind="assumption", constraints=[dict(operator=">=", value=0)])])
 
 
-def complete(g, p):
+def complete(g, p, lex=None):
     f, bar = p["figures"], p["bar"]
     rows = f["figures"]
     expected = f["benefit_unit"]+" per "+(f["reach_unit"] if any(r["role"] == "reach" for r in rows) else f["horizon"])
@@ -105,7 +113,8 @@ def complete(g, p):
             and isinstance(p["options"], list) and p["options"] and bar["use"] in ("estimate", "lower"), "Check formula, horizon and bar")
     bounds = "lower" in p["options"][0]["effect"]
     require(bounds or (bar["use"] == "estimate" and text(p["no_interval_reason"])), "Carry both bounds or explain absence")
-    lex = PP.document(g.root, ML.LOCKED_REL)["methodology"]["operational"].get("action_lexicon", [])
+    if lex is None:
+        lex = PP.document(g.root, ML.LOCKED_REL)["methodology"]["operational"].get("action_lexicon", [])
     for o in p["options"]:
         e = o["effect"]
         require(text(o["label"]) and len(o["label"].splitlines()) == 1 and not methodology.m_words(o["label"], lex),
@@ -132,12 +141,13 @@ def mapping(d, p):
             and number(threshold) and number(bar["value"]) and threshold == bar["value"] >= 0)
 
 
-def combination(g, d, p, mode):
+def combination(g, d, p, mode, exp=None):
     require(not RC.active(d), "Use a standalone decomposition or value an option separately")
     outputs = {x["name"]: x for x in d["reconciliation"]["outputs"]}
     model = (d.get("ml_design") or {}).get("model_only") or {}
     if E.active(d):
-        exp = PP.document(g.root, d["experiment"]["design"]["path"])
+        if exp is None:
+            exp = PP.document(g.root, d["experiment"]["design"]["path"])
         m = exp["primary_metric"]
         o = p["options"][0]
         require(mode == "None" and not d.get("ml_design") and len(p["options"]) == 1 and o["branch"] == "win"
@@ -237,7 +247,7 @@ def effect(row, e):
     return values
 
 
-def contracts(g, d, p):
+def contracts(g, d, p, fixture=None):
     outputs = d["reconciliation"]["outputs"]
     by_name = {x["name"]: x for x in outputs}
     sources = {o["effect"]["output"] for o in p["options"]}
@@ -249,13 +259,13 @@ def contracts(g, d, p):
     factors = {r["role"]: r["amount"] for r in p["figures"]["figures"]}
     cap = max(.01, (factors["value"] or 0)*(factors.get("reach", 1) or 0) *
               max(by_name[k].get("tolerance", {}).get("absolute_tolerance", 0) for k in sources))
-    rows = read_rows(g, fx["input"])
+    rows = fixture[0] if fixture else read_rows(g, fx["input"])
     fields = E.FIELDS if "lower" in p["options"][0]["effect"] else ["estimate"]
     effects = {r["option"]: effect(r, {k: k for k in fields}) for r in rows}
     require(len(rows) == len(effects) and set(effects) == {o["option"] for o in p["options"]} and all(effects.values()),
             "Exercise each option with a fixture effect")
     table = calculate(p, effects, amounts(p))
-    verify(table, read_rows(g, fx["worked_answer"]))
+    verify(table, fixture[1] if fixture else read_rows(g, fx["worked_answer"]))
     for item in (by_name[RESULT], fx):
         tol = item.get("tolerance", {})
         require(item["keys"] == ["option"] and set(tol.get("fields", [])) <= set(table[p["reference"]])
@@ -330,16 +340,20 @@ def evaluate(p, builds, late=False, model=False, experiment=None):
 
 
 def recompute(g, p, refs, impl):
+    return recompute_rows(p, lambda name: read_rows(g, refs[impl][name]))
+
+
+def recompute_rows(p, load):
     effects = {}
     for o in p["options"]:
         e = o["effect"]
-        rows = read_rows(g, refs[impl][e["output"]])
+        rows = load(e["output"])
         hits = [r for r in rows if all(r[k] == str(v) for k, v in e["row"].items())]
         require(len(hits) <= 1, "Ambiguous source row")
         values = effect(hits[0], e) if hits else None
         if values:
             effects[o["option"]] = values
-    verify(calculate(p, effects, amounts(p)), read_rows(g, refs[impl][RESULT]))
+    verify(calculate(p, effects, amounts(p)), load(RESULT))
     return effects
 
 

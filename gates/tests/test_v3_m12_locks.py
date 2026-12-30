@@ -12,7 +12,7 @@ from gates.tests.test_hardened_harness import SyntheticRun
 
 PROMPTS = {1: "Here's the decision: Consider waiting. Do you confirm it?",
            2: "Here's the question: Use 95% in June 2026? Do you confirm it?"}
-ANSWERS = ("Yes. I confirm.", "Yep", "Correct", "Approved", "Yes", "Yes, I confirm it.", "I confirm",
+ANSWERS = ("Yes. I confirm it.", "Yep, confirmed", "Yes. I confirm.", "Yep", "Correct", "Approved", "Yes", "Yes, I confirm it.", "I confirm",
            "Confirmed", "Yes, confirmed", "That's right", "That’s right.")
 
 
@@ -68,6 +68,23 @@ class Confirmations(SyntheticRun, unittest.TestCase):
             self.cli("lock", 2, "--by", "stakeholder", "--approval", words)
             self.assertIn("PASS", self.cli("verify", 2))
             self.assertEqual(read(self.root / f"stage2/lock{suffix}.json")["approval"], words)
+
+    def test_reopen_with_obsolete_threshold_in_round(self):
+        for suffix, value in (("", "8%"), ("_v2", "10%")):
+            self.note.write_text(f"Use {value}.\nPARAM threshold {value}")
+            self.put(f"stage1/stage1_decision{suffix}.md", f"Consider waiting. Use {value}.")
+            self.stakeholder(1)
+            self.note.write_text(f"Use {value}.")
+            if suffix:
+                self.assertIn("stage2.md: possible live statistic '8%'", str(self.gate(1, 1)))
+                self.stakeholder(2)
+            self.close(1)
+            if not suffix:
+                self.cli("catalog")
+                self.stakeholder(2)
+            self.put(f"stage2/stage2_question{suffix}.md", f"Use {value}?")
+            self.close(2)
+            self.assertIn("PASS", self.cli("verify", 2))
 
     def test_equivalent_approval_numbers(self):
         self.root = self.home / "percent"
@@ -137,6 +154,15 @@ class Restrictions(unittest.TestCase):
         terms = checks.hold_terms(hold)
         line = "Raise the limit from 15kg to 20kg"
         self.assertFalse(checks._line_carries_hold(hold, terms, terms, line, checks.hold_terms(line)))
+
+    def test_hold_amount_and_unrelated_times(self):
+        for hold, line, expected in (
+                ("Keep at least 3 agents on shift", "Keep at least 3 agents on shift from 9 am to 5 pm", True),
+                ("Keep the limit at $40", "Raise the limit from $40 to $50", False),
+                ("Keep the limit at €1,000", "Raise the limit from €1,000 to €1,500", False)):
+            terms = checks.hold_terms(hold)
+            with self.subTest(line=line):
+                self.assertEqual(checks._line_carries_hold(hold, terms, terms, line, checks.hold_terms(line)), expected)
 
     def test_hidden_contradiction(self):
         for label in ("_Operational Action", "Oper\u200bational Action", "Oper\u200cational Action",

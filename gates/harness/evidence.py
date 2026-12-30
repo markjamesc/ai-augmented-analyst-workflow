@@ -140,6 +140,8 @@ def inputs(root, stage):
             paths.extend((root / "logs/stakeholder").glob(f"stage{n}*.md"))
         if n == 4:
             paths.extend(files(root / "gates/provenance"))
+            if versions(root / "stage3/experiment_design.json"):
+                paths.extend(files(root / "outcomes"))
 
             paths.extend(p for p in files(root / "logs") if "track_b" in str(p.relative_to(root)).lower())
         if n in (3, 5):

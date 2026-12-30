@@ -77,7 +77,10 @@ def checklist(g, d, ref):
     require(ref_current(g.root, ref) and re.fullmatch(r"artifacts/stage3/root_cause_plan(?:_v\d+)?\.json", ref["path"])
             and isinstance(d["review_subjects"], list) and ref["path"] in d["review_subjects"]
             and g.use(ref["path"]) == ref, "Bind the reviewed plan")
-    p = PP.document(g.root, ref["path"])
+    return validate_plan(d, PP.document(g.root, ref["path"]))
+
+
+def validate_plan(d, p):
     m = p["metric"]
     require(text(m["id"]) and text(m["definition"]) and m["kind"] in ("total", "ratio")
             and m["direction"] in ("increase", "decrease") and p["method"] == "midpoint_mix_rate", "Define the change")
@@ -126,6 +129,10 @@ def mapping(decision, p):
 
 
 def contracts(g, d, p):
+    return validate_contracts(d, p, lambda fx: read_rows(g, fx["worked_answer"]))
+
+
+def validate_contracts(d, p, worked):
     outputs = d["reconciliation"]["outputs"]
     identifiers(d["fixtures"])
     require(len({x["name"] for x in outputs}) == len(outputs), "Use distinct outputs")
@@ -141,7 +148,7 @@ def contracts(g, d, p):
                 require(isinstance(tol["fields"], list) and set(tol["fields"]) <= set(fields)
                         and 0 <= tol["absolute_tolerance"] <= cap and 0 <= tol.get("relative_tolerance", 0) <= 1e-9,
                         "Bound numeric tolerance for " + name)
-        rows = read_rows(g, fx["worked_answer"])
+        rows = worked(fx)
         if name == RESULT:
             table = dimensions(rows, {r["dimension"] for r in rows} - {"all"})
             require(len(table) > 1 and reconcile(table, p["metric"]["kind"]) and method(table), "Check worked effects")
@@ -355,6 +362,25 @@ def timing(g, ref, key="root_cause_plan"):
     return dict(late=late)
 
 
+def decision(state):
+    """Ignore numeric differences already covered by parity tolerances."""
+    cells = [(x["dimension"], x["value"], x["component"]) for x in state["contributors"]]
+    return dict(state, contributors=cells, total_change=None)
+
+
+def compute_rows(p, rows, stable, late, verify):
+    dims = {x["id"] for x in p["dimensions"]}
+    summary = verify("locked periods covered", coverage, p, rows(COVERAGE))
+    table = verify("locked dimensions only", dimensions, rows(RESULT), dims)
+    if not summary or not table:
+        return
+    totals = [summary[k][field] for k in PERIODS for field in ("n", "d")]
+    sums = verify("contributions reconcile to the total change", reconcile, table, p["metric"]["kind"], totals)
+    if not verify("contributions follow the locked method", method, table) or not sums:
+        return
+    return table, evaluate(p, summary, table, stable, late)
+
+
 def compute(g, d, outputs, review):
     ref = d["root_cause"]["design"]
     require(ref_current(g.root, ref) and g.use(ref["path"]) == ref, "Stale plan")
@@ -366,23 +392,15 @@ def compute(g, d, outputs, review):
     for name in (COVERAGE, RESULT):
         paths = {Path(safe_rel(g.root, refs[i][name]["path"])).resolve() for i in PP.IMPLEMENTATIONS}
         require(len(paths) == 3, "Use independent output files")
-    dims = {x["id"] for x in p["dimensions"]}
     states = []
     for track in PP.IMPLEMENTATIONS:
-        summary = check(g, RUN+"locked periods covered", coverage, p, read_rows(g, refs[track][COVERAGE]))
-        table = check(g, RUN+"locked dimensions only", dimensions, read_rows(g, refs[track][RESULT]), dims)
-        if not summary or not table:
+        result = compute_rows(p, lambda name: read_rows(g, refs[track][name]),
+                              review["root_cause_review"]["definitions_stable"], lock["late"],
+                              lambda label, fn, *args: check(g, RUN+label, fn, *args))
+        if not result:
             return
-        totals = [summary[k][field] for k in PERIODS for field in ("n", "d")]
-        sums = check(g, RUN+"contributions reconcile to the total change", reconcile, table, p["metric"]["kind"], totals)
-        if not check(g, RUN+"contributions follow the locked method", method, table) or not sums:
-            return
-        states.append(evaluate(p, summary, table, review["root_cause_review"]["definitions_stable"], lock["late"]))
-    # G4b compares numeric fields with their declared tolerances. Decisions must agree exactly.
-    def decision(state):
-        cells = [(x["dimension"], x["value"], x["component"]) for x in state["contributors"]]
-        return dict(state, contributors=cells, total_change=None)
-
+        table, state = result
+        states.append(state)
     require(decision(states[0]) == decision(states[1]) == decision(states[2]), "Builds disagree on attribution")
     return p, table, states[0]
 
@@ -431,10 +449,12 @@ LIMIT = re.compile(
     r"(?: proven| established| main| primary| key| major| direct)?)\s*$", re.I)
 
 
-PROCEDURE = re.compile(
-    r"\b(?:fallback (?:applies|is required|is used|was applied)|"
+PROCEDURE = (
+    r"(?:fallback (?:applies|applied|will apply|(?:is|was|will be) (?:required|used|applied))|"
     r"(?:use|apply|take|choose|recommend) (?:the )?(?:locked )?fallback|"
-    r"(?:check|gate) (?:fails?|failed)|result is unexplained)\s+$", re.I)
+    r"(?:check|gate) (?:fails?|failed)|result (?:is|was) unexplained)")
+BEFORE = re.compile(r"(?:\b" + PROCEDURE + r"|^\s*hold)\s+$", re.I)
+AFTER = re.compile(r"^[^,]+,\s*(?:(?:the )?(?:locked )?" + PROCEDURE + r"|hold)\s*$", re.I)
 
 
 def assertions(pattern, quote):
@@ -445,7 +465,9 @@ def assertions(pattern, quote):
         clause = re.sub(r"\broot[- ]cause (?:analysis|mode|review|plan|checklist)\b", "", clause, flags=re.I)
         clause = re.sub(r"\b(?:ride[- ]hailing drivers?|project contributors?)\b", "", clause, flags=re.I)
         for match in pattern.finditer(clause):
-            if match.group().lower() == "because" and PROCEDURE.search(clause[:match.start()]):
+            if match.group().lower() == "because" and (
+                    BEFORE.search(clause[:match.start()]) or
+                    (not clause[:match.start()].strip() and AFTER.fullmatch(clause[match.end():]))):
                 continue
             if not LIMIT.search(clause[:match.start()]):
                 yield match

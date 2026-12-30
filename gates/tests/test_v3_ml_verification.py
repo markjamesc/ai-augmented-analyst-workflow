@@ -483,6 +483,9 @@ class PlantedDefects(unittest.TestCase):
             result = gate.result()
             self.assertEqual(result["result"] == "PASS", ok, result)
             self.assertIn(f"{count} rows compared", result["checks"][0]["detail"])
+            self.assertIn(f"scores={count} of 1", result["checks"][0]["detail"])
+            if rid == "unseen":
+                self.assertIn("different key", result["checks"][0]["detail"])
 
     def test_v2_without_design(self):
         shutil.rmtree(self.root / ML.ML_DIR)

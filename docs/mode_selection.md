@@ -1,14 +1,16 @@
 # Designer mode-selection guide
 
+See the [slim harness mode contract](harness_modes.md) for mode records, independent builds, outcome intake and worked examples.
+
 ## Purpose and timing
 
-In Stage 3, the Lead and Second Designers independently select modes from the locked Stage 1 decision and Stage 2 question. **Choose the mode from the locked decision and question before seeing any results. Never change it to fit the results.**
+In Stage 3 the Lead Designer chooses the mode. The reviewer checks it against an [independent choice](orchestration_templates.md#blind-mode-check) sealed by the Gate Runner before the reviewer sees the design. **Choose the mode from the locked decision and question before seeing any results. Never change it to fit the results.**
 
 ## Quick procedure
 
-1. Read the locked decision, its decision rule, the locked question and any `experiment_agreement` and `tradeoff_figures`. Open no results.
-2. Start with the normal run. A mode name alone is insufficient.
-3. Choose at most one base mode from the locked requirements.
+1. Read both locks, including the decision rule and any `experiment_agreement` and `tradeoff_figures`.
+2. Default to normal. A name alone is insufficient.
+3. Choose at most one base mode.
    - Explain one metric’s change between periods → `root_cause`.
    - Measure an effect through random assignment → `experiment`, unless refused.
    - A model score determines action → `model`, A.
@@ -16,7 +18,7 @@ In Stage 3, the Lead and Second Designers independently select modes from the lo
    - Otherwise → `normal`.
 4. Add `tradeoffs` when extra benefit’s value minus added cost determines action. Replace `normal` if applicable.
 5. Check the combination table. If incompatible modes are needed, name the supported set answering the locked question and return to framing to split it.
-6. Check records. Name the required mode even if records are missing. Return to framing for missing requirements and confirm unseen records.
+6. Check records. Name the required mode even when records are missing.
 7. Complete and justify the answer block.
 
 ## Answer format
@@ -33,9 +35,9 @@ rejected: <nearest alternative and why it does not fit>
 
 Give one supported set in any order. `normal` stands alone. Include `model` exactly when `ml_mode` is A or B.
 
-Exclude refused experiments (`refused`). Report other existing records as `locked`, even if unused. For unused records, say in `why` or `rejected` that they were not needed. Use `not_needed` for absent, unnecessary records.
+Exclude refused experiments (`refused`). Mark other existing records `locked`. Explain nonuse in `why` or `rejected`. For unnecessary records use `not_needed` if confirmed absent, `not_shown` if unknown.
 
-Missing requirements (`missing`) or incompatible modes mean `return_to_framing`. Otherwise, unseen records (`not_shown`) mean `confirm_records`. Use `ready` when requirements are met.
+Missing requirements (`missing`) or incompatible modes mean `return_to_framing`. Otherwise, any unseen record (`not_shown`) means `confirm_records`. Else use `ready`.
 
 ## The modes
 

@@ -16,6 +16,10 @@ Keep the original evidence. Append numbered versions and repeat every dependent 
 | Conclusion or claim | Repeat Stage 5 critique, Analyst sign-off and Stakeholder lock. |
 | A hold trips | Read the [unsigned notice](monitoring.md). Open a review or a new request. Retain the original locked decision. |
 
+## Changed thresholds in the harness
+
+Gate 1 scans the latest Stakeholder logs for both stages. If it flags the previous threshold in `stage2.md`, record the Stakeholder's updated Stage 2 round with `harness stakeholder "$run" 2 --file /path/round2.md` before retrying Gate 1. Keep the old round and declare only the current threshold in Stage 1. Relock Stage 1, update the question and repeat Stage 2 approval and downstream checks.
+
 ## Stage 2 handoff
 
 Before lock, share definitions, declared keys, value-free transformations and structural lineage only. Remove defaults and examples that contain data. If the schema confirms the framing without a material surprise, the Parent can record a short confirmation and lock the first round. Once a Stage 2 log exists, every new round requires the Stakeholder.
@@ -32,6 +36,6 @@ The [optional ledger](hardened_harness.md#optional-commitment-ledger) assigns th
 
 ## Corrections to ranges and holds
 
-Use numbered successors such as `plausible_ranges_v2.json` and `holds_v2.json`. Before execution, correct the declaration and repeat Stage 3 review and lock. After execution, changing the rule or ranges also requires fresh Stage 4 execution and lock. Unchanged implementation files retain their Track B capture. A supplemental post hoc range can use the existing locked rule at Stage 5. Disclose changes and withdrawals. Regenerate fragility, repeat the existing critique for any changed finish subject and obtain new sign-off and lock. A failed registration alone needs only `register-holds`. Use the original workflow commit to replay runs with earlier runner hashes.
+Use numbered successors such as `plausible_ranges_v2.json` and `holds_v2.json`. Before execution, correct the declaration and repeat Stage 3 review and lock. If Gate 4 is interrupted before it writes a receipt, preserve the original result files and use numbered successors. Overwriting them can hide when execution began. After execution, changing the rule or ranges also requires fresh Stage 4 execution and lock. Unchanged implementation files retain their Track B capture. A supplemental post hoc range can use the existing locked rule at Stage 5. Disclose changes and withdrawals. Regenerate fragility, repeat the existing critique for any changed finish subject and obtain new sign-off and lock. A failed registration alone needs only `register-holds`. Use the original workflow commit to replay runs with earlier runner hashes.
 
 To retract a mistakenly added optional post hoc file, append a successor with schema_version 1 and an empty ranges list. Retain the original and review the correction in the finish packet.

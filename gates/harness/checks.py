@@ -6,7 +6,7 @@ from pathlib import Path
 
 from gates import commitments, sensitivity, fragility, holds, lock_mode, review_identity, stage1_advisor
 from gates.common import sha256_file
-from . import catalog
+from . import catalog, modes
 from .files import base, capture_files, files, latest, next_path, read, require, save, stamp, versions
 from .tracks import expected, run_tracks
 
@@ -48,6 +48,8 @@ def review(root, stage, label, subjects, gate_time):
         require(path.read_bytes().removesuffix(b"\n") == stdout.read_bytes().removesuffix(b"\n"),
                 f"{path.name} differs from captured stdout")
         body = path.read_text().strip()
+        if stage == 3 and modes.declaration(root):
+            modes.review(body, modes.declaration(root))
         positive = re.sub(r"\b(?:no|without)\s+(?:a\s+)?waivers?\b", "", body, flags=re.I)
         require(not re.search(r"waiv(?:ers?|ed|ing|e)\b|parent\s+ruling", positive, re.I),
                 f"waiver note in {path.name} cannot replace review")
@@ -524,9 +526,11 @@ def _line_carries_hold(hold, h_terms, unique, line, l_terms):
         l_nums = _hold_numbers(line)
         if not (h_nums <= l_nums):
             return False
-        amount = r"\d[\d,]*(?:\.\d+)?(?:\s*%|\s*[a-z]+)?"
-        if l_nums - h_nums and re.search(rf"\bfrom\s+{amount}\s+to\s+{amount}\b", line, re.I):
-            return False
+        if l_nums - h_nums:
+            amount = r"[$£€¥]?\s*\d[\d,]*(?:\.\d+)?(?:\s*%|\s*[a-z]+)?"
+            for change in re.finditer(rf"\bfrom\s+({amount})\s+to\s+{amount}(?!\w)", line, re.I):
+                if _hold_numbers(change[1]) & h_nums:
+                    return False
     h_rev = {m.group(0).lower()[:3] for m in _REVERSAL.finditer(hold)}
     l_rev = {m.group(0).lower()[:3] for m in _REVERSAL.finditer(line)}
     if l_rev - h_rev:
@@ -583,6 +587,8 @@ def stage_checks(root, stage, gate_time, approval=None, *, aid=None, replay=Fals
             continue
         if p.suffix == ".json" and p == versions(base(p))[-1]:
             read(p)
+    if stage in (1, 2):
+        modes.records(root, stage)
     if stage == 2:
         record = latest(root / "logs/stakeholder", "stage2.md").read_text()
         if stage2_skip(record):
@@ -618,6 +624,8 @@ def stage_checks(root, stage, gate_time, approval=None, *, aid=None, replay=Fals
         require(not errors, "\n".join(dict.fromkeys(errors)))
         return stage1_advisor.uncited(view, log)
     elif stage <= 4:
+        if stage == 3:
+            modes.declaration(root)
         catalog.validate(catalog_root(root, stage), stage)
         if stage == 2:
             from gates import feasibility  # It imports this module.
@@ -631,7 +639,9 @@ def stage_checks(root, stage, gate_time, approval=None, *, aid=None, replay=Fals
         # (S4-5 "missing Track A SQL"); reject a design that omits it before Stage 3 locks.
         require(re.search(r'stage4/[^\s`"\'()\[\]{},;:]+\.sql\b', design.read_text(), re.IGNORECASE),
                 "Stage 3 design must declare a standalone stage4/*.sql file for Track A")
-        note = fragility.check_design(root, expected(fixtures))
+        truth = expected(fixtures)
+        modes.design(root, truth)
+        note = fragility.check_design(root, truth)
         latest(directory, "stage3_fixtures.py")
         subjects = [p for p in files(directory) if base(p) != directory / "lock.json"
                     and base(p) not in (directory / "stage3_claude_review.md", directory / "stage3_codex_review.md")
@@ -648,6 +658,7 @@ def stage_checks(root, stage, gate_time, approval=None, *, aid=None, replay=Fals
         conclusion = latest(directory, "stage5_conclusion.md").read_text()
         errors = []
         for check in (lambda: check_stage5_holds_and_limits(root, holds.restrictions(holds.sources(root))),
+                      lambda: modes.finish(root, conclusion, data),
                       lambda: fragility.check_finish(root, conclusion, data),
                       lambda: holds.check_finish(root, gate_time),
                       lambda: review(root, stage, "critique", review_identity.subjects(root, 5), gate_time)):

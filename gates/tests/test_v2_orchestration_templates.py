@@ -43,6 +43,14 @@ class OrchestrationTemplatesLint(unittest.TestCase):
             with self.subTest(token=token):
                 self.assertIn(token, body)
 
+    def test_blind_choice_precedes_design_review(self):
+        body = read(DOC)
+        before, review = body.split('harness review "$run" --stage 3', 1)
+        for token in ("docs/mode_selection.md", "LOCKED DECISION", "LOCKED QUESTION",
+                      "--name mode_check", "logs/mode_check.stdout", "SEALED MODE CHOICE"):
+            self.assertIn(token, before)
+        self.assertIn("stage3_design.md", review)
+
     def test_stakeholder_log_rule_is_stages_1_and_2_only(self):
         body = read(DOC)
         line = next((ln for ln in body.splitlines() if "run/logs/stakeholder/" in ln), "")

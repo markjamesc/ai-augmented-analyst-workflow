@@ -225,11 +225,18 @@ def validate(m):
     check(isinstance(m["runtime"]["dependencies"], list))
     for dependency in m["runtime"]["dependencies"]:
         keys(dependency, "path sha256")
-    keys(m["runtime"]["environment"], "PATH LANG LC_ALL TZ HOME TMPDIR PWD")
+    env = m["runtime"]["environment"]
+    threads = " OMP_NUM_THREADS OPENBLAS_NUM_THREADS MKL_NUM_THREADS" if "OMP_NUM_THREADS" in env else ""
+    keys(env, "PATH LANG LC_ALL TZ HOME TMPDIR PWD" + threads)
+    check(all(env[k] == "1" for k in threads.split()))
     for values in (m["command"], m["runtime"]["mounts"]):
         check(isinstance(values, list) and values and all(isinstance(s, str) and s for s in values))
     check(all(isinstance(s, str) for s in m["runtime"]["environment"].values()))
-    keys(m["snapshot"], "path expected_sha256 before_sha256 opened_sha256 after_sha256 read_only unchanged")
+    origin = "origin" in m["snapshot"]
+    if origin:
+        check(re.fullmatch(r"outcomes/v[1-9]\d*/outcomes\.sqlite", m["snapshot"]["origin"]))
+    keys(m["snapshot"], "path expected_sha256 before_sha256 opened_sha256 after_sha256 read_only unchanged"
+         + (" origin" if origin else ""))
     check(m["snapshot"]["read_only"] is True and type(m["snapshot"]["unchanged"]) is bool
           and m["snapshot"]["path"] == "input/data.sqlite")
     check(isinstance(m["sources"], list) and m["sources"])

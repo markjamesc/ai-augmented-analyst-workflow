@@ -1032,6 +1032,16 @@ class Cli(_TempProject):
 
 
 class MetricRecomputation(unittest.TestCase):
+    def test_auc_rank_equivalence_and_scale(self):
+        rng = random.Random(41)
+        for size in range(2, 60):
+            labels = [0, 1] + rng.choices([0, 1], k=size)
+            scores = rng.choices(range(8), k=len(labels))
+            pos, neg = [[s for y, s in zip(labels, scores) if y == cls] for cls in (1, 0)]
+            wins = sum((a > b) + .5 * (a == b) for a in pos for b in neg)
+            self.assertEqual(M._auc(labels, scores), wins / (len(pos) * len(neg)))
+        self.assertEqual(M._auc([0, 1] * 50000, [1, 1] * 50000), .5)
+
     """The gate's own metric functions against hand-worked values (no project needed)."""
 
     def test_rmse_and_mae(self):

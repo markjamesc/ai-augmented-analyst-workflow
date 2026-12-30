@@ -4,6 +4,10 @@ All notable changes to this design draft are recorded here. Dates are America/Ch
 
 ## Unreleased
 
+- V3 Milestone 12 brings model verification, experiments, root-cause analysis and tradeoffs to the slim harness, including supported combinations and a blind Stage 3 mode check. It tightens score comparisons, withdrawn-plan fallback, attribution checks and tradeoff figures.
+  - Stage 4 isolation supports R through system alternatives. Feasibility can check eligible rows. Fragility compares inputs and limits robustness claims after pair withdrawals. Executive briefs name the recommendation and remove repeated findings.
+  - PDF action checks handle wrapping and typography. Framing accepts more verbatim rejections and explicit confirmations. Relock checks respect current approvals, hold checks recognize attached units and monitoring distinguishes reviews across locks. The orchestration guide covers chat confirmations and Analyst sign-off.
+
 - V3 Milestone 10 adds optional cost and benefit tradeoffs with locked Stakeholder figures, independent net benefit checks, break-even and single-figure sensitivity. Synthetic experiment and ordinary fixtures reach G5P. Mode A and B combinations have focused contract tests only.
 
 - V3 Milestone 9 adds optional root-cause analysis with a reviewed plan, reconciled mix and rate contributions, data-quality fallback and checked Stage 5 attribution.

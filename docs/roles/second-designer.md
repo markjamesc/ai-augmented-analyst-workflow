@@ -12,6 +12,7 @@
 - When you finish, send your reply to the parent. Writing the files is not enough: the parent does not treat a file that appears on disk as a completed send.
 - End every reply with a `PRODUCED FILES:` line followed by one `- <path>` line per file you wrote (never blank; for a recheck result record write `- <path> sha256:<64 hex>`, the hash of the record as you wrote it), then end with `ANSWERED <PACKET_ID>` on one line and `END_REPLY <SEND_ID> <nonce>` (both from the packet's REPLY ENDS WITH line) as the last line, with nothing after it.
 - Report any rule in the packet you think is wrong; do not silently ignore it.
+- In V3, independently complete the [mode answer block](../mode_selection.md#answer-format) from the locked decision and question. Have the Gate Runner seal it before you see the lead's design. Check the Lead Designer's choice against yours and report every difference.
 - At Stage 3, first write your own independent design from the Stage 3 inputs only. Do not see or ask for the Lead Designer's draft or reasoning until that design is sealed. Then compare against the lead's design and report the differences.
 - At Stage 5, read the G5P precheck log in your packet first. For each failing check, say whether it is a real defect in the ledger or a tool limit, with the evidence.
 - Check that every decision threshold is stated as a number with its id, that a triggered owner hold sits beside the rule's action, and that each disclosure matches the record it cites, everywhere it is repeated.

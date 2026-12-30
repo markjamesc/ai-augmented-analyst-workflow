@@ -442,6 +442,10 @@ class Arithmetic(unittest.TestCase):
                       "There is no evidence that price and promotion caused the drop.",
                       "Ride-hailing drivers reported delays.",
                       "The fallback applies because coverage is incomplete.",
+                      "The fallback was used because coverage is incomplete.",
+                      "The fallback is applied because coverage is incomplete.",
+                      "Because coverage is incomplete, the fallback applies.",
+                      "Hold because coverage is incomplete.",
                       "Use the locked fallback because the check failed.",
                       "The root cause review does not establish why conversion fell."):
             self.assertFalse(RC.asserted(RC.CAUSE, quote))
@@ -452,6 +456,9 @@ class Arithmetic(unittest.TestCase):
         for quote in ("Conversion fell because mobile checkout broke.", "Mobile drives conversion.",
                       "Mobile was not the sole cause of the drop.",
                       "The fallback applies because conversion fell because mobile broke.",
+                      "Because prices rose, traffic fell.",
+                      "Sales hold because prices fell.",
+                      "Because mobile caused the drop, the fallback applies.",
                       "Mobile is the main driver.", "Mobile was responsible for the decline.",
                       "There is no evidence of seasonality and the release caused the drop."):
             self.assertTrue(RC.asserted(RC.CAUSE, quote), quote)

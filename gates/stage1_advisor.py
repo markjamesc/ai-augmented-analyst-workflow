@@ -414,7 +414,7 @@ def final_confirmation(prompt, reply, stage):
     body = re.fullmatch(r"(.+) Do you confirm it\?", match[2], re.I)
     if not body or not re.search(r"\w", body[1]):
         return False
-    return bool(re.fullmatch(r"(?:yes|yep|correct|approved|yes\. i confirm|(?:yes,? )?(?:i confirm(?: it)?|confirmed|that['’]s right))[.!]?",
+    return bool(re.fullmatch(r"(?:yes|yep|correct|approved|yes\. i confirm(?: it)?|yep, confirmed|(?:yes,? )?(?:i confirm(?: it)?|confirmed|that['’]s right))[.!]?",
                              SH.norm(reply), re.I))
 
 

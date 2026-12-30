@@ -95,6 +95,10 @@ def prose(root, stage, expected):
             if family == directory / "lock.json":
                 # integrity() binds every lock version to a PASS. Only approval is free text.
                 yield path, read(path)["approval"] or ""
+            elif n <= 2 and family.name == "mode_records.json":
+                from . import modes
+                for value in modes.disclosure(read(path)):
+                    yield path, value
             elif n == 2 and path.suffix == ".json":
                 require(family.name in ("stage2_catalog.json", "stage2_profile.json")
                         and json.dumps(read(path), sort_keys=True) == expected,
@@ -109,6 +113,11 @@ def prose(root, stage, expected):
                         data, _ = sensitivity.declaration(Path(root))
                         for value in sensitivity.disclosure(data):
                             yield path, "Design text " + " ".join(value.split())
+            elif n == 3 and family.name in ("modes.json", "root_cause_plan.json", "tradeoff_plan.json", "experiment_design.json"):
+                from . import modes
+                if path == newest(versions(family)):
+                    for value in modes.disclosure(read(path)):
+                        yield path, value
             elif n == 3 and family == directory / "plausible_ranges.json":
                 from pathlib import Path
                 from gates import fragility

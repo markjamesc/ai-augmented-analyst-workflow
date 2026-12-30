@@ -134,7 +134,7 @@ def status(root):
 def parser():
     cli = argparse.ArgumentParser(prog="python3 -m gates.harness")
     commands = cli.add_subparsers(dest="action", required=True)
-    for name in ("commitments", "sensitivity", "fragility", "holds", "register-holds", "identity", "feasibility", "exec-brief", "signoff-brief", "stage2-skip",
+    for name in ("outcomes", "mode-check", "commitments", "sensitivity", "fragility", "holds", "register-holds", "identity", "feasibility", "exec-brief", "signoff-brief", "stage2-skip",
                  "init", "signoff", "catalog", "gate", "verify", "lock", "stakeholder", "review", "tool-run", "timing", "status"):
         p = commands.add_parser(name)
         p.add_argument("root", type=Path)
@@ -153,6 +153,10 @@ def parser():
             p.add_argument("--stage", required=True, type=int, choices=(1, 2, 5))
         if name == "stage2-skip":
             p.add_argument("--reason", required=True)
+        if name == "outcomes":
+            p.add_argument("--db", type=Path, required=True)
+            p.add_argument("--looks", type=Path, required=True)
+            p.add_argument("--reason")
         if name == "init":
             p.add_argument("--simulation", action="store_true")
             p.add_argument("--complexity-mode", choices=("standard", "complex"), default="standard")
@@ -190,7 +194,15 @@ def dispatch(root, a, cmd):
         start = read(root / "run_start.json")
         if str(start.get("workflow_version", "")).lower().startswith("v2") or "workflow_version" not in start:
             raise ValueError(f"legacy run requires recorded workflow_commit {start.get('workflow_commit')}")
-    if a.action == "commitments":
+    if a.action == "outcomes":
+        from . import outcomes
+        print(outcomes.collect(root, a.db, a.looks, a.reason))
+    elif a.action == "mode-check":
+        from . import modes
+        evidence.validate_run(root, 3)
+        modes.precheck(root)
+        print("Mode design checks passed")
+    elif a.action == "commitments":
         print(commitments.freeze(root, a.domain, a.ledger, a.new))
     elif a.action == "sensitivity":
         data = sensitivity.report(root)
@@ -275,7 +287,7 @@ def main(argv=None):
             try:
                 return dispatch(root, a, argv[split+1:])
             finally:
-                if a.action not in ("commitments", "verify", "status", "sensitivity", "exec-brief", "signoff-brief"):
+                if a.action not in ("mode-check", "commitments", "verify", "status", "sensitivity", "exec-brief", "signoff-brief"):
                     timing(root, event)
         finally:
             os.close(handle)

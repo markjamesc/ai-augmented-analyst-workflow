@@ -351,6 +351,15 @@ def assignments(g, p, outputs):
         return external_assignments(g, p, outputs)
     require(db["engine"] == "sqlite" and g.use(snap["path"])["sha256"] == snap["sha256"],
             "Use the verified SQLite assignment snapshot")
+    query = assignment_query(p)
+    _, rows, total, identity = sql_select_only.run_sqlite_identified(
+        safe_rel(g.root, snap["path"]), query, snap["id"], max_rows=1000000)
+    require(identity == dict(id=snap["id"], sha256=snap["sha256"]) and rows and total == len(rows),
+            "Verify assignment query coverage")
+    return assignment_rows(p, outputs, rows)
+
+
+def assignment_query(p):
     a = p["assignment"]
     table, unit, arm, at = (a[k] for k in ("table", "unit_column", "arm_column", "assigned_at_column"))
     where = ""
@@ -363,10 +372,11 @@ def assignments(g, p, outputs):
                sum(case when length(trim([{unit}])) > 0 then 1 else 0 end),
                (SELECT count(distinct [{unit}]) FROM [{table}]{where})
                FROM [{table}]{where} GROUP BY [{arm}], [{at}]"""
-    _, rows, total, identity = sql_select_only.run_sqlite_identified(
-        safe_rel(g.root, snap["path"]), query, snap["id"], max_rows=1000000)
-    require(identity == dict(id=snap["id"], sha256=snap["sha256"]) and rows and total == len(rows),
-            "Verify assignment query coverage")
+    return query
+
+
+def assignment_rows(p, outputs, rows):
+    require(rows, "Missing assignments")
     names = {r["value"]: r["id"] for r in p["arms"]}
     counts, times = dict.fromkeys(ARMS, 0), []
     prior_looks = looks(outputs)[:-1] if p["stopping"]["kind"] == "sequential" else []
@@ -427,7 +437,11 @@ def moments(row, kind):
 
 
 def account(g, p, outputs, data):
-    counts, start, end, enrollment = assignments(g, p, outputs)
+    return account_rows(p, data, assignments(g, p, outputs))
+
+
+def account_rows(p, data, assigned):
+    counts, start, end, enrollment = assigned
     primary = p["primary_metric"]
     retained = {}
     stats = {}

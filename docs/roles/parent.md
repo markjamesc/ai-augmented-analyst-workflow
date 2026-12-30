@@ -4,7 +4,7 @@
 
 **Active in.** All stages.
 
-In V3, record the builder session and preserve independent first responses before comparison. Keep the Stage 2 schema confirmation short. Send only the term and failure type back after post-lock feasibility. Follow [re-entry rules](../reentry.md) for Stakeholder acceptance.
+In V3, record the builder session and preserve independent first responses before comparison. Use the [blind mode check](../orchestration_templates.md#blind-mode-check) before sharing the Stage 3 design. Have the Gate Runner seal the reviewer's choice. Resolve every difference with the Lead Designer before lock. Keep the Stage 2 schema confirmation short. Send only the term and failure type back after post-lock feasibility. Follow [re-entry rules](../reentry.md) for Stakeholder acceptance.
 
 **Slimmed workflow profile & start-of-run check.** At the start of every run, before any stage work, have the Gate Runner run `python3 -m gates.version_check` and continue only on PASS. Operate under the slimmed workflow profile (docs/stages.md): no per-message hash/byte/ack bookkeeping, no separate Coordinator/Gate Runner sign-off for each small step, no second Stage 1 reviewer; on a mid-run tool bug, fix, disclose and continue; the Stakeholder locks Stages 1, 2 and 5. Where the instructions below describe heavier steps, this profile supersedes them.
 
