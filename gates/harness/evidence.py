@@ -3,7 +3,7 @@ import re
 import time
 from pathlib import Path
 
-from gates import lock_mode, stage1_advisor, stakeholder
+from gates import lineage, lock_mode, stage1_advisor, stakeholder
 from gates.attempt import attempt_id_problem, attempt_id_shape_problem, new_attempt_id
 from gates.common import ToolError, sha256_file
 from gates import provenance, feasibility, review_identity
@@ -119,6 +119,8 @@ def history(root):
 
 
 def inputs(root, stage):
+    # Recursive input and stage inventories bind every snapshot, original CSV
+    # and lineage revision, including their mtimes, to each applicable PASS.
     paths = [root / "run_start.json", *files(root / "input")]
     paths.extend(versions(root / "gates/commitments/stage1.json"))
     for n in range(1, stage + 1):
@@ -150,6 +152,8 @@ def inputs(root, stage):
 
 
 def current(root, stage, approval=None):
+    if stage >= 3 or (stage == 2 and approval is None):
+        lineage.check_meaning_lock(root)
     path = latest(root / "gates", f"stage{stage}_gate.json")
     rec = structural(root, path)
     if stage == 4 and rec["verdict"] == "PASS":
@@ -267,6 +271,8 @@ def _stated_lock(words):
 
 
 def prerequisites(root, stage):
+    if stage >= 3:
+        lineage.check_meaning_lock(root)
     for n in range(1, stage):
         gate, rec = current(root, n)
         directory = root / f"stage{n}"
@@ -331,8 +337,10 @@ def integrity(root):
     for p in files(root / "stage1"):
         require(p.stat().st_mtime_ns >= (root / "run_start.json").stat().st_mtime_ns,
                 "Stage 1 predates run start")
-    require(set(files(root / "input")) == {root / "input" / p for p in ("brief.md", "data.sqlite")},
-            "undeclared input file")
+    expected = {root / "input" / p for p in ("brief.md", "data.sqlite")}
+    if "snapshots" in start:
+        expected.update(lineage.verify_snapshots(root, lineage.approved_snapshots(root, start)))
+    require(set(files(root / "input")) == expected, "undeclared input file")
     for name in ("brief.md", "data.sqlite"):
         p = root / "input" / name
         require(p.stat().st_mode & 0o777 == 0o444 and start["inputs"][name] == sha256_file(p),
@@ -355,6 +363,8 @@ def lock(root, stage, by, approval):
     by = by.strip()
     by = by.upper() if by.upper() == lock_mode.SIM_LOCK else by.lower()
     label = lock_mode.mode(root)
+    if stage == 2 and by == "parent":
+        lineage.check_meaning_lock(root)
     if stage != 5 and not (stage == 2 and by == "parent"):
         lock_mode.check(root, stage, by, label, approval)
     validate_run(root, stage)

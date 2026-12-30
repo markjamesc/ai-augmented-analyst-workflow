@@ -4,12 +4,26 @@ import re
 import sqlite3
 from contextlib import closing
 
+from gates import lineage
 from gates.common import sha256_file
 from .files import base, capture_metadata, files, latest, newest, next_path, read, require, save, version, versions
 
 
 def catalog(root):
-    db = root / "input/data.sqlite"
+    start = root / "run_start.json"
+    config = read(start) if start.exists() else {}
+    if "snapshots" not in config:
+        return _schema(root / "input/data.sqlite")
+    snapshots = lineage.approved_snapshots(root, config)
+    lineage.verify_snapshots(root, snapshots)
+    result = _schema(root / "input/data.sqlite")
+    require(result["db_sha256_before"] == config["inputs"]["data.sqlite"], "changed primary snapshot")
+    result["sources"] = {name: _schema(root / item["path"]) for name, item in snapshots.items()}
+    lineage.verify_snapshots(root, snapshots)
+    return result
+
+
+def _schema(db):
     before = sha256_file(db)
     with closing(sqlite3.connect(db.as_uri() + "?mode=ro&immutable=1", uri=True)) as conn:
         conn.row_factory = sqlite3.Row
@@ -99,6 +113,8 @@ def prose(root, stage, expected):
                 from . import modes
                 for value in modes.disclosure(read(path)):
                     yield path, value
+            elif n == 2 and family == root / lineage.FAMILY:
+                continue  # All versions checked independently by validate_prelock.
             elif n == 2 and path.suffix == ".json":
                 require(family.name in ("stage2_catalog.json", "stage2_profile.json")
                         and json.dumps(read(path), sort_keys=True) == expected,
@@ -146,6 +162,14 @@ def prose(root, stage, expected):
             yield path, path.read_text()
 
 
+def check_statistics(body, allowed, brief, expected, label, hint="", *, workflow=False):
+    for token in quantities(WORKFLOW.sub(" ", body) if workflow else body):
+        require(token in allowed, f"{label}: possible live statistic {token!r}{hint}")
+    for match in STAT.finditer(body):
+        require(match[0].lower() in brief.lower() or match[0].lower() in expected.lower(),
+                f"{label}: possible live statistic {match[0]!r}")
+
+
 def validate(root, stage=2, approval=None):
     rounds = root / "logs/stakeholder"
     first = root / "stage1"
@@ -161,7 +185,11 @@ def validate(root, stage=2, approval=None):
         directory = root / "stage2"
         latest(directory, "stage2_question.md", "stage2_framing.md")
         require(any(base(p).name in names for p in directory.glob("*.json")), "missing catalog")
-    expected = json.dumps(catalog(root), sort_keys=True)
+    schema = catalog(root)
+    if stage >= 2 and lineage.enabled(root):
+        lineage.validate_prelock(root, schema)
+        lineage.check_meaning_lock(root, candidate=stage == 2, schema=schema)
+    expected = json.dumps(schema, sort_keys=True)
     brief = (root / "input/brief.md").read_text()
     allowed = set(quantities(brief)) | set(quantities(expected))
     for source in sources:
@@ -185,8 +213,4 @@ def validate(root, stage=2, approval=None):
             if path.is_relative_to(root / "stage3"):
                 line = DESIGN_TOKEN.sub(" ", line)
                 line = re.sub(r"^TOLERANCE +\w+ +[0-9.eE+-]+ +", "", line)
-            for token in quantities(WORKFLOW.sub(" ", line)):
-                require(token in allowed, f"{path.name}: possible live statistic {token!r}{hint}")
-            for match in STAT.finditer(line):
-                require(match[0].lower() in brief.lower() or match[0].lower() in expected.lower(),
-                        f"{path.name}: possible live statistic {match[0]!r}")
+            check_statistics(line, allowed, brief, expected, path.name, hint, workflow=True)

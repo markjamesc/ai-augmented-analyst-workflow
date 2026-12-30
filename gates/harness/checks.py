@@ -291,6 +291,9 @@ def _schema_tables(catalog_dict):
         if isinstance(columns, dict):
             columns = columns.get("columns", [])
         tables[name.lower()] = {str(col["name"] if isinstance(col, dict) else col).lower() for col in columns}
+    for source in catalog_dict.get("sources", {}).values():
+        for name, fields in _schema_tables(source).items():
+            tables.setdefault(name, set()).update(fields)
     return tables
 
 

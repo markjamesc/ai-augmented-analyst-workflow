@@ -2,12 +2,13 @@
 import re
 import sqlite3
 import time
-from contextlib import closing
+from contextlib import ExitStack, closing
 from decimal import Decimal, InvalidOperation
 
 from gates.common import ToolError, sha256_file
 from gates.fragility import OPS
 from gates.lock_mode import SIM_LOCK
+from gates import lineage
 from gates.harness import catalog, checks
 from gates.harness.files import latest, next_path, read, ref, require, save, versions
 
@@ -138,25 +139,38 @@ def check_populations(root):
 
 def count_gaps(db, table, fields, group=None):
     """Count rows and missing values, with one scan for all fields of a group."""
-    missing = [f"sum({c} IS NULL OR upper(trim({c}, ?1)) IN ('', 'NA', 'N/A'))" for c in map(quote, fields)]
+    missing = [f"sum({lineage.missing_sql(c)})" for c in map(quote, fields)]
     where = ""
     if group:
         terms = group["terms"]
         db.create_function("eligible_row", len(terms), lambda *values: all(
             selects(v, op, literal) for v, (_, _, op, literal) in zip(values, terms)), deterministic=True)
         where = f" WHERE eligible_row({', '.join(quote(name) for _, name, _, _ in terms)})"
-    total, *gaps = db.execute(f"SELECT count(*), {', '.join(missing)} FROM {quote(table)}{where}",
-                              (" \t\n\r\v\f",)).fetchone()
+    total, *gaps = db.execute(f"SELECT count(*), {', '.join(missing)} FROM {quote(table)}{where}").fetchone()
     return {field: (total, n) for field, n in zip(fields, gaps)}
 
 
-def assess(db, schema, decision, question):
+def assess(db, schema, decision, question, *, sources=None):
     tables, scope, groups, terms = plan(schema, decision, question)
     require(terms, "no declared terms")
-    broken = {row[0].lower() for row in db.execute("PRAGMA foreign_key_check")}
+    # Keep physical tables separate even when two sources use the same name.
+    relations = {}
+    broken = set()
+    for conn, metadata in sources or [(db, schema)]:
+        broken.update((conn, row[0].lower()) for row in conn.execute("PRAGMA foreign_key_check"))
+        for table, fields in checks._schema_tables(metadata).items():
+            relations.setdefault(table, []).append((conn, fields))
     for g in groups:
-        g["counts"] = {t: count_gaps(db, t, sorted(f for owner, f in g["covers"] if owner == t), g)
-                       for t in {owner for owner, _ in g["covers"]}}
+        g["counts"] = {}
+        for table in {owner for owner, _ in g["covers"]}:
+            for conn, fields in relations[table]:
+                targets = sorted(f for owner, f in g["covers"] if owner == table and f in fields)
+                if targets and all(name in fields for _, name, _, _ in g["terms"]):
+                    g["counts"][conn, table] = count_gaps(conn, table, targets, g)
+            for owner, field in g["covers"]:
+                if owner == table:
+                    require(any(t == table and field in counts for (_, t), counts in g["counts"].items()),
+                            "FEASIBILITY_CONDITION_INVALID fields must share a physical table")
     rows = []
     for term, is_table in sorted(terms.items()):
         owner, _, field = term.rpartition(".")
@@ -166,27 +180,28 @@ def assess(db, schema, decision, question):
         if not targets:
             failures.add("field_absent")
         for table in targets:
-            relation = quote(table)
             if table not in tables:
                 failures.add("table_absent")
-            elif is_table:
-                if not db.execute(f"SELECT 1 FROM {relation} LIMIT 1").fetchone():
-                    failures.add("table_unpopulated")
-            elif field not in tables[table]:
+            elif not is_table and field not in tables[table]:
                 failures.add("field_absent")
-            else:
-                subsets = [g for g in conditions if (table, field) in g["covers"]]
-                # A table without the condition fields is still checked in full.
-                counts = [g["counts"][table][field] for g in subsets]
-                if not subsets or field in scope:
-                    counts.append(count_gaps(db, table, [field])[field])
+            for conn, fields in relations.get(table, []):
+                if not is_table and field not in fields:
+                    continue
+                if (conn, table) in broken:
+                    failures.add("join_integrity")
+                if is_table:
+                    if not conn.execute(f"SELECT 1 FROM {quote(table)} LIMIT 1").fetchone():
+                        failures.add("table_unpopulated")
+                    continue
+                counts = [g["counts"][conn, table][field] for g in conditions
+                          if field in g["counts"].get((conn, table), {})]
+                if not counts or field in scope:
+                    counts.append(count_gaps(conn, table, [field])[field])
                 for total, gaps in counts:
                     if not total or gaps == total:
                         failures.add("field_unpopulated")
                     elif gaps * 10 >= total:
                         failures.add("field_incomplete")
-            if table in broken:
-                failures.add("join_integrity")
         failure = next((f for f in ("table_absent", "field_absent", "table_unpopulated",
                                     "field_unpopulated", "join_integrity", "field_incomplete") if f in failures), None)
         level = "yes" if not failure else "partly" if failure == "field_incomplete" else "no"
@@ -200,6 +215,10 @@ def compute(root, created):
     lock_path = latest(root / "stage2", "lock.json")
     lock = read(lock_path)
     require(type(created) is int and lock["locked_at_epoch_ns"] <= created, "invalid feasibility time")
+    extra = {}
+    unassigned = []
+    if lineage.enabled(root):
+        extra["lineage"], unassigned = lineage.verify_postlock(root, with_unassigned=True)
     snapshot = root / "input/data.sqlite"
     digest = read(root / "run_start.json")["inputs"]["data.sqlite"]
     require(sha256_file(snapshot) == digest, "snapshot changed")
@@ -209,9 +228,20 @@ def compute(root, created):
     schema = read(latest(directory, "stage2_catalog.json", "stage2_profile.json"))
     question = latest(directory, "stage2_question.md", "stage2_framing.md").read_text()
     check_populations(root)
-    with closing(sqlite3.connect(snapshot.as_uri() + "?mode=ro&immutable=1", uri=True)) as db:
-        db.execute("PRAGMA query_only=ON")
-        rows = assess(db, schema, checks.stage1_content(root / "stage1"), question)
+    decision = checks.stage1_content(root / "stage1")
+    if "sources" in schema:
+        snapshots = lineage.approved_snapshots(root)
+        lineage.verify_snapshots(root, snapshots)
+        try:
+            with ExitStack() as stack:
+                sources = [(stack.enter_context(closing(lineage.readonly(root / item["path"]))),
+                            schema["sources"][name]) for name, item in snapshots.items()]
+                rows = assess(None, schema, decision, question, sources=sources)
+        finally:
+            lineage.verify_snapshots(root, snapshots)
+    else:
+        with closing(lineage.readonly(snapshot)) as db:
+            rows = assess(db, schema, decision, question)
     require(sha256_file(snapshot) == digest, "snapshot changed")
     rounds = versions(root / "logs/stakeholder/stage2.md")
     accepted = set()
@@ -220,13 +250,21 @@ def compute(root, created):
         old = read(locks[-2])
         if str(rounds[-1].relative_to(root)) not in {a["path"] for a in old["artifacts"]}:
             accepted = set(rounds[-1].read_text().splitlines())
+    report = extra.get("lineage", {})
     reopen = []
+    for row in report.get("terms", []):
+        term = row["term_id"]
+        for code in row["defects"]:
+            if row["ruling"] != "partly" or f"FEASIBILITY_ACCEPT {term} {code}" not in accepted:
+                reopen.append(dict(term=term, failure_type=code))
+    for _, code in unassigned:
+        reopen.append(dict(term="lineage", failure_type=code))
     for row in rows:
         if row["feasible"] == "partly":
             row["meaning_holds"] = f"FEASIBILITY_ACCEPT {row['term']} field_incomplete" in accepted
         if row["feasible"] != "yes" and not row.get("meaning_holds"):
             reopen.append({k: row[k] for k in ("term", "failure_type")})
-    return dict(schema="v3/feasibility/1", emitted_by="gates.harness.reentry", stage2_lock=ref(root, lock_path),
+    return dict(**extra, schema="v3/feasibility/1", emitted_by="gates.harness.reentry", stage2_lock=ref(root, lock_path),
                 snapshot_sha256=digest, terms=rows, result="REOPEN" if reopen else "PASS",
                 created_epoch_ns=created), reopen
 

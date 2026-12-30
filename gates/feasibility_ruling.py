@@ -447,3 +447,45 @@ def owner_decision_checks(root, od):
     if dec == "stop" and not (text(q) and STOP_RE.search(q)):
         probs.append("a stop decision needs the owner's stop words")
     return not probs, ("; ".join(probs) if probs else f"owner decided {dec} in his captured words")
+
+
+def lineage_checks(g, framing, post_lock=False, *, proceed=False, within=(), conditions=()):
+    """Project G2's Stakeholder lock covers the framing, including its lineage ref."""
+    import sqlite3
+    from pathlib import Path
+    from gates import lineage
+    from gates.harness.files import latest, ref, require
+
+    root = Path(g.root).resolve()
+    try:
+        if not lineage.enabled(root):
+            return
+        path = latest(root / "stage2", "lineage.json")
+        require(framing.get("lineage") == ref(root, path), lineage.CHANGED)
+        g.use(str(path.relative_to(root)))
+        g.use("run_start.json")
+        for snapshot in lineage.verify_snapshots(root, lineage.approved_snapshots(root)):
+            g.use(str(snapshot.relative_to(root)))
+        lineage.validate_prelock(root)
+        if post_lock:
+            report, unassigned = lineage.verify_postlock(root, with_unassigned=True)
+            by = {_n(c["term"]): c for c in conditions}
+
+            def covered(row):
+                term = row["term_id"]
+                condition = by.get(_n(term))
+                if term not in within or not condition:
+                    return False
+                # A measured bound only covers lineage defects named in the owner's limit.
+                return condition.get("bound") is None or all(
+                    re.search(r"\b" + re.escape(code) + r"\b", condition["limit"], re.I)
+                    for code in row["defects"])
+
+            permitted = proceed or (not unassigned and all(
+                covered(row) for row in report["terms"] if row["ruling"] == "partly"))
+            g.add("Lineage feasibility", report["ruling"] == "yes" or
+                  (report["ruling"] == "partly" and permitted), report)
+        else:
+            g.add("Structural lineage", True)
+    except (ValueError, KeyError, TypeError, AttributeError, OSError, sqlite3.Error) as exc:
+        g.add("Lineage", False, str(exc))

@@ -126,6 +126,9 @@ class SyntheticRun:
         self.framing()
         self.close(2)
         self.cli("feasibility")
+        return self.design_files()
+
+    def design_files(self):
         return [self.put("stage3/stage3_design.md", "Threshold stage4/track_a.sql stage4/run_track_a.py stage4/track_b.R"),
                 self.put("stage3/fixtures.json", {"fixtures": [{"id": "edge", "inputs": [1], "expected": {"answer": 1}}]}),
                 self.put("stage3/stage3_fixtures.py", "# synthetic"),

@@ -1,5 +1,6 @@
 """Command line for the slim workflow harness."""
 import argparse
+import csv
 import fcntl
 import json
 import os
@@ -11,7 +12,7 @@ import sys
 import time
 from pathlib import Path
 
-from gates import commitments, sensitivity, fragility, holds, executive_brief, lock_mode, feasibility, review_identity
+from gates import lineage, commitments, sensitivity, fragility, holds, executive_brief, lock_mode, feasibility, review_identity
 from gates.common import ToolError, sha256_bytes, sha256_file
 from . import catalog, evidence
 from .checks import record_stage2_no_surprise_skip
@@ -20,6 +21,8 @@ from .files import (capture_metadata, complexity_mode, latest, next_path, read, 
 
 
 def init(root, args):
+    specs = getattr(args, "source", [])
+    require(args.db or specs, "init requires --db or --source")
     mode = complexity_mode(args.complexity_mode)
     report = workflow()
     require(report["version_check"] == "PASS", report["version_output"])
@@ -29,8 +32,14 @@ def init(root, args):
         (root / name).mkdir(parents=True)
     timing(root, "run_start")
     timing(root, "version_check")
+    extra = {}
+    primary = args.db
+    if specs:
+        extra["snapshots"] = lineage.freeze_sources(root, specs)
+        if not primary:
+            primary = root / next(iter(extra["snapshots"]["sources"].values()))["path"]
     hashes = {}
-    for name, source in (("brief.md", args.brief), ("data.sqlite", args.db)):
+    for name, source in (("brief.md", args.brief), ("data.sqlite", primary)):
         dest = root / "input" / name
         if source is None:
             dest.touch(exist_ok=False)
@@ -39,8 +48,12 @@ def init(root, args):
                 shutil.copyfileobj(src, out)
         dest.chmod(0o444)
         hashes[name] = sha256_file(dest)
+    if specs and args.db:
+        sources = extra["snapshots"]["sources"]
+        require("data" not in sources, "data reserved for --db")
+        sources["data"] = dict(format="sqlite", path="input/data.sqlite", sha256=hashes["data.sqlite"])
     now = time.time_ns()
-    start = save(root / "run_start.json", dict(**report, runner_files=runner_files(), simulation_mode=args.simulation, complexity_mode=mode,
+    start = save(root / "run_start.json", dict(**report, **extra, runner_files=runner_files(), simulation_mode=args.simulation, complexity_mode=mode,
                                               inputs=hashes, case_id=args.case_id, started_at=stamp(now),
                                               started_at_epoch_ns=now))
     timing(root, "start_sha256 " + sha256_file(start))
@@ -135,7 +148,7 @@ def parser():
     cli = argparse.ArgumentParser(prog="python3 -m gates.harness")
     commands = cli.add_subparsers(dest="action", required=True)
     for name in ("outcomes", "mode-check", "commitments", "sensitivity", "fragility", "holds", "register-holds", "identity", "feasibility", "exec-brief", "signoff-brief", "stage2-skip",
-                 "init", "signoff", "catalog", "gate", "verify", "lock", "stakeholder", "review", "tool-run", "timing", "status"):
+                 "init", "signoff", "lineage", "catalog", "gate", "verify", "lock", "stakeholder", "review", "tool-run", "timing", "status"):
         p = commands.add_parser(name)
         p.add_argument("root", type=Path)
         if name == "commitments":
@@ -157,12 +170,15 @@ def parser():
             p.add_argument("--db", type=Path, required=True)
             p.add_argument("--looks", type=Path, required=True)
             p.add_argument("--reason")
+        if name == "lineage":
+            p.add_argument("--post-lock", action="store_true")
         if name == "init":
             p.add_argument("--simulation", action="store_true")
             p.add_argument("--complexity-mode", choices=("standard", "complex"), default="standard")
             p.add_argument("--case-id", required=True)
             p.add_argument("--brief", type=Path)
-            p.add_argument("--db", type=Path, required=True)
+            p.add_argument("--db", type=Path)
+            p.add_argument("--source", action="append", default=[], metavar="ID=PATH")
         if name in ("gate", "verify", "lock", "stakeholder"):
             p.add_argument("stage", type=int, choices=(1, 2) if name == "stakeholder" else range(1, 6))
         if name in ("gate", "verify"):
@@ -235,6 +251,14 @@ def dispatch(root, a, cmd):
         print(executive_brief.format_analyst_signoff_brief(root))
     elif a.action == "stage2-skip":
         print(record_stage2_no_surprise_skip(root, a.reason))
+    elif a.action == "lineage":
+        if a.post_lock:
+            report = lineage.verify_postlock(root)
+            print(json.dumps(report))
+            return int(bool(report["defects"]))
+        lineage.validate_prelock(root)
+        lineage.check_meaning_lock(root)
+        print("PASS")
     elif a.action == "catalog":
         print(catalog.generate(root))
     elif a.action == "stakeholder":
@@ -294,7 +318,7 @@ def main(argv=None):
     except ToolError as exc:
         print("TOOL_ERROR", "feasibility unavailable" if a.action == "feasibility" else exc, file=sys.stderr)
         return 2
-    except (OSError, ValueError, TypeError, KeyError, AttributeError, sqlite3.Error, subprocess.SubprocessError) as exc:
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, sqlite3.Error, csv.Error, subprocess.SubprocessError) as exc:
         print("feasibility unavailable" if a.action == "feasibility" else str(exc), file=sys.stderr)
         return 2
 

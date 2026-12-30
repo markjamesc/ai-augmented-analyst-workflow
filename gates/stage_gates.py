@@ -165,6 +165,7 @@ def g2(root):
     review_checks(g, "artifacts/stage2/reviews/risk_reviewer_framing_check.json", "risk_reviewer", subj, "Risk Reviewer framing check")
     review_cost_checks(g, "2")
     stage2_conversation_checks(g, f)
+    FR.lineage_checks(g, f)
     return g.result()
 
 
@@ -559,6 +560,7 @@ def g2f(root):
               rdet if valid else (rdet + ("; not used: every partly/no limit escalated and the owner's captured decision governs"
                                           if decided else "; not used: no partly/no answer" if not needs_owner else
                                           "; the ruling is not used: escalate every partly/no limit to the owner")))
+    okd = False
     if od is not None:
         okd, detd = FR.owner_decision_checks(root, od)
         g.add("Owner decision captured in the owner's words", okd, detd)
@@ -567,13 +569,17 @@ def g2f(root):
             g.use(cap["path"])
     if isinstance(od, dict) and od.get("decision") == "stop":
         g.add("Owner decided to proceed", False, "owner chose stop (honoured whatever the conditional ruling says)")
+    esc = FR.outside(qs, conds) if needs_owner and valid else None
+    if ok2:
+        proceed = okd and od.get("decision") == "proceed"
+        within = {t["term"] for q in qs if isinstance(q, dict) for t in _rows(q.get("terms"))
+                  if text(t.get("term")) and t.get("confirmed") == "partly"} if valid and esc == [] else set()
+        FR.lineage_checks(g, fr, post_lock=True, proceed=proceed, within=within, conditions=conds)
     if needs_owner:
-        esc = FR.outside(qs, conds) if valid else None
         if valid and not esc:
             g.add("Limits within the owner's stated 2F conditions proceed", True,
                   f"every partly/no limit is within the ruling ({rdet}); no pause")
         else:
-            okd = FR.owner_decision_checks(root, od)[0] if od is not None else False
             g.add("Owner decision on partly/no", okd and isinstance(od, dict) and od.get("decision") in ("proceed", "stop"),
                   "owner_decision {decision: proceed|stop, approval_text, approval_timestamp, capture} captured in the owner's "
                   "words required when any answer is partly or no"
