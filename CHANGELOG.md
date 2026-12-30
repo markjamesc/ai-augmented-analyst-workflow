@@ -4,6 +4,8 @@ All notable changes to this design draft are recorded here. Dates are America/Ch
 
 ## Unreleased
 
+- V3 Milestone 13 adds optional multi-source lineage for joins within and across frozen SQLite and CSV inputs. Stage 2 checks structural declarations before lock and tests join integrity and data quality afterward. Stage 4 records which sources each track opened and checks them on replay.
+
 - V3 Milestone 12 brings model verification, experiments, root-cause analysis and tradeoffs to the slim harness, including supported combinations and a blind Stage 3 mode check. It tightens score comparisons, withdrawn-plan fallback, attribution checks and tradeoff figures.
   - Stage 4 isolation supports R through system alternatives. Feasibility can check eligible rows. Fragility compares inputs and limits robustness claims after pair withdrawals. Executive briefs name the recommendation and remove repeated findings.
   - PDF action checks handle wrapping and typography. Framing accepts more verbatim rejections and explicit confirmations. Relock checks respect current approvals, hold checks recognize attached units and monitoring distinguishes reviews across locks. The orchestration guide covers chat confirmations and Analyst sign-off.

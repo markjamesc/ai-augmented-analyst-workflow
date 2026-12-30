@@ -2,6 +2,8 @@
 
 See the [slim harness mode contract](harness_modes.md) for mode records, independent builds, outcome intake and worked examples.
 
+For runs with lineage, follow the [multi-source lineage role duties](multi_source_lineage.md#role-duties) when preparing the Stage 2 round and independent builds.
+
 For V3, complete the [identity command](hardened_harness.md#independent-review-and-tool-capture) after the full review or Track B capture and before the gate. Keep the first response blind. After the Stage 2 lock, run `harness feasibility "$run"` and route only term and failure type to a [new round](reentry.md).
 
 Use these templates on every V3 run for the blind Stage 3 design review, the blind Stage 5 critique and the blind Stage 4 Track B Codex run. They encode the mechanical contract the harness enforces and the operational fixes learned on the BTS airline V2 showcase. The Gate Runner runs every harness command; the Parent drafts the prompt files and checks the captured output. The evidence rules in [hardened_harness.md](hardened_harness.md#independent-review-and-tool-capture) still govern.

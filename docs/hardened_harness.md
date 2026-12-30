@@ -2,6 +2,8 @@
 
 Use this adapter for the five-stage case layout. It keeps the roles, grounding judgments and single review rounds in [stages.md](stages.md). It checks evidence and file contracts. The heavy project gates under `artifacts/` have a separate contract.
 
+For joins within a database or across frozen inputs, see [Multi-source lineage](multi_source_lineage.md) for setup, Stage 2 checks and Stage 4 replay.
+
 Run from the workflow checkout on Linux with Python 3.10+, Rscript, bubblewrap and strace. Use one run directory per case. The Gate Runner runs checks and never locks. Keep the database with the Database Connector and share only authorized packets.
 
 Use the [Stage 1 advisor procedure](stage1_advisor.md) to draft the brief before init. The Stakeholder asks in plain words. For a decision, the Lead Designer drafts the brief from the request and dictionary (names and meanings only). The Parent handles simple factual questions without starting a run. Use the [filtered view](#optional-commitment-ledger) for historical proposals only.

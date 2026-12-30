@@ -1,15 +1,19 @@
 """Synthetic structural and post-lock multi-source checks."""
 import json
 import os
+import re
+import shlex
 import sqlite3
 import unittest
 from contextlib import ExitStack, closing
 from copy import deepcopy
+from pathlib import Path
 from unittest.mock import patch
 
 from gates import feasibility, lineage, provenance, project_provenance
 from gates.common import sha256_file
 from gates.harness import catalog, checks, evidence, execution
+from gates.harness.__main__ import parser
 from gates.harness.files import next_path, read
 from gates.tests.test_hardened_harness import SyntheticRun
 from gates.tests.test_v3_provenance import requires_sandbox
@@ -932,3 +936,61 @@ class FlightWeather(SyntheticRun, unittest.TestCase):
             self.assertEqual(len(handles), 4)
             execution.recheck_snapshots(manifest, handles)
             self.assertTrue(all(item["unchanged"] for item in provenance.snapshot_files(manifest["snapshots"])))
+
+
+class LineageDocs(SyntheticRun, unittest.TestCase):
+    docs = Path(__file__).resolve().parents[2] / "docs"
+
+    def test_links_and_contract(self):
+        guide = self.docs / "multi_source_lineage.md"
+        body = guide.read_text()
+        for name in ("hardened_harness.md", "orchestration_templates.md"):
+            links = re.findall(r"\]\((multi_source_lineage\.md)(#[\w-]+)?\)", (self.docs / name).read_text())
+            self.assertTrue(links, name)
+            for path, anchor in links:
+                self.assertEqual((self.docs / path).resolve(), guide.resolve())
+                if anchor:
+                    self.assertIn("## " + anchor[1:].replace("-", " "), body.lower())
+        for phrase in ("Compatibility and opt-in", "pre-lock boundary", "Post-lock G2F feasibility",
+                       "Single-database multi-table", "Cross-database", "Role duties", "**Designer**",
+                       "**Stakeholder**", "**Gate Runner**", "stage2/lineage_v2.json", "used_sources",
+                       "LINEAGE_MEANING_CHANGED", "rc24.1", "CAST(strftime(...) AS INTEGER)"):
+            self.assertIn(phrase, body)
+        self.assertNotRegex(body, r"/(?:home/box|workspace/scratch)|run_r\d|\x40\w|(?i:philosoph\w*)")
+        commands = re.findall(r"^python3 -m gates\.harness (.+)$", body, re.M)
+        cli = parser()
+        parsed = [cli.parse_args(shlex.split(line)) for line in commands]
+        self.assertTrue(any(a.action == "init" and len(a.source) > 1 for a in parsed))
+        for command in ('catalog "$run"', 'lineage "$run"', 'lineage "$run" --post-lock',
+                        'feasibility "$run"', 'lock "$run" 2 --by stakeholder', 'gate "$run" 4',
+                        'verify "$run" 4'):
+            self.assertTrue(any(line == command or line.startswith(command + " ") for line in commands), command)
+
+    def test_worked_examples(self):
+        body = (self.docs / "multi_source_lineage.md").read_text()
+        single, cross = map(json.loads, re.findall(r"```json\n(.*?)\n```", body, re.S))
+        sql, = re.findall(r"```sql\n(.*?)\n```", body, re.S)
+        self.assertIn("CAST(strftime('%H', f.departure_utc) AS INTEGER)", sql)
+        self.assertEqual(sql.lower().count("strftime("), 1)
+        for graph_data, schemas in [
+            (single, {"data": "CREATE TABLE orders(customer_id); CREATE TABLE customers(customer_id);"}),
+            (cross, {"flights": "CREATE TABLE schedule(station, departure_utc, wind_kt);",
+                     "weather": "CREATE TABLE hourly(station_id, hour_utc, wind_ms);"})]:
+            with self.subTest(sources=list(schemas)):
+                self.root = self.home / next(iter(schemas))
+                args = []
+                for name, ddl in schemas.items():
+                    path = self.home / f"{name}.sqlite"
+                    with closing(sqlite3.connect(path)) as db:
+                        db.executescript(ddl)
+                    args.extend(["--db", path] if name == "data" else ["--source", f"{name}={path}"])
+                self.cli("init", "--case-id", "docs", "--brief", self.note, *args)
+                self.cli("catalog")
+                self.put(lineage.FAMILY, graph_data)
+                self.assertIn("PASS", self.cli("lineage"))
+
+        with closing(sqlite3.connect(self.home / "flights.sqlite")) as db:
+            db.execute("ATTACH DATABASE ? AS weather", (str(self.home / "weather.sqlite"),))
+            db.execute("INSERT INTO schedule VALUES ('A','2026-06-01T09:00:00',5)")
+            db.execute("INSERT INTO weather.hourly VALUES ('A','2026-06-01T09:00:00',1)")
+            self.assertEqual(db.execute(sql).fetchall(), [(9, 5, 3600 / 1852)])
