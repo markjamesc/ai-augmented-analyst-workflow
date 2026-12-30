@@ -222,6 +222,61 @@ class EligibleRows(unittest.TestCase):
         self.db.execute("UPDATE other SET cause=NULL")
         self.assertEqual(self.failures(LINES, "Required fields: cause"), {"cause": "field_unpopulated"})
 
+    def test_selectors_are_checked_in_their_own_table(self):
+        self.db.executescript("""CREATE TABLE audit(id INTEGER, cancelled INTEGER, delay REAL);
+            INSERT INTO audit VALUES (1, 0, 5), (2, 1, 5);
+            UPDATE flights SET cancelled=NULL WHERE id > 2; UPDATE flights SET delay=1 WHERE id <= 2;""")
+        self.schema["tables"]["audit"] = ["id", "cancelled", "delay"]
+        decision = "Required fields: audit.cancelled, flights.delay"
+        for question in ("Across rows where flights.cancelled = 0: `flights.delay`",
+                         "Across all rows: `audit.cancelled`\nAcross rows where flights.cancelled = 0: `flights.delay`"):
+            with self.subTest(question=question):
+                self.assertEqual(self.failures(question, decision), {"flights.cancelled": "field_incomplete"})
+        # Without a table name the condition applies to both tables, and both selectors are checked.
+        rows = self.assess("Across rows where cancelled = 0: `delay`", decision)
+        self.assertEqual({k: r["failure_type"] for k, r in rows.items()}, {
+            "audit.cancelled": None, "audit.delay": None, "flights.cancelled": "field_incomplete", "flights.delay": None})
+        self.db.execute("UPDATE flights SET cancelled=0")
+        self.db.execute("UPDATE flights SET delay=1")
+        self.assertFalse(self.failures("Across rows where flights.cancelled = 0: `flights.delay`", decision))
+
+    def test_checked_fields_keep_their_table(self):
+        self.schema["tables"]["other"] = ["id", "cause"]
+        late = "Across rows where flights.delay >= 15: {}"
+        with self.assertRaisesRegex(ValueError, "share a table"):
+            self.assess(late.format("`other.cause`"))
+        # A declared field in one table does not hide the same field in the other.
+        self.db.execute("UPDATE flights SET cause=NULL, delay=20")
+        rows = self.assess(late.format("`flights.cause`"), "Required fields: other.cause")
+        self.assertEqual(rows["flights.cause"], dict(term="flights.cause", feasible="no", failure_type="field_unpopulated",
+                                                     eligible_rows=["flights.delay >= 15"]))
+        self.assertNotIn("eligible_rows", rows["other.cause"])
+
+    def test_table_prefix_is_not_a_checked_field(self):
+        self.db.execute("ALTER TABLE flights ADD COLUMN flights INTEGER")
+        self.schema["tables"]["flights"].append("flights")
+        rows = self.assess("Across rows where cancelled = 0 and diverted = 0: `flights.delay`", "Required fields: flights.flights")
+        self.assertIsNone(rows["delay"]["failure_type"])
+        self.assertEqual(rows["flights.flights"], dict(term="flights.flights", feasible="no", failure_type="field_unpopulated"))
+
+    def test_dependent_conditions_draw_from_checked_rows(self):
+        lines = "Across all rows: `id`\nAcross rows where code = 'B': `delay`\nAcross rows where {}delay >= 15: `cause`"
+        # Delay is checked only on some rows, so its gaps elsewhere would silently drop rows.
+        with self.assertRaisesRegex(ValueError, "check every condition field.*repeated here: delay >= 15"):
+            self.assess(lines.format(""))
+        self.assertIn("flights.cause", self.assess(lines.format("code = 'B' and ")))
+        # The same name checked in another table settles nothing here.
+        self.schema["tables"]["other"] = ["id", "cause"]
+        self.db.execute("UPDATE flights SET cause=NULL WHERE id=2")
+        question = "Across rows where other.id = 1: `other.cause`\nAcross rows where flights.cause >= 0: `flights.delay`"
+        self.assertEqual(self.assess(question, "Required fields: other.cause")["flights.cause"]["failure_type"],
+                         "field_incomplete")
+
+    def test_quoted_numbers_are_figures(self):
+        for literal, expected in ((Decimal(5), ["5"]), ("5", ["5"]), ("14.90", ["14.90"]), ("5%", ["5"]),
+                                  ("1,500", ["1500"]), ("B", []), ("N/A", [])):
+            self.assertEqual([str(v) for v in feasibility.figures(literal)], expected)
+
     def test_values_are_data(self):
         for value, op, literal, expected in (
                 (15, ">=", 15, True), (14.99, ">=", 15, False), ("0.00", "==", 0, True), (" 9 ", ">=", 15, False),
@@ -283,9 +338,11 @@ class EligibleRowsWorkflow(SyntheticRun, unittest.TestCase):
             # The catalog numbers its columns, so the general scan alone would admit this one.
             self.put("stage2/stage2_question_v2.md", LINES.replace(">= 15", ">= 5"))
             self.assertIn("FEASIBILITY_CONDITION_UNSOURCED 5", str(self.gate(2, 1)))
-            self.put("stage2/stage2_question_v3.md", LINES.replace("= 1:", "= 1 or `diverted` = 1:"))
+            self.put("stage2/stage2_question_v3.md", LINES.replace("flights.cancelled = 1", "`cancelled` = '5'"))
+            self.assertIn("FEASIBILITY_CONDITION_UNSOURCED 5", str(self.gate(2, 1)))
+            self.put("stage2/stage2_question_v4.md", LINES.replace("= 1:", "= 1 or `diverted` = 1:"))
             self.assertIn("FEASIBILITY_CONDITION_INVALID", str(self.gate(2, 1)))
-            self.put("stage2/stage2_question_v4.md", LINES)
+            self.put("stage2/stage2_question_v5.md", LINES)
             self.close(2)
         self.assertFalse([s for s in calls if not s.startswith("PRAGMA") and "sqlite_master" not in s])
 

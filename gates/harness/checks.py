@@ -391,7 +391,10 @@ def _missingness_scope(decision, question, refs):
         conditional = re.fullmatch(
             r"(?:all\s+)?(?:(?:eligible|non-cancell?ed(?: emergency)?) rows|"
             r"conducted searches(?:\s+search_conducted\s*=\s*1)?)", denominator, re.I)
-        (scored if ROWS_WHERE.match(denominator) else subset if conditional else whole).append(text)
+        if ROWS_WHERE.match(denominator):  # A table prefix is not a checked field.
+            scored.append(re.sub(r"\w+\.(?=\w)", "", text))
+        else:
+            (subset if conditional else whole).append(text)
 
     referenced = mentioned(decision + "\n" + question)
     population = mentioned("\n".join(whole))

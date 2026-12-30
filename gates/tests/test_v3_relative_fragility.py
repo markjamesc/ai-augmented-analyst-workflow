@@ -90,9 +90,21 @@ class Comparisons(unittest.TestCase):
         f.validate(d)
         report = f.calculate(d, dict(own=80.2, peer=80, n=802, total=1000))
         self.assertEqual(report["results"][0]["nearest_flip"]["change"], "-2")
-        # A count limit may fall between whole numbers.
-        self.assertEqual(gap(design(branch("shift", dict(PLAIN, ratio=1.5)), unit="count"), 5, 3),
-                         (True, "4.5", "0.5", "wait", "wait"))
+
+    def test_count_actions_are_attainable(self):
+        def count(operator, own, peer, ratio=1.5):
+            return gap(design(branch("shift", dict(PLAIN, operator=operator, ratio=ratio)), unit="count"), own, peer)
+        # No count reaches a limit of 4.5, so there is no tie and the next whole number decides.
+        self.assertEqual(count(">", 5, 3), (True, "4.5", "0.5", None, "wait"))
+        self.assertEqual(count(">", 4, 3), (False, "4.5", "-0.5", None, "shift"))
+        self.assertEqual(count("==", 5, 3), (False, "4.5", "0.5", None, "wait"))
+        self.assertEqual(count("==", 7, 4), (False, "6", "1", "shift", "wait"))
+        self.assertEqual(count(">", 6, 4), (False, "6", "0", "wait", "shift"))
+        self.assertEqual(count(">=", 1, 0), (True, "0", "1", "shift", None))
+        # The action past the limit comes from the count itself, not from a point between counts.
+        d = design(branch("audit", dict(input="own", operator=">=", threshold=5)), branch("shift", dict(PLAIN, ratio=1.5)),
+                   unit="count")
+        self.assertEqual(gap(d, 4, 3)[3:], (None, "audit"))
 
     def test_unassessable_inputs_have_no_gap(self):
         report = f.calculate(design(), dict(own=80))

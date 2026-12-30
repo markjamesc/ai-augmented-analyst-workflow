@@ -409,7 +409,7 @@ def binding_conditions(rule, values, trial):
 
 
 def gaps(rule, values, post_hoc):
-    """Exact distance of each comparison from its limit, and the action at and past it."""
+    """Exact distance of each comparison from its limit, and the attainable actions at and past it."""
     tiny = Fraction(1, 10**30)
     for name, c in comparisons(rule).items():
         key = c["input"]
@@ -418,13 +418,14 @@ def gaps(rule, values, post_hoc):
 
         def action_at(x):
             trial = {**values, key: x}
-            # Skip the whole-number test for counts because the limit can fall between counts.
-            possible = x >= 0 if unit == "count" else feasible(unit, x)
-            return decide(rule, trial) if possible and ratios(rule, trial, key) else None
+            return decide(rule, trial) if feasible(unit, x) and ratios(rule, trial, key) else None
         met = condition_matches(rule, c, values)
         # From a tie, move to the side where the comparison changes.
         up = value < target or value == target and OPS[c["operator"]](target + tiny, target) != met
-        past = target + tiny if up else target - tiny
+        if unit == "count":  # The limit can fall between counts. Only a whole number can be reached.
+            past = Fraction(math.floor(target) + 1 if up else math.ceil(target) - 1)
+        else:
+            past = target + tiny if up else target - tiny
         yield dict(condition=name, input=key, compare_to=c["compare_to"], met=met,
                    unit="percentage_points" if unit == "percent" else unit, input_value=plain(value),
                    limit_value=plain(target), gap=plain(value - target),

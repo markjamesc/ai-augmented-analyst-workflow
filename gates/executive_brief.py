@@ -7,7 +7,7 @@ from textwrap import shorten
 from gates import stage1_advisor as advisor
 from gates.common import sha256_file
 from gates.fragility import normalized
-from gates.harness.checks import LIMIT, LIMITS_HEADING, hold_terms, latest_submission, locked_holds, stage2_skip
+from gates.harness.checks import LIMIT, LIMITS_HEADING, latest_submission, locked_holds, stage2_skip
 from gates.harness.files import base, latest, read, require, versions
 
 
@@ -102,28 +102,46 @@ def rule_actions(root):
     return {rule["otherwise"], *(b["action"] for b in rule["branches"])} if rule else set()
 
 
-def reviewed_recommendation(data, decision, actions):
-    """The submission's recommendation, only when it names the locked action and no other."""
+# Words that can reverse, delay or qualify a recommendation, wherever they appear.
+DOUBT = re.compile(r"\?|n['’]t\b|\b(?:not|never|no|none|nobody|nothing|neither|nor|cannot|without|against|avoid|reject\w*|"
+                   r"oppos\w*|instead|rather|unless|until|if|but|however|although|though|except|pending|wait|later|defer\w*|"
+                   r"postpon\w*|paus\w*|halt|stop|abandon\w*|drop\w*|withdr\w*|revers\w*|reconsider\w*|keep|"
+                   r"unchanged|away|zero)\b", re.I)
+# An instruction has one verb. A second verb or an aside can turn it into a statement about the action.
+ASIDE = re.compile(r"[;:—–]| - |\b(?:is|are|was|were|be|has|have|had|do|does|did|will|would|shall|should|could|can|may|"
+                   r"might|must|seems?|looks?|appears?|fails?|only)\b", re.I)
+TARGETS = {"to", "toward", "towards", "into", "in", "at", "across"}
+
+
+def reviewed_recommendation(data, decision, actions, locked):
+    """The submission's first sentence, only when it plainly recommends the locked action.
+
+    It must open like the locked option, say where the action applies and name no other action.
+    Later sentences can raise doubt but are never shown, because nothing ties them to the action.
+    """
     text = data.get("recommendation")
     if not isinstance(text, str) or not text.strip():
         return None
     text = re.sub(r"^Recommendation\s*[:—-]\s*", "", plain(text), flags=re.I)
+    if any(f"_{a}_" in f"_{normalized(text)}_" for a in actions - {normalized(decision)}):
+        return None
+    first, *later = re.split(r"(?<=[.!?])\s+", text)
+    body, title = first.rstrip(".!"), decision
     letter = option_letter(decision)
     if letter:
-        names = set(re.findall(r"\bOption ([A-Z])\b", text)) == {letter}
-        named = "Option " + letter
-    else:
-        named = plain(decision)
-        words = f"_{normalized(text)}_"
-        names = f"_{normalized(named)}_" in words and not any(
-            f"_{a}_" in words for a in actions - {normalized(decision)})
-    if not names:
-        return None
-    for part in re.split(r"(?<=[.!?])\s+", text):
-        before = part.lower().partition(named.lower())
-        if before[1] and re.search(r"\b(?:not|never|no|against|avoid|reject|instead of|rather than)\b|n['’]t\b", before[0]):
+        name = re.match(r"Option [A-Z]\W+([^.:]+)", locked or "")
+        label = re.fullmatch(rf"(.+?)\s*\(Option {letter}\)", body)
+        if not name or not label or {x.upper() for x in re.findall(r"\boption ([a-z])\b", text, re.I)} != {letter}:
             return None
-    return text[0].upper() + text[1:]
+        body, title = label[1], name[1]
+    wanted, words = normalized(title).split("_"), normalized(body).split("_")
+    shared = next((i for i, pair in enumerate(zip(wanted, words)) if pair[0] != pair[1]), min(len(wanted), len(words)))
+    if shared < (min(2, len(wanted)) if letter else len(wanted)) or not TARGETS.intersection(words[shared:shared + 1]):
+        return None
+    target = re.split(r"[^A-Za-z0-9]+", body, maxsplit=shared)[-1]
+    if ASIDE.search(target) or DOUBT.search(" ".join([target, *later])):
+        return None
+    return first[0].upper() + first[1:]
 
 
 def locked_option(body, decision):
@@ -254,44 +272,81 @@ def single_limits(rows):
         yield f"Could not assess {', '.join(names)} due to {reason}."
 
 
+OUTCOME = (r",? (?:it |the rule )?would (?P<still>still )?(?:have )?(?:choose|chosen|select|selected) "
+           r"(?P<action>.+?)\.?")
+
+
+def moved(key, change, unit):
+    """The direction, name and size that state one numeric change."""
+    verb, adjective = ("lowering|reducing", "lower") if change.startswith("-") else ("raising|increasing", "higher")
+    size = re.escape(change.lstrip("-")) + ("(?: (?:percentage )?points)?" if unit == "percentage_points" else "")
+    return verb, adjective, re.escape(plain(key)), size
+
+
+def single_wording(row, basis):
+    """Conditions that state exactly this row's tested change, or None."""
+    flip = row["nearest_flip"]
+    if row["unit"] != "category":
+        if not flip:  # No sentence about one change covers a whole range.
+            return None
+        verb, adjective, name, size = moved(row["variable_id"], flip["change"], row["unit"])
+        return (rf"(?:{verb}) (?:the )?{name} by {size}|"
+                rf"(?:if )?(?:an? |the )?{name} (?:were |was |had been )?{adjective} by {size}")
+    before = row["baseline_value"]
+    others = [a for a in row["tested_range"] if a != before]
+    if len(others) != 1:
+        return None
+    had = "(?:were|was|had been)"
+    name, value, usual = (re.escape(plain(str(x))) for x in (row["variable_id"], others[0], before))
+    forms = [rf"if (?:the )?{name} {had} {value}(?: instead of {usual})?"]
+    if (before, others[0]) == ("met", "failed"):
+        # A failed condition is the plain opposite of its name or its declared basis.
+        noun, _, available = plain(row["variable_id"]).rpartition(" ")
+        if noun and available == "available":
+            forms.append(rf"if (?:the |usable )?{re.escape(noun)} {had} (?:missing|unavailable|not available)")
+        test = "(?: under the locked (?:test|rule))?"
+        found = re.fullmatch(rf"whether any (?:(\S+) )?(\S+) (?:is|are) (.+?){test}\.?", basis, re.I)
+        if found:
+            kind, thing, state = (re.escape(x or "") for x in found.groups())
+            forms.append(rf"if no (?:{kind} )?{thing} {had} {state}{test}")
+    return "|".join(forms)
+
+
+def joint_wording(row, baseline):
+    """Conditions that state exactly this pair's change, or None when a single change also matters."""
+    flip = row["nearest_flip"]
+    if not flip or set(row["each_alone"].values()) != {baseline}:
+        return None
+    parts = [moved(k, flip["changes"][k], row["units"][k]) for k in row["pair"]]
+    forms = []
+    for (verb, _, name, size), (then, _, other, amount) in (parts, parts[::-1]):
+        again = rf"(?:(?:{then}) )?" if verb == then else rf"(?:{then}) "
+        forms.append(rf"(?:{verb}) (?:the )?{name} by {size} and {again}(?:the )?{other} by {amount}")
+    return "|".join(forms)
+
+
 def unstated(record, stated, ranges):
-    """Drop a finding only when one reviewed fragility sentence gives its input, outcome and size."""
+    """Keep each finding unless a reviewed fragility sentence gives the same change and the same outcome."""
     baseline = record["baseline_action"]
-    lines = [part for item in stated if re.search(r"\b(?:fragil|flip|sensitiv)", item, re.I)
-             for part in re.split(r"(?<=[.!?])\s+", item) if re.search(r"\b(?:would|flips?|switch(?:es)?)\b", part, re.I)]
-    basis = {r["id"]: r["basis"] for r in ranges}
-    keys = {r["variable_id"] for r in record["results"]} | {k for r in record.get("comparisons", ())
-                                                            for k in (r["input"], r["compare_to"])}
-    terms = {k: hold_terms(plain(k) + " " + basis.get(k, "")) - {"whether", "some"} for k in keys}
-
-    def given(inputs, action, *sizes):  # Each size lists its acceptable spellings.
-        own = [terms[k].difference(*(terms[o] for o in keys if o != k)) for k in inputs]
-        return any(re.search(r"\b" + re.escape(name_action(action)) + r"\b", line, re.I)
-                   and all(words & hold_terms(line) for words in own)
-                   and all(any(re.search(rf"(?<![\d.]){re.escape(s)}(?!\.?\d)", line) for s in size) for size in sizes)
-                   for line in lines)
-
-    def sizes(change, value):
-        return [change.lstrip("-"), value]
-
-    def single(row):
-        flip = row["nearest_flip"]
-        if row["post_hoc"] or row["result"] == "not_assessable" or not baseline:
-            return False
-        size = [sizes(flip["change"], flip["value"])] if flip and flip["change"] is not None else []
-        return given([row["variable_id"]], row["alternative_action"] if flip else baseline, *size)
-
-    def comparison(row):
-        return not row["post_hoc"] and row["action_past_limit"] is not None and given(
-            [row["input"], row["compare_to"]], row["action_past_limit"], [figure(abs(Decimal(row["gap"])))])
-
-    def joint(row):
-        flip = row["nearest_flip"]
-        return flip and not row["post_hoc"] and given(
-            row["pair"], row["alternative_action"], *(sizes(flip["changes"][k], flip["values"][k]) for k in row["pair"]))
-    return [[r for r in rows if not said(r)] for rows, said in (
-        (record["results"], single), (record.get("comparisons", ()), comparison),
-        ((record.get("combined") or {}).get("results", ()), joint))]
+    basis = {r["id"]: plain(r["basis"]) for r in ranges}
+    rows, pairs = record["results"], (record.get("combined") or {}).get("results", [])
+    wordings = [(row, joint_wording(row, baseline) if "pair" in row else
+                 single_wording(row, basis.get(row["variable_id"], "")))
+                for row in [*rows, *pairs] if not row["post_hoc"] and row["result"] != "not_assessable"]
+    said = {}
+    for item in stated:
+        if not re.search(r"\b(?:fragil|flip|sensitiv)", item, re.I):
+            continue
+        for line in re.split(r"(?<=[.!?])\s+", item):
+            hits = [(i, match) for i, (_, form) in enumerate(wordings)
+                    if form and (match := re.fullmatch(f"(?:{form}){OUTCOME}", line, re.I))]
+            if len(hits) == 1:  # A sentence that fits two inputs identifies neither.
+                i, match = hits[0]
+                still = wordings[i][0]["nearest_flip"] and match["still"] or ""
+                said.setdefault(i, set()).add((still + match["action"]).lower())
+    told = [id(row) for i, (row, _) in enumerate(wordings)
+            if said.get(i) == {name_action(row["alternative_action"] or baseline).lower()}]
+    return [[r for r in group if id(r) not in told] for group in (rows, pairs)]
 
 
 def finish_limits(directory, stated=()):
@@ -307,8 +362,8 @@ def finish_limits(directory, stated=()):
             yield ("No changes were tested. Only the current gap is shown." if record.get("comparisons") else
                    "Fragility could not be assessed. " + " ".join(record.get("limitations") or [sentence(record["reason"]).capitalize()]))
         declared = versions(directory.parent / "stage3/plausible_ranges.json")
-        rows, comparisons, pairs = unstated(record, stated, read(declared[-1]).get("ranges", []) if declared else [])
-        yield from (gap_limit(row, baseline) for row in comparisons)
+        rows, pairs = unstated(record, stated, read(declared[-1]).get("ranges", []) if declared else [])
+        yield from (gap_limit(row, baseline) for row in record.get("comparisons", ()))
         yield from single_limits([r for r in rows if not r["post_hoc"]])
         yield from ("Post hoc. " + line for line in single_limits([r for r in rows if r["post_hoc"]]))
         combined = record.get("combined")
@@ -340,8 +395,8 @@ def format_stage5_executive_brief(run_dir):
         action = option[0] + " — " + action
     if normalized(action) == normalized(decision) or re.fullmatch(r"Option [A-Z]\.?", action):
         # A bare label says too little. Use reviewed text about the same action.
-        action = (reviewed_recommendation(data, decision, rule_actions(root))
-                  or locked_option(first, decision) or action)
+        locked = locked_option(first, decision)
+        action = reviewed_recommendation(data, decision, rule_actions(root), locked) or locked or action
     raw_lines = conclusion.read_text().splitlines()
     section_limits = []
     in_limits = False

@@ -8,7 +8,7 @@ from decimal import Decimal, InvalidOperation
 from gates.common import ToolError, sha256_file
 from gates.fragility import OPS
 from gates.lock_mode import SIM_LOCK
-from gates.harness import checks
+from gates.harness import catalog, checks
 from gates.harness.files import latest, next_path, read, ref, require, save, versions
 
 
@@ -61,13 +61,21 @@ def eligible_rows(schema, question):
             owner, _, name = field.lower().rpartition(".")
             terms.append((owner, name, op, literal))
         used = {name for _, name, _, _ in terms}
-        fields = {n for n in names if re.search(rf"(?<!\w){re.escape(n)}(?!\w)", body, re.I)}
+        owners = [t for t in tables if used <= tables[t] and all(o in ("", t) for o, _, _, _ in terms)]
+        # Keep the table with each field, because two tables can share a field name.
+        # A name before a dot is a table, even when a column shares it.
+        fields, covers = set(), set()
+        for name in names:
+            for match in re.finditer(rf"(?:(?<!\w)(\w+)\.)?(?<!\w){re.escape(name)}(?!\.?\w)", body, re.I):
+                named = match[1] and match[1].lower()
+                homes = {(t, name) for t in owners if name in tables[t] and named in (None, t)}
+                valid(homes, "every field must share a table with the condition fields")
+                fields.add(name)
+                covers |= homes
         valid(fields, "names no catalog field to check")
         valid(not used & fields, "a field cannot select its own rows")
-        owners = [t for t in tables if used <= tables[t] and all(o in ("", t) for o, _, _, _ in terms)]
-        valid(all(any(f in tables[t] for t in owners) for f in fields),
-              "every field must share a table with the condition fields")
-        found.append(dict(text=text, terms=terms, used=used, fields=fields, owners=owners))
+        found.append(dict(text=text, terms=terms, covers=covers, tests={t[1:] for t in terms},
+                          selectors={(t, name) for t, _ in covers for name in used}))
     return found
 
 
@@ -80,18 +88,38 @@ def plan(schema, decision, question):
     refs = {k: re.compile(rf"(?<!\w){re.escape(k)}(?!\w)", re.I) for k in names}
     scope = checks._missingness_scope(" ".join(declared), question, refs)
     groups = eligible_rows(schema, question)
-    checked = set(scope)
-    waiting = list(groups)
-    while ready := [g for g in waiting if g["used"] <= checked]:
-        checked.update(*(g["fields"] for g in ready))
+    covered = set().union(*(g["covers"] for g in groups))
+    conditional = {field for _, field in covered}
+
+    def settled(group):
+        """A selector needs its own check on every row this condition draws from."""
+        return all(field in scope or field in conditional and (table, field) not in covered or any(
+            (table, field) in g["covers"] and g["tests"] <= group["tests"] for g in done)
+            for table, field in group["selectors"])
+    waiting, done = list(groups), []
+    while ready := [g for g in waiting if settled(g)]:
+        done.extend(ready)
         waiting = [g for g in waiting if g not in ready]
-    require(not waiting, "FEASIBILITY_CONDITION_INVALID check every condition field over all rows or within "
-            "earlier eligible rows: " + "; ".join(g["text"] for g in waiting))
+    require(not waiting, "FEASIBILITY_CONDITION_INVALID check every condition field over all rows or on another "
+            "line whose conditions are repeated here: " + "; ".join(g["text"] for g in waiting))
+    checked = scope | conditional
     terms = {k: table for k, table in declared.items() if table or k.split(".")[-1] in checked}
     for field in checked:
         if not any(k.endswith("." + field) for k in declared):
             terms.setdefault(field, False)
+    # A declaration for one table never stands in for the same field name in another.
+    for table, field in sorted(covered.union(*(g["selectors"] for g in groups))):
+        if terms.get(field) is not False:
+            terms.setdefault(f"{table}.{field}", False)
     return tables, scope, groups, terms
+
+
+def figures(literal):
+    """Numbers a condition states. Quotes do not exempt them."""
+    if isinstance(literal, Decimal):
+        return [literal]
+    found = map(checks._NUMBER.fullmatch, catalog.quantities(literal))
+    return [Decimal(m[1].replace(",", "")) for m in found if m]
 
 
 def check_populations(root):
@@ -103,7 +131,7 @@ def check_populations(root):
     _, _, groups, _ = plan(schema, checks.stage1_content(root / "stage1"), question)
     approved = {value for value, _ in checks.numeric_parameters(root)} | {Decimal(0), Decimal(1)}
     for group in groups:
-        unsourced = [str(v) for _, _, _, v in group["terms"] if isinstance(v, Decimal) and abs(v) not in approved]
+        unsourced = [str(v) for _, _, _, literal in group["terms"] for v in figures(literal) if abs(v) not in approved]
         require(not unsourced, f"FEASIBILITY_CONDITION_UNSOURCED {', '.join(unsourced)} in {group['text']!r}. "
                 "Use a number from the brief or a Stage 1 PARAM")
 
@@ -127,14 +155,14 @@ def assess(db, schema, decision, question):
     require(terms, "no declared terms")
     broken = {row[0].lower() for row in db.execute("PRAGMA foreign_key_check")}
     for g in groups:
-        g["counts"] = {t: count_gaps(db, t, sorted(g["fields"] & tables[t]), g)
-                       for t in g["owners"] if g["fields"] & tables[t]}
+        g["counts"] = {t: count_gaps(db, t, sorted(f for owner, f in g["covers"] if owner == t), g)
+                       for t in {owner for owner, _ in g["covers"]}}
     rows = []
     for term, is_table in sorted(terms.items()):
         owner, _, field = term.rpartition(".")
         targets = [term] if is_table else ([owner] if owner else [t for t in tables if field in tables[t]])
         failures = set()
-        conditions = [g for g in groups if not is_table and field in g["fields"]]
+        conditions = [g for g in groups if not is_table and any((t, field) in g["covers"] for t in targets)]
         if not targets:
             failures.add("field_absent")
         for table in targets:
@@ -147,7 +175,7 @@ def assess(db, schema, decision, question):
             elif field not in tables[table]:
                 failures.add("field_absent")
             else:
-                subsets = [g for g in conditions if table in g["owners"]]
+                subsets = [g for g in conditions if (table, field) in g["covers"]]
                 # A table without the condition fields is still checked in full.
                 counts = [g["counts"][table][field] for g in subsets]
                 if not subsets or field in scope:
