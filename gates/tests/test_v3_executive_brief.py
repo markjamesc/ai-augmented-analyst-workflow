@@ -21,7 +21,7 @@ OPTIONS = """# Decision
 - Option A takes priority over Option B.
 """
 LOCKED = "Option A — Shift Volume Now. Move share toward the most reliable carriers."
-REVIEWED = "Recommendation: shift volume toward carriers X and Y (Option A). They led in every week."
+REVIEWED = "Recommendation: shift volume now toward carriers X and Y (Option A). They led in every week."
 
 
 def flip(key, action, value="failed", change=None, unit="category", baseline="met", **extra):
@@ -59,10 +59,10 @@ class Brief(unittest.TestCase):
 class Recommendation(Brief):
     def test_reviewed_sentence(self):
         # Only the sentence tied to the locked action is shown.
-        self.assertEqual(self.recommended(recommendation=REVIEWED), "Shift volume toward carriers X and Y (Option A).")
+        self.assertEqual(self.recommended(recommendation=REVIEWED), "Shift volume now toward carriers X and Y (Option A).")
 
     def test_wording_against_the_locked_action_is_not_used(self):
-        shift = "Shift volume toward carriers X and Y"
+        shift = "Shift volume now toward carriers X and Y"
         for text in ("Option A is not recommended. Keep allocations unchanged.",
                      "Option A should be dropped. Keep allocations unchanged.", "Take Option A off the table.",
                      "Choose Option A last.", "Halt the shift (Option A).", "Volume should stay put (Option A).",
@@ -70,13 +70,32 @@ class Recommendation(Brief):
                      shift + " (Option A)?", shift + " (Option A) was rejected.", shift + " is unwise (Option A).",
                      shift + " — a poor idea (Option A).", shift + " - a poor idea (Option A).", shift + " only after the audit (Option A).",
                      shift + " unless the audit disagrees (Option A).", shift + " (Option A). Consider option b.",
-                     "Shift volume away from carriers X and Y (Option A).", "Shift volume to no carrier (Option A).",
-                     "Shift volume (Option A).", "Shift staff toward carriers X and Y (Option A).", shift + "."):
+                     "Shift volume now away from carriers X and Y (Option A).", "Shift volume now to no carrier (Option A).",
+                     "Shift volume now (Option A).", "Shift staff now toward carriers X and Y (Option A).", shift + "."):
             with self.subTest(text=text):
                 self.assertEqual(self.recommended(recommendation=text), LOCKED)
         # Later wording that nothing ties to the action is checked but not shown.
         self.assertEqual(self.recommended(recommendation=shift + " (Option A). The status quo is preferable."),
                          shift + " (Option A).")
+
+    def test_qualifier_in_the_locked_name_is_kept(self):
+        for text in ("Shift volume toward carriers X and Y after a one-year moratorium (Option A).",
+                     "Shift volume toward carriers X and Y (Option A).",
+                     "Shift volume later toward carriers X and Y (Option A).",
+                     "Shift volume now toward carriers X and Y after a one-year moratorium (Option A).",
+                     "Shift volume now toward carriers X and Y following the audit (Option A).",
+                     "Shift volume now toward carriers X and Y in 2028 (Option A).",
+                     "Shift volume now toward carriers X and Y in two years (Option A).",
+                     "Shift volume now toward carriers X and Y (Option A). Begin after a one-year moratorium."):
+            with self.subTest(text=text):
+                self.assertEqual(self.recommended(recommendation=text), LOCKED)
+        # A scope qualifier counts as much as timing.
+        self.write("stage1/stage1_decision.md", "## Options\n- Option A — Restrict Weak Routes Only: Leave the rest alone.")
+        for text, expected in (("Restrict weak routes at both hubs (Option A).",
+                                "Option A — Restrict Weak Routes Only. Leave the rest alone."),
+                               ("Restrict weak routes only at both hubs (Option A).",
+                                "Restrict weak routes only at both hubs (Option A).")):
+            self.assertEqual(self.recommended(recommendation=text), expected)
 
     def test_locked_name_may_contain_a_restricting_verb(self):
         self.write("stage1/stage1_decision.md", "## Options\n- Stop pilot: End it.\n- Expand: Open two sites.")
@@ -132,6 +151,9 @@ class Fragility(Brief):
               "- The fragility check found flips. If usable evidence had been missing, it would choose Option C. "
               "If no carrier were clearly stronger, it would choose Option B. "
               "If no route were clearly weak, it would still choose Option A.\n- It gives no likelihood.")
+
+    ROUTE = ("Operational Action: Option A\n## Limits\n- Fragility: noted. "
+             "If no {}route were clearly weak, it would choose Option B.")
 
     def record(self, *rows, **extra):
         self.write("stage5/fragility.json", dict(dict(baseline_action="option_a", withdrawn=[], results=list(rows)), **extra))
@@ -192,12 +214,32 @@ class Fragility(Brief):
     def test_sentence_that_fits_two_inputs_hides_neither(self):
         self.record(flip("north_found", "option_b"), flip("south_found", "option_b"))
         self.write("stage3/plausible_ranges.json", dict(ranges=[
-            dict(id=k + "_found", basis=f"Whether any {k}ern route is clearly weak") for k in ("north", "south")]))
-        stated = "Operational Action: Option A\n## Limits\n- Fragility: noted. If no {}route were clearly weak, it would choose Option B."
-        self.assertIn("If north found were failed", self.lines(stated.format(""))[0])
-        line, = self.lines(stated.format("northern "))
+            dict(id=k + "_found", basis="Whether any route is clearly weak") for k in ("north", "south")]))
+        line, = self.lines(self.ROUTE.format(""))
+        self.assertIn("If north found were failed", line)
+        self.assertIn("If south found were failed", line)
+
+    def test_qualifier_in_the_basis_must_be_stated(self):
+        def bases(*names):
+            self.record(*(flip(k + "_found", "option_b") for k in names))
+            self.write("stage3/plausible_ranges.json", dict(ranges=[
+                dict(id=k + "_found", basis=f"Whether any {k}ern route is clearly weak") for k in names]))
+
+        # One finding, so only the missing qualifier keeps the generated line.
+        bases("north")
+        self.assertEqual(self.lines(self.ROUTE.format("northern ")), [])
+        for other in ("", "southern ", "northern regional "):
+            with self.subTest(other=other):
+                line, = self.lines(self.ROUTE.format(other))
+                self.assertIn("If north found were failed", line)
+        bases("north", "south")
+        line, = self.lines(self.ROUTE.format("northern "))
         self.assertNotIn("north", line)
         self.assertIn("If south found were failed", line)
+        # A narrower sentence does not state a broader finding either.
+        self.record(flip("carve_found", "option_b"))
+        self.assertEqual(self.lines(self.ROUTE.format("")), [])
+        self.assertEqual(len(self.lines(self.ROUTE.format("northern "))), 1)
 
     def test_direction_and_whole_range_must_match(self):
         stated = "Operational Action: Option A\n## Limits\n- Fragility is high. {}"

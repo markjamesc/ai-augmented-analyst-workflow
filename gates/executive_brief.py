@@ -105,18 +105,24 @@ def rule_actions(root):
 # Words that can reverse, delay or qualify a recommendation, wherever they appear.
 DOUBT = re.compile(r"\?|n['’]t\b|\b(?:not|never|no|none|nobody|nothing|neither|nor|cannot|without|against|avoid|reject\w*|"
                    r"oppos\w*|instead|rather|unless|until|if|but|however|although|though|except|pending|wait|later|defer\w*|"
-                   r"postpon\w*|paus\w*|halt|stop|abandon\w*|drop\w*|withdr\w*|revers\w*|reconsider\w*|keep|"
+                   r"postpon\w*|delay\w*|moratorium|after|following|once|when|upon|next|eventually|"
+                   r"paus\w*|halt|stop|abandon\w*|drop\w*|withdr\w*|revers\w*|reconsider\w*|keep|"
                    r"unchanged|away|zero)\b", re.I)
 # An instruction has one verb. A second verb or an aside can turn it into a statement about the action.
 ASIDE = re.compile(r"[;:—–]| - |\b(?:is|are|was|were|be|has|have|had|do|does|did|will|would|shall|should|could|can|may|"
                    r"might|must|seems?|looks?|appears?|fails?|only)\b", re.I)
+# A locked option that sets its own timing leaves no room for another date.
+TIMING = re.compile(r"\b(?:now|immediate(?:ly)?|today|tomorrow|(?:day|week|month|quarter|year)s?|spring|summer|autumn|fall|"
+                    r"winter|January|February|March|April|May|June|July|August|September|October|November|December|"
+                    r"(?:FY|[QH])\d+|20\d\d)\b", re.I)
 TARGETS = {"to", "toward", "towards", "into", "in", "at", "across"}
 
 
 def reviewed_recommendation(data, decision, actions, locked):
     """The submission's first sentence, only when it plainly recommends the locked action.
 
-    It must open like the locked option, say where the action applies and name no other action.
+    It must open with the locked option's full name, so a qualifier such as "Now" is never dropped.
+    It must then say where the action applies, name no other action and add no date to a locked timing.
     Later sentences can raise doubt but are never shown, because nothing ties them to the action.
     """
     text = data.get("recommendation")
@@ -135,10 +141,12 @@ def reviewed_recommendation(data, decision, actions, locked):
             return None
         body, title = label[1], name[1]
     wanted, words = normalized(title).split("_"), normalized(body).split("_")
-    shared = next((i for i, pair in enumerate(zip(wanted, words)) if pair[0] != pair[1]), min(len(wanted), len(words)))
-    if shared < (min(2, len(wanted)) if letter else len(wanted)) or not TARGETS.intersection(words[shared:shared + 1]):
+    size = len(wanted)
+    if words[:size] != wanted or not TARGETS.intersection(words[size:size + 1]):
         return None
-    target = re.split(r"[^A-Za-z0-9]+", body, maxsplit=shared)[-1]
+    target = re.split(r"[^A-Za-z0-9]+", body, maxsplit=size)[-1]
+    if TIMING.search(locked or title) and TIMING.search(target):
+        return None
     if ASIDE.search(target) or DOUBT.search(" ".join([target, *later])):
         return None
     return first[0].upper() + first[1:]
@@ -308,7 +316,7 @@ def single_wording(row, basis):
         found = re.fullmatch(rf"whether any (?:(\S+) )?(\S+) (?:is|are) (.+?){test}\.?", basis, re.I)
         if found:
             kind, thing, state = (re.escape(x or "") for x in found.groups())
-            forms.append(rf"if no (?:{kind} )?{thing} {had} {state}{test}")
+            forms.append(rf"if no {kind + ' ' if kind else ''}{thing} {had} {state}{test}")
     return "|".join(forms)
 
 
