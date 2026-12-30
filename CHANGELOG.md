@@ -2,7 +2,9 @@
 
 All notable changes to this design draft are recorded here. Dates are America/Chicago.
 
-## Unreleased
+## v3.0.0 (2026-12-30)
+
+V3 adds provenance and read-only Stage 4 isolation; the Stage 2 boundary and post-lock feasibility; fragility and structured holds; adversarial testing; the optional commitment ledger; the notification-only monitor; four optional analysis modes plus the mode-selection guide; and multi-source lineage.
 
 - V3 Milestone 13 adds optional multi-source lineage for joins within and across frozen SQLite and CSV inputs. Stage 2 checks structural declarations before lock and tests join integrity and data quality afterward. Stage 4 records which sources each track opened and checks them on replay.
 

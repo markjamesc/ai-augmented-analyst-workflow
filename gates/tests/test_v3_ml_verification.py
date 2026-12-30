@@ -42,7 +42,7 @@ def prepare(root, mode, legacy=False):
     F.build_r_project(str(root), last=3, extras=settings)
     F.add_stage2(str(root), str(root.parent / "pin"))
     if not legacy:
-        T._edit_json(root, PP.PIN, lambda p: p.update(workflow_version="v3.0.0-dev"))
+        T._edit_json(root, PP.PIN, lambda p: p.update(workflow_version="v3.0.0"))
     F.add_feasibility(str(root))
     F.add_stage3(str(root), design_extra=extra)
     for gid in ("G1", "G2", "G2F", "G3S", "G3K"):
@@ -434,7 +434,7 @@ class PlantedDefects(unittest.TestCase):
         self.assertTrue(any("WARNING" in c["detail"] for c in result["checks"] if ML.R_LEAK in c["check"]))
 
     def test_missing_v3_design_is_never_legacy(self):
-        F.wj(self.root, PP.PIN, dict(workflow_version="v3.0.0-dev"))
+        F.wj(self.root, PP.PIN, dict(workflow_version="v3.0.0"))
         gate = Gate("G3", str(self.root))
         ML.project_design(gate, "A", {})
         self.assertIn(ML.D_DECLARED, T.failing(gate.result()))

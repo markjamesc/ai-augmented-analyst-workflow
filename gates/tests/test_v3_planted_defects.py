@@ -63,7 +63,7 @@ def preserve(row, case, defect):
     index.append(dict(case_id=case["id"], mechanism=cls, invariant_id=adv.INVARIANTS[cls],
                       discovery_source="Independent rate_rule/1 mutation audit", input_ref=name,
                       expected_failure_signal=signal(assess(small, cls, defect)[0]),
-                      defect_id=defect, introduced_version="v3.0.0-dev", retired=None))
+                      defect_id=defect, introduced_version="v3.0.0", retired=None))
     path.write_text(json.dumps(index, indent=2) + "\n")
 
 

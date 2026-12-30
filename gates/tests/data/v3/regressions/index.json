@@ -11,7 +11,7 @@
       "observed_branch": "threshold_met"
     },
     "defect_id": "J1",
-    "introduced_version": "v3.0.0-dev",
+    "introduced_version": "v3.0.0",
     "retired": null
   },
   {
@@ -26,7 +26,7 @@
       "observed_branch": "threshold_not_met"
     },
     "defect_id": "X1",
-    "introduced_version": "v3.0.0-dev",
+    "introduced_version": "v3.0.0",
     "retired": null
   },
   {
@@ -41,7 +41,7 @@
       "observed_branch": "threshold_not_met"
     },
     "defect_id": "N1",
-    "introduced_version": "v3.0.0-dev",
+    "introduced_version": "v3.0.0",
     "retired": null
   },
   {
@@ -56,7 +56,7 @@
       "observed_branch": "threshold_met"
     },
     "defect_id": "Z1",
-    "introduced_version": "v3.0.0-dev",
+    "introduced_version": "v3.0.0",
     "retired": null
   },
   {
@@ -71,7 +71,7 @@
       "observed_branch": "threshold_met"
     },
     "defect_id": "R1",
-    "introduced_version": "v3.0.0-dev",
+    "introduced_version": "v3.0.0",
     "retired": null
   },
   {
@@ -86,7 +86,7 @@
       "observed_branch": "threshold_met"
     },
     "defect_id": "C1",
-    "introduced_version": "v3.0.0-dev",
+    "introduced_version": "v3.0.0",
     "retired": null
   }
 ]

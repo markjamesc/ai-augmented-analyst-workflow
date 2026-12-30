@@ -1,8 +1,8 @@
-# AI-Augmented Analyst Workflow — V3 development
+# AI-Augmented Analyst Workflow — V3
 
 Stage 1 can use an [optional commitment ledger](docs/hardened_harness.md#optional-commitment-ledger). The Designer receives a filtered view of past commitments and active holds. Only the Stakeholder can confirm a proposed value. The owner retains the full request index.
 
-**v3.0.0-dev** builds on the released **v2.0.0**. The [slim harness](docs/hardened_harness.md) records builder and reviewer identities. Stage 2 shares only structural information before lock and checks feasibility afterward. Stage 4 isolates each track with read-only inputs and records execution provenance separately from parity.
+**v3.0.0** is the current release and builds on **v2.0.0**. The [slim harness](docs/hardened_harness.md) records builder and reviewer identities. Stage 2 shares only structural information before lock and checks feasibility afterward. Stage 4 isolates each track with read-only inputs and records execution provenance separately from parity.
 
 Stage 3 locks plausible changes before execution. Stage 5 reports the nearest tested change that would alter the action, preserves the actual decision and registers structured holds after approval. See the [finish procedure](docs/hardened_harness.md#fragility-and-structured-holds).
 
