@@ -220,7 +220,9 @@ class EndToEnd(unittest.TestCase):
             with self.subTest(mode=mode):
                 T._edit_json(root, ML.LOCKED_REL, lambda d: d.update(ml_mode=mode))
                 (root / PP.OUTPUTS).unlink()
-                self.assertIn(ML.D_DECLARED, T.failing(SG.g3(str(root))))
+                result = SG.g3(str(root))
+                self.assertIn(ML.D_DECLARED, T.failing(result))
+                self.assertIn("workflow_version", next(c["detail"] for c in result["checks"] if c["check"] == ML.D_DECLARED))
                 F.wj(root, PP.OUTPUTS, outputs)
                 self.assertIn("provenance", outputs)
                 self.assertIn(ML.R_RECEIPT, T.failing(SG.g4c(str(root))))
@@ -460,6 +462,27 @@ class PlantedDefects(unittest.TestCase):
                 outputs[builder] = dict(scores=ref_of(self.root, path))
             T._edit_json(self.root, PP.OUTPUTS, lambda o: o.update(outputs=outputs))
             self.assertEqual(T.failing(T.run_execution(self.root)), expected)
+
+    def test_delivery_rounding_and_coverage(self):
+        prediction = ML.read_csv(self.root / T.ML / "predictions.csv")[0][0]
+        value = ML._decimal(prediction[".pred"])
+        design = F.rj(self.root, T.DESIGN)
+        spec = design["reconciliation"]["outputs"][1]
+        for key, rid, field, delta, count, ok in (
+                ("row_id", prediction["row_id"], ".pred", "0.000001", 1, True),
+                ("row_id", prediction["row_id"], ".pred", "0.0000011", 1, False),
+                ("row_id", prediction["row_id"], "other", "0.000001", 1, False),
+                ("row_id", "unseen", ".pred", "0", 0, False),
+                ("segment", "all", ".pred", "0", 0, True)):
+            spec.update(keys=[key], tolerance=dict(fields=[field], absolute_tolerance=1e-6))
+            path = "outputs/ra/scores.csv"
+            T._wcsv(self.root, path, [key, ".pred"], [[rid, str(value + ML._decimal(delta))]])
+            F.wj(self.root, PP.OUTPUTS, dict(outputs=dict(ra=dict(scores=ref_of(self.root, path)))))
+            gate = Gate("G4c", self.root)
+            ML.r_guard(gate, ML._Run(gate, "A", design, "ra"))
+            result = gate.result()
+            self.assertEqual(result["result"] == "PASS", ok, result)
+            self.assertIn(f"{count} rows compared", result["checks"][0]["detail"])
 
     def test_v2_without_design(self):
         shutil.rmtree(self.root / ML.ML_DIR)

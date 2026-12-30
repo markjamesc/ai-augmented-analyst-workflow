@@ -295,6 +295,11 @@ def project_design(g, d, mode, valid):
 def design_locks(g, ref, key="experiment_plan"):
     current = PP.document(g.root, PP.LOCK)
     require(ref == current[key] and ref in current["subjects"] and g.use(PP.LOCK)["sha256"], "Current lock must bind this plan")
+    withdrawals = {}
+    if key == "experiment_plan":
+        for path in (Path(g.root) / "artifacts/techlock/superseded").glob("stage3_*.json"):
+            # Supersede preserves the receipt bytes and records UTC in the filename.
+            withdrawals[sha256_file(path)] = path
     candidates = []
     for path in (Path(g.root) / "artifacts/techlock/history").glob("stage3_*.json"):
         rel = path.relative_to(g.root).as_posix()
@@ -302,12 +307,18 @@ def design_locks(g, ref, key="experiment_plan"):
         if (r.get("history") != {"path": rel} or r.get("stage") != "3" or r.get("run") != current["run"]
                 or r.get("mode") != current["mode"]):
             continue
-        line = techlock._ledger_line_for(handoff.ledger_path(g.root), sha256_file(path), r["mode"])
+        digest = sha256_file(path)
+        line = techlock._ledger_line_for(handoff.ledger_path(g.root), digest, r["mode"])
         if line:
             g.use(rel)
             binds = r.get(key) == ref and ref in r.get("subjects", [])
-            candidates.append((timestamp(r["locked_at_utc"]), line, binds))
-    require(any(binds for _, _, binds in candidates), "No completed Stage 3 lock binds these commitments")
+            withdrawn = None
+            if digest in withdrawals:
+                copy = withdrawals[digest]
+                g.use(copy.relative_to(g.root).as_posix())
+                withdrawn = datetime.strptime(copy.name.split("_")[1], "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc)
+            candidates.append((timestamp(r["locked_at_utc"]), line, binds, withdrawn))
+    require(any(lock[2] for lock in candidates), "No completed Stage 3 lock binds these commitments")
     return candidates
 
 
@@ -506,7 +517,10 @@ def evaluate(p, account_data, rows, times, locks, outputs):
     # A later pre-launch lock can withdraw a plan. Ledger order breaks timestamp ties.
     cutoff = min(start, times[0])
     last = max((lock for lock in locks if lock[0] < cutoff), default=None)
-    if p["timing"] == "already_run" or not last or not last[2]:
+    # Supersede records whole seconds. A same-second copy may be the
+    # post-assignment snapshot freeze, so count only clearly earlier withdrawals.
+    withdrawn = last and len(last) > 3 and last[3] and last[3] < cutoff.replace(microsecond=0)
+    if p["timing"] == "already_run" or not last or not last[2] or withdrawn:
         reasons.append("design_locked_late")
     if peek:
         reasons.append("peeked")
@@ -648,9 +662,9 @@ def findings(claims, rule, rows, primary, state, evidence, extra=()):
 
 def disclosures(p, state, texts):
     body = "\n".join(t or "" for t in texts.values()).lower()
-    lines = {line.strip() for line in body.splitlines()}
+    lines = {re.sub(r"^[-*+]\s+", "", line.strip()).replace("**", "").rstrip(".") for line in body.splitlines()}
     return (all(re.search(r"(?<!\w)"+re.escape(r.lower())+r"(?!\w)", body) for r in state["reasons"])
-            and all(f"breach: {m['label'].lower()}" in lines
+            and all(f"breach: {m['label'].lower()}".rstrip(".") in lines
                     for m in guards(p) if m["id"] in state["breaches"])
             and (p["timing"] != "already_run" or "locked after the experiment ran" in body))
 

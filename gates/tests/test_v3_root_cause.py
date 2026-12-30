@@ -439,6 +439,10 @@ class Arithmetic(unittest.TestCase):
                       "These are not proven causes.", "Mobile was not the main driver.",
                       "Mobile was not responsible for the drop.", "It didn't drive conversion.",
                       "There is no evidence that the release caused the drop.",
+                      "There is no evidence that price and promotion caused the drop.",
+                      "Ride-hailing drivers reported delays.",
+                      "The fallback applies because coverage is incomplete.",
+                      "Use the locked fallback because the check failed.",
                       "The root cause review does not establish why conversion fell."):
             self.assertFalse(RC.asserted(RC.CAUSE, quote))
         for word in ("due to", "because of", "drove", "driven by", "led to", "resulted in", "root cause"):
@@ -446,9 +450,25 @@ class Arithmetic(unittest.TestCase):
 
         self.assertTrue(RC.asserted(RC.CAUSE, "It does not matter, the release caused the drop."))
         for quote in ("Conversion fell because mobile checkout broke.", "Mobile drives conversion.",
+                      "Mobile was not the sole cause of the drop.",
+                      "The fallback applies because conversion fell because mobile broke.",
                       "Mobile is the main driver.", "Mobile was responsible for the decline.",
                       "There is no evidence of seasonality and the release caused the drop."):
             self.assertTrue(RC.asserted(RC.CAUSE, quote), quote)
+
+    def test_claim_and_condition_diagnostics(self):
+        procedure = "The fallback applies because coverage is incomplete."
+        for field in ("quote", "condition"):
+            claim = dict(id="C7", type="recommendation", quote=procedure,
+                         trace=dict(condition=dict(statement=procedure)))
+            self.assertTrue(RC.causal([claim], {}, {}, set()))
+            overclaim = "Traffic fell because prices rose."
+            if field == "quote":
+                claim["quote"] = overclaim
+            else:
+                claim["trace"]["condition"]["statement"] = overclaim
+            with self.assertRaisesRegex(ValueError, "C7.*because"):
+                RC.causal([claim], {}, {}, set())
 
     def test_contributor_labels(self):
         mobile = ("device", "mobile")
@@ -459,7 +479,7 @@ class Arithmetic(unittest.TestCase):
                          result_rows=[dict(dimension="device", value=value)])
             return RC.findings([claim], set(), table, contributors, ["result"])
 
-        for quote in ("Mobile is not a likely contributor.", "Mobile was not the main contributor.",
+        for quote in ("Project contributors reviewed the table.", "Mobile is not a likely contributor.", "Mobile was not the main contributor.",
                       "No contributors met the bar.", "There is no evidence mobile was a contributor."):
             self.assertTrue(check(quote, set()))
         for quote in ("Mobile was the main contributor at -0.03.", "Mobile was a contributor.",

@@ -403,7 +403,8 @@ def d_declared(g, design, md):
     if not isinstance(design, dict):
         return g.add(D_DECLARED, False, "design not loaded")
     if md is None:
-        return g.add(D_DECLARED, False, "ml_design missing (required when ml_mode is A or B)")
+        return g.add(D_DECLARED, False, "ml_design missing (required when ml_mode is A or B). "
+                     "For a legacy V2 project, pin workflow_version explicitly to v2 or v2.x.")
     return g.add(D_DECLARED, isinstance(md, dict), "ml_design present" if isinstance(md, dict) else
                  f"ml_design is {type(md).__name__}, not an object")
 
@@ -1640,17 +1641,32 @@ def r_predictions(g, c):
     return g.add(R_PRED, not probs, _join(probs, f"{len(ids)} predictions bound to manifest rows"))
 
 
+def _score_matches(actual, expected, tolerance):
+    if _close(actual, expected):
+        return True
+    width = tolerance.get("absolute_tolerance", 0)
+    if ".pred" not in (tolerance.get("fields") or []) or not _num(width) or width <= 0:
+        return False
+    a, b = _decimal(actual), _decimal(expected)
+    return a is not None and b is not None and abs(a-b) <= decimal.Decimal(str(width))
+
+
 def _delivery_problems(g, c):
     """Compare each builder's delivered model scores with its own prediction evidence."""
     outputs, _, _ = _snap_json(g, OUTPUTS_REL)
     if g.gate_id == "G4ML" and "outputs" not in _dict(outputs):
         # Standalone ML evidence can precede reconciliation. G4c requires a current G4b.
-        return []
+        return [], "0 rows compared (delivery pending)"
     delivered = _dict(_dict(_dict(outputs).get("outputs")).get(c.builder))
     predictions = {r["row_id"]: r[".pred"] for r in c.predictions or []}
     fallback = _dict(c.receipt).get("fallback_applied")
-    problems = []
-    for name in _dict(_dict(c.md).get("model_only")).get("outputs") or []:
+    model = _dict(_dict(c.md).get("model_only"))
+    specs = _dict(_dict(c.design_in).get("reconciliation")).get("outputs") or []
+    problems, counts = [], {}
+    for name in model.get("outputs") or []:
+        counts[name] = 0
+        spec = next((s for s in specs if _dict(s).get("name") == name), {})
+        tolerance = _dict(spec.get("tolerance"))
         ref = _dict(delivered.get(name))
         snap = _snap(g, ref.get("path"))
         if snap["err"] or snap["sha"] != ref.get("sha256"):
@@ -1665,16 +1681,22 @@ def _delivery_problems(g, c):
                 problems.append(f"{name}: fallback_applied contradicts receipt")
                 break
             rid = row.get("row_id")
-            if rid in predictions and ".pred" in header and not _close(row[".pred"], predictions[rid]):
+            if rid not in predictions or ".pred" not in header:
+                continue
+            counts[name] += 1
+            if not _score_matches(row[".pred"], predictions[rid], tolerance):
                 problems.append(f"{name}: .pred differs from predictions.csv for row_id {rid!r}")
                 break
-    return problems
+        expected = "row_id" in (spec.get("keys") or header) and ".pred" in (model.get("score_fields") or [])
+        if expected and not counts[name]:
+            problems.append(f"{name}: expected .pred for shared row_id values")
+    return problems, f"{sum(counts.values())} rows compared" + "".join(f", {k}={v}" for k, v in counts.items())
 
 
 def r_guard(g, c):
     if c.mode == "A":
-        problems = _delivery_problems(g, c)
-        return g.add(R_GUARD, not problems, _join(problems, "no conflicting shared scores or fallback flags"))
+        problems, detail = _delivery_problems(g, c)
+        return g.add(R_GUARD, not problems, "; ".join([detail, *problems]))
     miss = c.missing("md", "receipt")
     if miss:
         return g.add(R_GUARD, False, miss)

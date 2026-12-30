@@ -56,10 +56,13 @@ def plan(trial):
     return p
 
 
-def design(root, trial):
+def design(root, trial, veto=False):
     (X.design if trial else F.add_stage3)(root)
     d = F.rj(root, ML.DESIGN_REL)
     p = plan(trial)
+    if veto:
+        p["bar"].update(threshold="MARGIN", value=100)
+        d["decision_thresholds"].append(dict(id="MARGIN", value=100, statement="Require at least 100 in net benefit"))
     ref = F.wj(root, PLAN, p)
     d["review_subjects"].append(PLAN)
     d["tradeoffs"] = dict(mode="net_benefit", design=ref, rule="J3")
@@ -162,7 +165,7 @@ def ledger(root, trial):
                             alternative_why="The win branch needs positive net benefit.",
                             condition=dict(statement="Net benefit is negative.", status="met", evidence=[ev]))
     body = TR.SOURCE+"\n"+quote+"\nBreak-even Wider offer: "
-    body += ("10\nSensitivity value: flips at 29\nSensitivity reach: flips at 9500\nSensitivity setup: flips at 2100\n"
+    body += ("29.27\nSensitivity value: flips at 29\nSensitivity reach: flips at 9500\nSensitivity setup: flips at 2100\n"
              "Sensitivity offer_cost: flips at 0.11\n" if trial else
              "30\nbelow_bar\nSensitivity value: flips at 31\nSensitivity reach: flips at 65\nSensitivity offer_cost: flips at 4500\n")
     F.wt(root, "stage5-evidence.md", (claims[0]["quote"]+"\n" if trial else "")+body)
@@ -170,7 +173,7 @@ def ledger(root, trial):
     F.claims_ledger(root, claims)
 
 
-def prepare(root, trial):
+def prepare(root, trial, veto=False):
     extras = X.experiment_extras() if trial else deepcopy(F.EXTRAS)
     framing = extras["stage2_framing.json"]
     framing["tradeoff_figures"] = plan(trial)["figures"]
@@ -194,7 +197,7 @@ def prepare(root, trial):
     with patch.multiple(F, CHAT2=chat, STATEMENTS2=statements, add_conversation=capture if trial else simulated):
         F.add_stage2(str(root), str(root.parent/"pin"))
     F.add_feasibility(str(root))
-    design(root, trial)
+    design(root, trial, veto)
     for gid in ("G1", "G2", "G2F", "G3S", "G3K"):
         checked(root, gid)
     X.lock(root, "3")
@@ -210,7 +213,7 @@ def prepare(root, trial):
     checked(root, "G4a")
     checked(root, "G4b")
     F.build_r_project(str(root), last=4, extras=extras, first=4)
-    F.add_g4c_review(root, decision_fit=dict(rule_ids=["TH1", "ZERO"]))
+    F.add_g4c_review(root, decision_fit=dict(rule_ids=["TH1", "ZERO"] + (["MARGIN"] if veto else [])))
     review = F.rj(root, ML.REVIEW_REL)
     review["subjects"].append(ref_of(root, PP.OUTPUTS))
     review["tradeoff_review"] = REVIEW
@@ -221,7 +224,8 @@ def prepare(root, trial):
     checked(root, "G4d")
     X.lock(root, "4")
     ledger(root, trial)
-    checked(root, "G5P")
+    if not veto:
+        checked(root, "G5P")
 
 
 class Tradeoffs(unittest.TestCase):
@@ -234,7 +238,7 @@ class Tradeoffs(unittest.TestCase):
         prepare(cls.sim, False)
 
     def test_results(self):
-        for root, mode, branch, expected in [(self.root, "REAL", "win", [300, 3000, 6000, 10]),
+        for root, mode, branch, expected in [(self.root, "REAL", "win", [300, 3000, 6000, 3000 / 102.4904703]),
                                              (self.sim, "SIMULATED", "fallback", [200, 6000, -1000, 30])]:
             rec = F.rj(root, "artifacts/gates/G4c.json")
             state = rec["tradeoffs"]
@@ -254,18 +258,37 @@ class Tradeoffs(unittest.TestCase):
         source = self.root if trial else self.sim
         return shutil.copytree(source, source.parent/self._testMethodName)
 
+    def test_stage_one_figures(self):
+        root = self.root.parent/self._testMethodName
+        extras = deepcopy(F.EXTRAS)
+        decision = extras["stage1_decision.json"]
+        decision["tradeoff_figures"] = plan(False)["figures"]
+        decision["sources"].append(dict(statement="ST5", use="preference"))
+        reply = "Each order is worth 25 USD. Reach 50 stores in 12 months. Expansion costs 6000 USD. Holding is free."
+        chat = F.CHAT1[:3]+[("costs", "stakeholder", "2026-11-09T09:03:15-06:00", reply)]+F.CHAT1[3:]
+        statements = F.STATEMENTS1+[("ST5", "costs", "preference", reply, None)]
+        F.build_r_project(str(root), last=2, extras=extras)
+        with patch.multiple(F, CHAT1=chat, STATEMENTS1=statements):
+            F.add_stage2(str(root), str(root.parent/"pin"))
+        checked(root, "G1")
+        self.assertTrue(TR.locked(Gate("G3", root), plan(False)))
+
     def test_source_and_units(self):
         root = self.copy()
         doc = F.rj(root, SH.SUBJECT["2"])
         record = F.rj(root, SH.record_rel("2"))
         label = "Tradeoffs: Stakeholder figures and units"
-        for defect in ("owner", "lead", "uncited", "amount", "monthly", "benefit", "horizon"):
+        for defect in ("owner", "lead", "uncited", "amount", "monthly", "benefit", "horizon", "extra", "row_extra"):
             with self.subTest(defect=defect):
                 chat, framing = deepcopy(record), deepcopy(doc)
                 figures = framing["tradeoff_figures"]
                 rows = figures["figures"]
                 if defect in ("owner", "lead"):
                     next(c for c in chat["captures"] if c["id"] == "costs")["speaker"] = defect
+                elif defect == "extra":
+                    figures["decision"] = "expand"
+                elif defect == "row_extra":
+                    rows[0]["decision"] = "expand"
                 elif defect == "uncited":
                     framing["sources"].pop()
                 elif defect == "amount":
@@ -422,6 +445,24 @@ class Tradeoffs(unittest.TestCase):
             checked(root, "G3")
             self.assertEqual(RC.timing(Gate("G4c", root), ref, "tradeoff_plan")["late"], expected)
 
+    def test_experiment_win_vetoed_at_finish(self):
+        root = self.root.parent/self._testMethodName
+        prepare(root, True, veto=True)
+        record = F.rj(root, "artifacts/gates/G4c.json")
+        self.assertEqual(record["experiment"]["state"], "win")
+        self.assertEqual(record["tradeoffs"]["reasons"], ["below_bar"])
+        failed = T.failing(SG.g5p(str(root)))
+        self.assertIn(TR.FINISH+"recommendation follows the locked bar", failed)
+        self.assertIn("Experiment finish: recommendation follows the experiment state", failed)
+
+    def test_mode_a_receipt_fallback(self):
+        root = self.copy()
+        T._edit_json(root, ML.LOCKED_REL, lambda d: d.update(ml_mode="A"))
+        for builder in ML.BUILDERS:
+            F.wj(root, f"{ML.ML_DIR}/{builder}/{ML.RECEIPT_NAME}", dict(fallback_applied=builder == "rb"))
+        _, state = TR.compute(Gate("G4c", root), F.rj(root, ML.DESIGN_REL), F.rj(root, PP.OUTPUTS), None)
+        self.assertEqual((state["state"], state["reasons"]), ("fallback", ["model_fallback"]))
+
 
 class Arithmetic(unittest.TestCase):
     def test_decrease_and_veto(self):
@@ -434,6 +475,7 @@ class Arithmetic(unittest.TestCase):
         state = TR.evaluate(p, [effects]*2, experiment="win")
         self.assertEqual(state["reasons"], ["below_bar"])
         row = state["options"]["expand"]
+        self.assertEqual(row["break_even"], 50)
         self.assertEqual([row[k] for k in ["net_benefit", *BOUNDS[2:]]], [500, 0, 1000])
         p = plan(True)
         p["figures"]["figures"][2]["amount"] = 5000
@@ -451,7 +493,9 @@ class Arithmetic(unittest.TestCase):
         p["bar"]["value"] = 25
         for x, branch in [(240, "fallback"), (241, "win")]:
             effects = dict(expand=dict(estimate=TR.exact(x)))
-            self.assertEqual(TR.evaluate(p, [effects]*2)["state"], branch)
+            state = TR.evaluate(p, [effects]*2)
+            self.assertEqual(state["state"], branch)
+            self.assertEqual(state["options"]["expand"]["break_even"], 6025/x)
         with self.assertRaisesRegex(ValueError, "interval"):
             TR.effect(dict(estimate="4", lower="1", upper="7"), dict(estimate="estimate"))
 

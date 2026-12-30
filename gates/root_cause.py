@@ -428,13 +428,25 @@ LIMIT = re.compile(
     r"\b(?:(?:does not|did not|cannot|can't|doesn't|didn't|could not|not enough evidence to)"
     r"(?: (?:prove|establish|show|conclude|infer|determine|say|confirm)\b[^,]*)?"
     r"|no evidence\b[^,]*|(?:not|isn't|wasn't|aren't|weren't|no)(?: a| the)?"
-    r"(?: proven| established| main| primary| key| major| sole| direct)?)\s*$", re.I)
+    r"(?: proven| established| main| primary| key| major| direct)?)\s*$", re.I)
+
+
+PROCEDURE = re.compile(
+    r"\b(?:fallback (?:applies|is required|is used|was applied)|"
+    r"(?:use|apply|take|choose|recommend) (?:the )?(?:locked )?fallback|"
+    r"(?:check|gate) (?:fails?|failed)|result is unexplained)\s+$", re.I)
 
 
 def assertions(pattern, quote):
+    # Keep a coordinated subject inside a single explicit evidence disclaimer.
+    quote = re.sub(r"(\bno evidence that (?:the )?\w+) and (?=(?:the )?\w+ (?:caused|drove|led to)\b)",
+                   r"\1 or ", quote, flags=re.I)
     for clause in re.split(r"[.;!?]|\b(?:and|but|however|yet)\b", quote, flags=re.I):
         clause = re.sub(r"\broot[- ]cause (?:analysis|mode|review|plan|checklist)\b", "", clause, flags=re.I)
+        clause = re.sub(r"\b(?:ride[- ]hailing drivers?|project contributors?)\b", "", clause, flags=re.I)
         for match in pattern.finditer(clause):
+            if match.group().lower() == "because" and PROCEDURE.search(clause[:match.start()]):
+                continue
             if not LIMIT.search(clause[:match.start()]):
                 yield match
 
@@ -448,7 +460,9 @@ def findings(claims, ruleset, table, contributors, evidence):
     for c in claims:
         labels = list(assertions(CONTRIBUTOR, c["quote"]))
         if c["type"] != "causal":
-            require(all(m.group("likely") for m in labels), "Use likely contributor for descriptive attribution")
+            for match in labels:
+                require(match.group("likely"), f"{c.get('id', 'Claim')}: use likely contributor for descriptive attribution "
+                        f"(matched {match.group()!r})")
         if c["type"] == "recommendation" and not labels:
             continue
         cites = any(r in c.get("evidence", []) for r in evidence)
@@ -470,7 +484,10 @@ def causal(claims, p, d, contributors):
     for c in claims:
         if c["type"] != "causal":
             condition = c.get("trace", {}).get("condition", {}).get("statement", "")
-            require(not asserted(CAUSE, c["quote"]) and not asserted(CAUSE, condition), "Use descriptive wording")
+            for statement in (c["quote"], condition):
+                match = next(assertions(CAUSE, statement), None)
+                if match:
+                    raise ValueError(f"{c['id']}: use descriptive wording (matched {match.group()!r})")
             continue
         support = p["causal_claim"]
         ground = c["ground"]

@@ -25,6 +25,7 @@ def norm(s):
 
 def figures(root, doc, stage, lock):
     f = doc["tradeoff_figures"]
+    require(set(f) <= {"currency", "benefit_unit", "horizon", "reach_unit", "figures"}, "Unknown tradeoff_figures key")
     rows = f["figures"]
     RC.identifiers(rows)
     roles = [r["role"] for r in rows]
@@ -40,6 +41,7 @@ def figures(root, doc, stage, lock):
         units["cost"].append(currency+" per "+reach)
     chats = [SH.Conversation(PP.document(root, SH.record_rel(s)), {}, "") for s in ("1", "2") if s <= stage]
     for r in rows:
+        require(set(r) <= {"id", "role", "amount", "unit", "statement", "option", "reason"}, "Unknown figure key")
         role, amount, sid = r["role"], r["amount"], r["statement"]
         require(F.identifier(r["id"]) and (text(r["option"]) if role == "cost" else "option" not in r), "Check figure ids and options")
         require(norm(r["unit"]) in units[role], "Expected "+" or ".join(units[role]))
@@ -320,8 +322,9 @@ def evaluate(p, builds, late=False, model=False, experiment=None):
     if not reasons and branch == "fallback":
         reasons.append("below_bar")
     options = {k: {field: float(v) for field, v in row.items()} for k, row in tables[0].items()}
+    benefit = "benefit_lower" if p["bar"]["use"] == "lower" else "benefit"
     for row in options.values():
-        x, y = row["added_cost"], row["benefit"]
+        x, y = row["added_cost"] + p["bar"]["value"], row[benefit]
         row["break_even"] = x/y if min(x, y) > 0 else None
     return dict(state=branch, reasons=reasons, options=options, sensitivity=rows, overall=overall)
 

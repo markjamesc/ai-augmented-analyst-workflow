@@ -348,6 +348,22 @@ class Experiment(unittest.TestCase):
         with self.assertRaises(ValueError):
             E.complete(p, "A")
 
+    def test_withdrawal_without_replacement(self):
+        root = self.copy()
+        g = Gate("G4c", root)
+        p, o = F.rj(root, PLAN), F.rj(root, PP.OUTPUTS)
+        data, rows = E.read_tables(g, p, o)
+        counts = E.account(g, p, o, data)
+        locks = E.design_locks(g, ref_of(root, PLAN))
+        original, restored = sorted(locks)
+        self.assertIsNotNone(original[3])
+        # Space the receipt events apart to model a gap spanning assignment.
+        start = counts[3]
+        history = [(start-timedelta(minutes=2), *original[1:3], start-timedelta(minutes=1)),
+                   (start+timedelta(minutes=1), *restored[1:])]
+        state = E.evaluate(p, counts, rows, E.looks(o), history, o)
+        self.assertEqual(state, dict(state="fallback", reasons=["design_locked_late"], breaches=[]))
+
     def test_only_launch_plan_can_restore_a_win(self):
         root = self.copy()
         techlock.supersede(str(root), "4", "Revisit primary definition")
@@ -542,6 +558,7 @@ class Decisions(unittest.TestCase):
         self.assertFalse(E.disclosures(p, result, dict(report="Win")))
         self.assertFalse(E.disclosures(p, result, dict(report="No breach in Refunds")))
         self.assertTrue(E.disclosures(p, result, dict(report="Breach: Refunds")))
+        self.assertTrue(E.disclosures(p, result, dict(report="- **Breach:** Refunds.")))
         self.assertFalse(scenario(p, refunds=(240, 260))["breaches"])
 
     def test_loss_direction_and_small_imbalance(self):
