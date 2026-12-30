@@ -59,10 +59,20 @@ def execution_history(root, rec):
     require(len(refs) == 2 and not directory.is_symlink(), "invalid provenance directory")
     bound = {i["path"]: i["sha256"] for i in rec["inputs"]}
     paths = set()
+    start = read(root / "run_start.json")
+    expected = provenance.snapshot_expectations(root, start, bound)
+    used = None
     for track, item in zip(provenance.TRACKS, refs):
         path = directory / (track + ".json")
         require(item == ref(root, path), "invalid manifest binding")
-        m = provenance.load(path)
+        m = provenance.load(path, expected)
+        require(("snapshots" in m) == bool(expected), "PROV_SNAPSHOT_MISMATCH")
+        if expected and prov["verdict"] == "PASS":
+            require(used is None or used == m["used_sources"], "PROV_SNAPSHOT_MISMATCH")
+            used = m["used_sources"]
+            if "origin" not in m["snapshot"]:
+                require(m["snapshot"]["expected_sha256"] == start["inputs"]["data.sqlite"],
+                        "PROV_SNAPSHOT_MISMATCH")
         require(m["execution_id"] == aid and m["mode"] == rec["mode"] and m["track"] == track
                 and m["workflow_version"] == rec["workflow_version"] and m["case_id"] == rec["case_id"]
                 and (prov["verdict"] != "PASS" or m["verdict"] == "PASS"), "PROV_LOCK_MISMATCH")
@@ -339,7 +349,10 @@ def integrity(root):
                 "Stage 1 predates run start")
     expected = {root / "input" / p for p in ("brief.md", "data.sqlite")}
     if "snapshots" in start:
-        expected.update(lineage.verify_snapshots(root, lineage.approved_snapshots(root, start)))
+        try:
+            expected.update(lineage.verify_snapshots(root, lineage.approved_snapshots(root, start)))
+        except ValueError as exc:
+            raise ValueError(f"PROV_SNAPSHOT_MISMATCH: {exc}") from exc
     require(set(files(root / "input")) == expected, "undeclared input file")
     for name in ("brief.md", "data.sqlite"):
         p = root / "input" / name

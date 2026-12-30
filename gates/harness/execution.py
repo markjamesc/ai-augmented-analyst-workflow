@@ -2,6 +2,7 @@
 import json
 import os
 import shutil
+import stat
 import subprocess
 import tempfile
 import time
@@ -26,6 +27,57 @@ def identity(stat):
 def store(bundle, name, data):
     path = save(bundle / name, data)
     return dict(path=f"gates/provenance/{bundle.name}/{name}", sha256=sha256_file(path))
+
+
+def open_snapshots(root, manifest, stack):
+    """Pin the exact files bwrap will bind, including any unused CSV originals."""
+    handles = {}
+    multi = "snapshots" in manifest
+    primary = manifest["snapshot"]
+    for item in [primary, *prov.snapshot_files(manifest.get("snapshots", []))]:
+        relative = item["path"]
+        approved = root / item.get("origin", relative)
+        mismatch = f"PROV_SNAPSHOT_MISMATCH: {relative}"
+        if relative in handles:
+            # --db plus --source declares the legacy path itself as "data".
+            if primary.get("origin") or item["expected_sha256"] != primary["before_sha256"]:
+                raise ValueError(mismatch)
+            item["before_sha256"] = primary["before_sha256"]
+            continue
+        if not multi and sha256_file(approved) != item["expected_sha256"]:
+            raise ValueError("PROV_SNAPSHOT_MISMATCH: changed approved input")
+        mounted = snapshot_source(approved, manifest["track"])
+        try:
+            fd = os.open(mounted, os.O_PATH | os.O_NOFOLLOW)
+            stack.callback(os.close, fd)
+            handle = Path(f"/proc/self/fd/{fd}")
+            info = os.fstat(fd)
+            if multi and (not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o444
+                          or approved.resolve() != approved.absolute() or identity(info) != identity(approved.lstat())):
+                raise ValueError(mismatch)
+            item["before_sha256"] = sha256_file(handle)
+            if multi and item["before_sha256"] != item["expected_sha256"]:
+                raise ValueError(mismatch)
+        except OSError as exc:
+            if not multi:
+                raise
+            raise ValueError(mismatch) from exc
+        handles[relative] = (fd, handle, identity(info), approved if multi else mounted)
+    return handles
+
+
+def recheck_snapshots(manifest, handles):
+    multi = "snapshots" in manifest
+    for item in [manifest["snapshot"], *prov.snapshot_files(manifest.get("snapshots", []))]:
+        fd, handle, before, mounted = handles[item["path"]]
+        item["after_sha256"] = sha256_file(handle)
+        try:
+            host = mounted.lstat() if multi else mounted.stat()
+            item["unchanged"] = before == identity(os.fstat(fd)) == identity(host)
+        except OSError:
+            if not multi:
+                raise
+            item["unchanged"] = False
 
 
 def invoke(root, bundle, manifest, mode, sources, packet, result, timeout, env):
@@ -55,19 +107,11 @@ def invoke(root, bundle, manifest, mode, sources, packet, result, timeout, env):
         cmd = manifest["command"].copy()
         cmd[0] = manifest["interpreter"]["path"]
         env = env.copy()
-        fd = None
+        handles = {}
         if live:
             snap = manifest["snapshot"]
-            approved = root / snap.get("origin", snap["path"])
-            if sha256_file(approved) != snap["expected_sha256"]:
-                raise ValueError("PROV_SNAPSHOT_MISMATCH: changed approved input")
-            mounted = snapshot_source(approved, track)
-            fd = os.open(mounted, os.O_PATH | os.O_NOFOLLOW)
-            stack.callback(os.close, fd)
-            handle = Path(f"/proc/self/fd/{fd}")
-            before = identity(os.fstat(fd))
-            snap["before_sha256"] = sha256_file(handle)
-            grants["/work/input/data.sqlite"] = "snapshot"
+            handles = open_snapshots(root, manifest, stack)
+            grants.update({"/work/" + relative: "snapshot" for relative in handles})
             output = f"stage4/{track}_result.json"
             env["HARNESS_LIVE_OUT"] = "/work/" + output
         else:
@@ -81,12 +125,16 @@ def invoke(root, bundle, manifest, mode, sources, packet, result, timeout, env):
         path = work / output
         fresh = not os.path.lexists(path)
         mounts = manifest["runtime"]["mounts"]
-        argv = isolation.command(manifest["tools"], tmp, mounts, binds, cmd, fd)
+        fds = {path: info[0] for path, info in handles.items()}
+        pass_fds = tuple(fds.values())
+        fd = fds.pop("input/data.sqlite", None)
+        options = {"snapshot_fds": fds} if fds else {}
+        argv = isolation.command(manifest["tools"], tmp, mounts, binds, cmd, fd, **options)
         started = time.time_ns()
         error = ""
         try:
             proc = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout,
-                                  env=env, pass_fds=() if fd is None else (fd,))
+                                  env=env, pass_fds=pass_fds)
             code = proc.returncode
             if code:
                 error = f"{track} exited {code}: {proc.stderr[-500:]!r}"
@@ -95,8 +143,7 @@ def invoke(root, bundle, manifest, mode, sources, packet, result, timeout, env):
             error = f"{track} timed out after {timeout} seconds"
         ended = time.time_ns()
         if live:
-            snap["after_sha256"] = sha256_file(handle)
-            snap["unchanged"] = before == identity(os.fstat(fd)) == identity(mounted.stat())
+            recheck_snapshots(manifest, handles)
         for item in manifest["sources"]:
             for p in (tmp / "code" / item["path"], root / item["path"]):
                 digest = sha256_file(p)
@@ -108,8 +155,14 @@ def invoke(root, bundle, manifest, mode, sources, packet, result, timeout, env):
             raise ToolError(f"payload did not start: {error}")
         observed = prov.classify(parsed, root, grants, mounts, track)
         if live:
-            opened = any(row["class"] == "snapshot" for row in observed["reads"])
-            snap["opened_sha256"] = snap["before_sha256"] if opened else None
+            opened = {row["path"] for row in observed["reads"] if row["class"] == "snapshot"}
+            snap["opened_sha256"] = snap["before_sha256"] if snap["path"] in opened else None
+            if "snapshots" in manifest:
+                paths = prov.snapshot_reads(manifest, opened)
+                for item in prov.snapshot_files(manifest["snapshots"]):
+                    item["used"] = item["path"] in paths
+                    item["opened_sha256"] = item["before_sha256"] if item["used"] else None
+                manifest["used_sources"] = prov.used_sources(manifest["snapshots"])
         dependencies = manifest["runtime"]["dependencies"]
         known = {d["path"] for d in dependencies}
         for _, path_name, action in parsed["accesses"]:

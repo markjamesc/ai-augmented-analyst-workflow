@@ -3,15 +3,16 @@ import json
 import os
 import sqlite3
 import unittest
-from contextlib import closing
+from contextlib import ExitStack, closing
 from copy import deepcopy
 from unittest.mock import patch
 
-from gates import feasibility, lineage
+from gates import feasibility, lineage, provenance, project_provenance
 from gates.common import sha256_file
-from gates.harness import catalog, checks, evidence
+from gates.harness import catalog, checks, evidence, execution
 from gates.harness.files import next_path, read
 from gates.tests.test_hardened_harness import SyntheticRun
+from gates.tests.test_v3_provenance import requires_sandbox
 
 
 def graph(names=("left", "right")):
@@ -81,6 +82,33 @@ class Lineage(SyntheticRun, unittest.TestCase):
         self.assertEqual(result["edges"], [{"from": "left", "to": "right", "ruling": "yes", "defects": []}])
         self.cli("feasibility")
         self.assertEqual(read(self.root / "gates/feasibility/stage2.json")["lineage"], result)
+
+    @requires_sandbox
+    def test_one_database_stage4(self):
+        self.score(self.setup_graph())
+        self.cli("feasibility")
+        python = sql_runner("input/data.sqlite")
+        r = """
+library(dplyr)
+
+## Load and reconcile both tables from the same frozen database ####
+compare_tables <- function(path) {
+  db <- DBI::dbConnect(RSQLite::SQLite(), path, flags = RSQLite::SQLITE_RO)
+  on.exit(DBI::dbDisconnect(db))
+  tables <- c("left", "right") %>%
+    purrr::map(~ DBI::dbReadTable(db, .x) %>% janitor::clean_names() %>% select(id, amount))
+  joined <- purrr::reduce(tables, inner_join, by = join_by(id), relationship = "one-to-one")
+  stopifnot(nrow(joined) > 0, !anyNA(joined))
+  list(answer = as.integer(all(joined$amount.x == joined$amount.y)))
+}
+""" + deliver_r('compare_tables("input/data.sqlite")')
+        with patch.object(self, "design", self.design_files):
+            self.tracks(python, r)
+        self.put("stage4/track_a.sql", "SELECT min(l.amount = r.amount) FROM [left] l JOIN [right] r USING(id)")
+        result = self.gate(4)["stage4"]
+        for item in result["provenance"]["manifests"]:
+            self.assertNotIn("snapshots", read(self.root / item["path"]))
+        self.cli("verify", 4)
 
     def test_cross_database_csv(self):
         data = self.setup_graph(cross=True)
@@ -388,6 +416,50 @@ class Lineage(SyntheticRun, unittest.TestCase):
         result = json.loads(self.cli("lineage", "--post-lock", code=1))
         self.assertIn("LINEAGE_UNIT_MISMATCH", result["defects"])
 
+    def test_planned_experiment_with_source_named_data(self):
+        self.root = self.home / "named_data"
+        primary = self.home / "primary.db"
+        table(primary, "left", ROWS)
+        other = self.home / "other.db"
+        table(other, "right", ROWS)
+        self.cli("init", "--case-id", "named_data", "--brief", self.note, "--source", f"data={primary}",
+                 "--source", f"right={other}")
+        self.put("stage1/stage1_decision.md", "Consider waiting. Required field: id")
+        data = graph()
+        data["sources"][0]["source_id"] = data["nodes"][0]["source_id"] = "data"
+        self.put(lineage.FAMILY, data)
+        self.design()
+        self.put("stage3/modes.json", dict(active_modes=["experiment"], ml_mode="None", status="ready",
+                 why="Random assignment", rejected="Observation", experiment=dict(mode="randomized")))
+        self.put("stage3/experiment_design.json", dict(timing="planned"))
+        message = "Multi-source planned experiments require --source only (without --db)"
+        result = self.cli("mode-check", code=2)
+        self.assertNotIn(message, result)
+        self.assertIn("Obtain experiment_agreement", result)
+
+    def test_planned_experiment_with_db_and_source(self):
+        self.root = self.home / "mixed"
+        primary = self.home / "primary.db"
+        table(primary, "left", ROWS)
+        other = self.home / "other.db"
+        table(other, "right", ROWS)
+        self.cli("init", "--case-id", "mixed", "--brief", self.note, "--db", primary,
+                 "--source", f"right={other}")
+        self.put("stage1/stage1_decision.md", "Consider waiting. Required field: id")
+        data = graph()
+        data["sources"][0]["source_id"] = data["nodes"][0]["source_id"] = "data"
+        self.put(lineage.FAMILY, data)
+        self.design()
+        self.put("stage3/modes.json", dict(active_modes=["experiment"], ml_mode="None", status="ready",
+                 why="Random assignment", rejected="Observation", experiment=dict(mode="randomized")))
+        self.put("stage3/experiment_design.json", dict(timing="planned"))
+        message = "Multi-source planned experiments require --source only (without --db)"
+        self.assertIn(message, self.cli("mode-check", code=2))
+        # Simulate a Stage 3 lock created before the mode check was added.
+        with patch.object(evidence, "locked_snapshot"):
+            self.assertIn(message, self.cli("outcomes", "--db", other, "--looks", self.note, code=2))
+        self.assertFalse((self.root / "outcomes").exists())
+
     def test_db_plus_source_and_live_unit(self):
         self.root = self.home / "with_primary"
         primary = self.home / "primary.db"
@@ -528,3 +600,335 @@ class Lineage(SyntheticRun, unittest.TestCase):
             after = stage_gates.g2f(root)
             self.assertEqual([c["check"] for c in after["checks"] if c["result"] == "FAIL"],
                              [] if expected == "partly" else ["Lineage feasibility"])
+
+
+WEATHER_SQL = """
+WITH reports AS (
+    SELECT STATION, datetime(DATE, '+1 hour') AS local_clock,
+           CAST(HourlyPrecipitation AS REAL) AS rain_mm
+    FROM weather.noaa WHERE REPORT_TYPE = 'FM-15'
+)
+SELECT sum(CASE WHEN rain_mm >= 1 THEN delay_minutes ELSE 0 END)
+FROM flights JOIN reports
+  ON STATION = CASE origin WHEN 'ORD' THEN 'USW00094846' WHEN 'MDW' THEN 'USW00014819' END
+ AND date(local_clock) = flight_date
+ AND CAST(strftime('%H', local_clock) AS INTEGER) = departure_hour
+WHERE CAST(strftime('%Y', flight_date) AS INTEGER) = 2026
+"""
+
+def sql_runner(database, setup="", query='Path("stage4/track_a.sql").read_text()'):
+    return """
+import json, os, sqlite3
+from pathlib import Path
+
+if "HARNESS_FIXTURES" in os.environ:
+    edge = json.loads(Path(os.environ["HARNESS_FIXTURES"]).read_text())["fixtures"][0]
+    result = {"edge": {"answer": sum(edge["inputs"])}}
+    target = Path(os.environ["HARNESS_FIXTURE_OUT"]) / "a.json"
+else:
+    db = sqlite3.connect("file:/work/%s?mode=ro&immutable=1", uri=True)
+    %s
+    answer, = db.execute(%s).fetchone()
+    result = {"answer": answer}
+    target = Path(os.environ["HARNESS_LIVE_OUT"])
+target.write_text(json.dumps(result))
+""" % (database, setup, query)
+
+
+ATTACH = """db.execute("ATTACH DATABASE 'file:/work/input/sources/noaa.sqlite?mode=ro&immutable=1' AS weather")"""
+FLIGHTS_PY = sql_runner("input/sources/bts.sqlite", ATTACH)
+
+
+def deliver_r(expression):
+    return """
+## Deliver ####
+if (nzchar(Sys.getenv("HARNESS_FIXTURES"))) {
+  edge <- jsonlite::read_json(Sys.getenv("HARNESS_FIXTURES"), simplifyVector = TRUE)
+  result <- list(edge = list(answer = sum(unlist(edge$fixtures$inputs))))
+  target <- file.path(Sys.getenv("HARNESS_FIXTURE_OUT"), "b.json")
+} else {
+  result <- %s
+  target <- Sys.getenv("HARNESS_LIVE_OUT")
+}
+jsonlite::write_json(result, target, auto_unbox = TRUE)
+""" % expression
+
+
+FLIGHTS_R = """
+library(dplyr)
+
+## Config ####
+cfg <- list(
+  tables = c(bts = "flights", noaa = "noaa"),
+  stations = tibble(origin = c("ORD", "MDW"), station = c("USW00094846", "USW00014819")),
+  weather = c("hourly_precipitation", "hourly_visibility", "hourly_wind_speed"),
+  rain_mm = 1, cdt_offset_seconds = 3600, report = "FM-15"
+)
+
+## Load ####
+read_source <- function(table, source_id) {
+  path <- sprintf("/work/input/sources/%s.sqlite", source_id)
+  db <- DBI::dbConnect(RSQLite::SQLite(), path, flags = RSQLite::SQLITE_RO)
+  on.exit(DBI::dbDisconnect(db))
+  DBI::dbReadTable(db, table) %>% janitor::clean_names()
+}
+
+align_weather <- function(weather, cfg) {
+  # Parse the fixed LST clock literally. The June flights use CDT throughout.
+  reports <- weather %>%
+    filter(report_type == cfg$report) %>%
+    select(station, date, all_of(cfg$weather)) %>%
+    tidyr::pivot_longer(all_of(cfg$weather), names_to = "measure", values_to = "reading") %>%
+    mutate(reading = as.numeric(reading)) %>%
+    tidyr::pivot_wider(names_from = measure, values_from = reading) %>%
+    mutate(local_clock = as.POSIXct(date, format = "%Y-%m-%dT%H:%M:%S", tz = "UTC") +
+             cfg$cdt_offset_seconds,
+           flight_date = format(local_clock, "%Y-%m-%d"),
+           departure_hour = as.integer(format(local_clock, "%H")))
+  stopifnot(!anyNA(reports))
+  reports
+}
+
+## Derive and group ####
+rain_delay <- function(data, cfg) {
+  flights <- data$bts %>%
+    select(origin, flight_date, departure_hour, delay_minutes) %>%
+    left_join(cfg$stations, join_by(origin), relationship = "many-to-one")
+  weather <- align_weather(data$noaa, cfg)
+  keys <- join_by(station, flight_date, departure_hour)
+  stopifnot(nrow(anti_join(flights, weather, keys)) == 0)
+  joined <- flights %>%
+    left_join(weather, keys, relationship = "many-to-one") %>%
+    mutate(wet_delay = if_else(hourly_precipitation >= cfg$rain_mm, delay_minutes, 0))
+  stopifnot(nrow(joined) == nrow(flights), !anyNA(joined))
+  joined %>% summarise(answer = sum(wet_delay)) %>% as.list()
+}
+
+""" + deliver_r("cfg$tables %>% purrr::imap(read_source) %>% rain_delay(cfg)")
+
+
+class FlightWeather(SyntheticRun, unittest.TestCase):
+    def weather_graph(self):
+        self.root = self.home / "weather"
+        self.note.write_text("Require 95% in June 2026. ORD USW00094846 MDW USW00014819. LST +1h to CDT.")
+        db = self.home / "bts.sqlite"
+        with closing(sqlite3.connect(db)) as conn:
+            conn.executescript("""
+                CREATE TABLE flights(origin TEXT, flight_date TEXT, departure_hour INTEGER, delay_minutes INTEGER);
+                INSERT INTO flights VALUES ('ORD','2026-06-10',15,12), ('MDW','2026-06-10',16,5),
+                                           ('ORD','2026-06-10',16,30);
+                CREATE VIEW schedule AS SELECT *,
+                    CASE origin WHEN 'ORD' THEN 'USW00094846' WHEN 'MDW' THEN 'USW00014819' END AS station_id,
+                    printf('%sT%02d:00:00', flight_date, departure_hour) AS local_clock,
+                    printf('%sT%02d:00:00', flight_date, departure_hour - 1) AS lst
+                    FROM flights;
+            """)
+        csv = self.home / "noaa.csv"
+        csv.write_text("STATION,DATE,REPORT_TYPE,HourlyPrecipitation,HourlyVisibility,HourlyWindSpeed\n"
+                       "USW00094846,2026-06-10T14:00:00,FM-15,2.5,10,4\n"
+                       "USW00014819,2026-06-10T15:00:00,FM-15,1.0,8,6\n"
+                       "USW00094846,2026-06-10T15:00:00,FM-15,0.0,16,3\n")
+        self.cli("init", "--case-id", "weather", "--brief", self.note,
+                 "--source", f"bts={db}", "--source", f"noaa={csv}")
+        self.put("stage1/stage1_decision.md", "Consider waiting. Required field: flights.flight_date")
+        self.framing()
+        data = graph(("bts", "noaa"))
+        data["sources"][0].update(declared_keys=["station_id", "lst"], time_basis="flight_date")
+        data["sources"][1].update(declared_keys=["STATION", "DATE"], time_basis="DATE",
+                                  units=dict(HourlyPrecipitation="mm", HourlyVisibility="km", HourlyWindSpeed="m/s"))
+        data["nodes"][0].update(table="schedule", field="station_id", meaning="Airport station", unit="identifier")
+        data["nodes"][1].update(field="STATION", meaning="Weather station", unit="identifier")
+        data["nodes"].append(dict(node_id="rain", source_id="noaa", table="noaa",
+                                  field="HourlyPrecipitation", meaning="Hourly rain", unit="mm"))
+        data["edges"][0].update(join_keys={"station_id": "STATION", "lst": "DATE"},
+                                transformation="NOAA LST +1h to BTS CDT in June",
+                                documented_basis="ORD USW00094846 MDW USW00014819")
+        data["terms"][0].update(term_id="station alignment")
+        data["terms"].append(dict(term_id="rain", node_refs=["rain"], proxy_status="direct"))
+        return data
+
+    def test_wrong_units_and_dst(self):
+        data = self.weather_graph()
+        data["nodes"][-1]["unit"] = "inches"
+        data["edges"][0].update(join_keys={"station_id": "STATION", "local_clock": "DATE"},
+                                transformation="identity")
+        self.put(lineage.FAMILY, data)
+        self.close(2)
+        failures = self.cli("feasibility", code=1)
+        self.assertIn("LINEAGE_UNIT_MISMATCH", failures)
+        self.assertIn("LINEAGE_KEY_MISMATCH", failures)
+
+    def prepare_tracks(self):
+        self.put(lineage.FAMILY, self.weather_graph())
+        self.close(2)
+        self.assertEqual(self.cli("feasibility"), "[]\n")
+        with patch.object(self, "design", self.design_files):
+            self.tracks(FLIGHTS_PY, FLIGHTS_R)
+        self.put("stage4/track_a.sql", WEATHER_SQL)
+        for track in "ab":
+            self.put(f"stage4/track_{track}_result.json", {"answer": 17})
+
+    @requires_sandbox
+    def test_weather_replay(self):
+        self.prepare_tracks()
+        self.put("stage4/run_track_a.py", sql_runner("input/sources/bts.sqlite",
+                 'assert list(Path("input/sources").glob("*.sqlite"))\n    ' + ATTACH))
+        result = self.gate(4)["stage4"]
+        self.assertEqual(result["parity"]["verdict"], "PASS")
+        self.assertEqual(result["provenance"]["verdict"], "PASS")
+        for ref in result["provenance"]["manifests"]:
+            manifest = read(self.root / ref["path"])
+            self.assertEqual(manifest["used_sources"], ["bts", "noaa"])
+            self.assertEqual([s["source_id"] for s in manifest["snapshots"]], ["bts", "noaa"])
+            for row in manifest["snapshots"]:
+                self.assertTrue(row["used"] and row["unchanged"])
+                for key in ("expected", "before", "after", "opened"):
+                    self.assertEqual(row[key + "_sha256"], sha256_file(self.root / row["path"]))
+            csv = manifest["snapshots"][1]["csv"]
+            self.assertFalse(csv["used"])
+            self.assertIsNone(csv["opened_sha256"])
+        self.cli("verify", 4)
+        self.check_manifest(manifest)
+        self.check_planned_open(manifest)
+        path = self.root / "input/sources/noaa.sqlite"
+        path.chmod(0o644)
+        path.write_bytes(b"changed")
+        path.chmod(0o444)
+        self.assertIn("PROV_SNAPSHOT_MISMATCH", self.cli("verify", 4, code=2))
+
+    @requires_sandbox
+    def test_missing_or_unauthorized(self):
+        self.prepare_tracks()
+        for code, script in (
+            ("PROV_NO_SNAPSHOT_OPEN", sql_runner("input/sources/bts.sqlite", query='"SELECT 17"')),
+            ("PROV_UNAUTHORIZED_READ", sql_runner("input/sources/bts.sqlite", """
+    try:
+        Path("/work/stage3/fixtures.json").read_bytes()
+    except FileNotFoundError:
+        pass
+    """ + ATTACH))):
+            with self.subTest(code=code), self.fork_run():
+                self.put("stage4/run_track_a.py", script)
+                result = self.gate(4, 1)["stage4"]
+                self.assertEqual(result["parity"]["verdict"], "PASS")
+                self.assertIn(code, {s["code"] for s in result["provenance"]["signals"]})
+
+    def check_planned_open(self, manifest):
+        m = deepcopy(manifest)
+        m["snapshot"]["origin"] = "outcomes/v1/outcomes.sqlite"
+        expected = provenance.snapshot_expectations(self.root, read(self.root / "run_start.json"))
+        expected.update({k: m[k] for k in ("execution_id", "mode", "workflow_version", "stage3_lock")})
+        expected.update(snapshot_sha256=m["snapshot"]["expected_sha256"],
+                        sources={s["path"]: s["reviewed_sha256"] for s in m["sources"]},
+                        outputs={k: v["output"]["sha256"] for k, v in m["invocations"].items()})
+        self.assertEqual(provenance.evaluate(m, expected), [
+            dict(code="PROV_NO_SNAPSHOT_OPEN", track=m["track"], invocations=["live"], subject="input/data.sqlite")])
+        live = m["invocations"]["live"]
+        extra = "input/sources/extra.sqlite"
+        self.put(extra, "unapproved")
+        parsed = dict(accesses=[(1, "/work/" + extra, "read")])
+        grants = {"/work/" + row["path"]: "snapshot" for row in m["snapshots"]}
+        live["reads"].extend(provenance.classify(parsed, self.root, grants, [], m["track"])["reads"])
+        self.assertIn(dict(code="PROV_UNAUTHORIZED_READ", track=m["track"], invocations=["live"], subject=extra),
+                      provenance.evaluate(m, expected))
+        (self.root / extra).unlink()
+        live["reads"] = []
+        m["used_sources"] = []
+        for item in provenance.snapshot_files(m["snapshots"]):
+            item.update(used=False, opened_sha256=None)
+        for timed_out, complete in ((True, True), (False, False)):
+            live.update(timed_out=timed_out, complete=complete)
+            self.assertEqual([s["code"] for s in provenance.evaluate(m, expected)],
+                             [] if timed_out else ["PROV_TRACE_INCOMPLETE"])
+
+    def check_manifest(self, manifest):
+        for change in (
+                lambda m: m["snapshots"].reverse(),
+                lambda m: m["invocations"]["live"]["reads"].append(
+                    {"class": "snapshot", "path": "input/sources/unknown.sqlite"}),
+                lambda m: m["snapshots"][0].update(path="input/sources/../bts.sqlite"),
+                lambda m: m["snapshots"][1]["csv"].update(before_sha256="invalid"),
+                lambda m: m["snapshots"][1].update(used=False),
+                lambda m: m.update(used_sources=["bts"]),
+                lambda m: m["snapshots"][1]["csv"].update(unchanged=False)):
+            bad = deepcopy(manifest)
+            change(bad)
+            with self.assertRaises(ValueError):
+                provenance.validate(bad)
+
+    @requires_sandbox
+    def test_csv_instead_of_sqlite(self):
+        self.prepare_tracks()
+        script = sql_runner("input/sources/bts.sqlite", """
+    import csv
+    db.execute("ATTACH DATABASE ':memory:' AS weather")
+    db.execute("CREATE TABLE weather.noaa(STATION, DATE, REPORT_TYPE, HourlyPrecipitation, "
+               "HourlyVisibility, HourlyWindSpeed)")
+    with open("/work/input/sources/noaa.csv") as stream:
+        rows = csv.reader(stream)
+        next(rows)
+        db.executemany("INSERT INTO weather.noaa VALUES(?,?,?,?,?,?)", rows)""")
+        self.put("stage4/run_track_a.py", script)
+        result = self.gate(4)["stage4"]
+        csv_only = read(self.root / result["provenance"]["manifests"][0]["path"])
+        noaa = csv_only["snapshots"][1]
+        self.assertFalse(noaa["used"])
+        self.assertIsNone(noaa["opened_sha256"])
+        csv = noaa["csv"]
+        self.assertTrue(csv["used"])
+        self.assertEqual(csv["opened_sha256"], sha256_file(self.root / csv["path"]))
+        self.assertEqual(csv_only["used_sources"], ["bts", "noaa"])
+        self.cli("verify", 4)
+
+        def project_signals(m):
+            bound = []
+            issues = project_provenance.manifest_signals(
+                self.root, m, m["track"], m["execution_id"], m["stage3_lock"],
+                {"sha256": m["snapshot"]["expected_sha256"]}, lambda item, code: bound.append(item))
+            self.assertIn(dict(path=csv["path"], sha256=sha256_file(self.root / csv["path"])), bound)
+            return issues
+
+        csv_only["trace"] = csv_only["invocations"]["live"]["trace"]
+        self.assertEqual(project_signals(csv_only), set())
+        csv["expected_sha256"] = "0" * 64
+        self.assertIn("PROV_SNAPSHOT_MISMATCH", project_signals(csv_only))
+
+    def test_snapshot_handles(self):
+        self.weather_graph()
+        start = read(self.root / "run_start.json")
+        approved = lineage.approved_snapshots(self.root, start)
+        manifest = dict(track="track_a", snapshots=provenance.snapshot_records(approved),
+                        snapshot=dict(path="input/data.sqlite", expected_sha256=start["inputs"]["data.sqlite"]))
+        csv = self.root / approved["noaa"]["csv"]["path"]
+        csv.chmod(0o644)
+        with ExitStack() as stack, self.assertRaisesRegex(ValueError, "PROV_SNAPSHOT_MISMATCH"):
+            execution.open_snapshots(self.root, manifest, stack)
+        csv.chmod(0o444)
+        original = csv.rename(self.home / "copy.csv")
+        csv.symlink_to(original)
+        with ExitStack() as stack, self.assertRaisesRegex(ValueError, "PROV_SNAPSHOT_MISMATCH"):
+            execution.open_snapshots(self.root, manifest, stack)
+        csv.unlink()
+        original.rename(csv)
+        with ExitStack() as stack:
+            handles = execution.open_snapshots(self.root, manifest, stack)
+            self.assertEqual(len(handles), 4)
+            # Equal bytes at a new inode must still fail the post-execution check.
+            data = csv.read_bytes()
+            csv.unlink()
+            csv.write_bytes(data)
+            csv.chmod(0o444)
+            execution.recheck_snapshots(manifest, handles)
+            self.assertFalse(manifest["snapshots"][1]["csv"]["unchanged"])
+        for fd, *_ in handles.values():
+            with self.assertRaises(OSError):
+                os.fstat(fd)
+
+        # --db with --source has one shared primary mount.
+        approved["data"] = dict(format="sqlite", path="input/data.sqlite", sha256=start["inputs"]["data.sqlite"])
+        manifest["snapshots"] = provenance.snapshot_records(approved)
+        with ExitStack() as stack:
+            handles = execution.open_snapshots(self.root, manifest, stack)
+            self.assertEqual(len(handles), 4)
+            execution.recheck_snapshots(manifest, handles)
+            self.assertTrue(all(item["unchanged"] for item in provenance.snapshot_files(manifest["snapshots"])))

@@ -1,8 +1,10 @@
 """Check project execution references without running project code."""
 import os
+from pathlib import Path
 
-from gates import lock_mode, provenance
-from gates.common import gate_record_read, load_json_strict, ref_current, safe_rel, text
+from gates import lineage, lock_mode, provenance
+from gates.common import gate_record_read, load_json_strict, ref_current, ref_of, safe_rel, text
+from gates.harness.files import versions
 
 OUTPUTS = "artifacts/stage4/outputs.json"
 PIN = "artifacts/workflow_pin.json"
@@ -33,9 +35,28 @@ def manifest_signals(root, m, impl, execution_id, lock, snapshot, bind):
     if m.get("end_lock", lock) != lock:
         signals.add("PROV_LOCK_MISMATCH")
     snap = m.get("snapshot")
-    if not isinstance(snap, dict) or snap.get("unchanged", True) is not True or any(snap.get(k) != snapshot.get("sha256") for k in
-            ("expected_sha256", "before_sha256", "opened_sha256", "after_sha256")):
+    start = document(root, "run_start.json")
+    multi = "snapshots" in start or "used_sources" in m or "snapshots" in m
+    hashes = ["expected_sha256", "before_sha256", "after_sha256"]
+    if not multi or isinstance(snap, dict) and snap.get("opened_sha256") is not None:
+        hashes.append("opened_sha256")
+    if (not isinstance(snap, dict) or snap.get("unchanged", True) is not True
+            or any(snap.get(k) != snapshot.get("sha256") for k in hashes)):
         signals.add("PROV_SNAPSHOT_MISMATCH")
+    if multi:
+        try:
+            bind(ref_of(root, "run_start.json"), "PROV_SNAPSHOT_MISMATCH")
+            paths = versions(Path(root) / lineage.FAMILY)
+            if paths:
+                bind(ref_of(root, str(paths[-1].relative_to(root))), "PROV_LOCK_MISMATCH")
+            expected = provenance.snapshot_expectations(root, start)
+            approved = expected["snapshots"]
+            lineage.verify_snapshots(Path(root), approved)
+            for item in provenance.snapshot_files(approved.values()):
+                bind(dict(path=item["path"], sha256=item["sha256"]), "PROV_SNAPSHOT_MISMATCH")
+            signals.update("PROV_" + code for code, _ in provenance.snapshot_issues(m, expected))
+        except (ValueError, TypeError, KeyError, OSError):
+            signals.add("PROV_SNAPSHOT_MISMATCH")
     sources = m.get("sources")
     if not isinstance(sources, list) or not sources:
         signals.add("PROV_SOURCE_MISMATCH")
@@ -56,7 +77,8 @@ def check(g, outputs=None, *, downstream=False):
     root = g.root
     o = document(root, OUTPUTS) if outputs is None else outputs
     pin = document(root, PIN)
-    if "provenance" not in o and not str(pin.get("workflow_version")).startswith("v3."):
+    if ("provenance" not in o and not str(pin.get("workflow_version")).startswith("v3.")
+            and "snapshots" not in document(root, "run_start.json")):
         g.extra["provenance_status"] = "unverified_v2"
         return
     signals = set()
@@ -91,12 +113,17 @@ def check(g, outputs=None, *, downstream=False):
         signals.add("PROV_LOCK_MISMATCH")
     if set(manifests) != set(IMPLEMENTATIONS):
         signals.add("PROV_TRACE_INCOMPLETE")
+    used = None
     for impl in IMPLEMENTATIONS:
         item = manifests.get(impl)
         if not bind(item, "PROV_TRACE_INCOMPLETE"):
             continue
         m = document(root, item["path"])
         signals.update(manifest_signals(root, m, impl, p.get("execution_id"), lock, snapshot, bind))
+        if "used_sources" in m:
+            if used is not None and used != m["used_sources"]:
+                signals.add("PROV_SNAPSHOT_MISMATCH")
+            used = m["used_sources"]
         for section in ("fixtures", "outputs"):
             refs = o.get(section)
             refs = refs.get(impl) if isinstance(refs, dict) else None

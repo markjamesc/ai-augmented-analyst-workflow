@@ -106,7 +106,7 @@ def runtime(root, name, tools):
     return dict(path=str(binary), sha256=sha256_file(binary)), mounts, env, version
 
 
-def command(tools, tmp, mounts, binds, payload, fd=None):
+def command(tools, tmp, mounts, binds, payload, fd=None, snapshot_fds=None):
     args = [tools["strace"]["path"], "-ff", "-q", "-ttt", "-y", "--kill-on-exit",
             "-s", "65535", "-e", "trace=" + SYSCALLS, "-o", str(tmp / "t"),
             tools["bwrap"]["path"], "--unshare-all", "--unshare-net", "--unshare-user",
@@ -119,6 +119,8 @@ def command(tools, tmp, mounts, binds, payload, fd=None):
         args.extend(["--ro-bind", str(source), target])
     if fd is not None:
         args.extend(["--ro-bind-fd", str(fd), "/work/input/data.sqlite"])
+    for relative, descriptor in (snapshot_fds or {}).items():
+        args.extend(["--ro-bind-fd", str(descriptor), "/work/" + relative])
     return args + ["--", *payload]
 
 

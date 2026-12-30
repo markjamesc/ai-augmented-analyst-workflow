@@ -4,6 +4,7 @@ import os
 import re
 from pathlib import Path
 
+from gates import lineage
 from gates.common import load_json_strict
 from gates.producer_trace import _unescape
 from gates.version import WORKFLOW_VERSION
@@ -99,6 +100,7 @@ def classify(parsed, root, grants, runtime, track):
     reads, blocked = set(), set()
     counts = dict(runtime=0, kernel=0, probes=0)
     other = "track_b" if track == "track_a" else "track_a"
+    snapshot_dirs = {os.path.dirname(path) for path, kind in grants.items() if kind == "snapshot"}
     created = set()
     for _, path, action in parsed["accesses"]:
         if action == "write":
@@ -124,7 +126,7 @@ def classify(parsed, root, grants, runtime, track):
                             kind = "unauthorized"
             elif under(path, ("/proc", "/dev", "/sys")):
                 kind = "kernel"
-            elif path in created or path in ("/", "/work", "/work/stage4", "/work/input", "/work/out", "/tmp"):
+            elif path in created or path in snapshot_dirs or path in ("/", "/work", "/work/stage4", "/work/input", "/work/out", "/tmp"):
                 kind = "self_created"
             elif under(path, ("/work", "/tmp")) and not os.path.exists(path) and not (root / relative).exists():
                 kind = "self_created"
@@ -137,6 +139,107 @@ def classify(parsed, root, grants, runtime, track):
     def rows(items):
         return [dict(path=p, **{"class": k}) for p, k in sorted(items)]
     return dict(reads=rows(reads), blocked=rows(blocked), counts=counts)
+
+
+def snapshot_expectations(root, start, bound=None):
+    from gates.harness.files import read, versions
+
+    if "snapshots" not in start:
+        return {}
+    root = Path(root)
+    approved = lineage.approved_snapshots(root, start)
+    paths = [p for p in versions(root / lineage.FAMILY)
+             if bound is None or str(p.relative_to(root)) in bound]
+    required = [s["source_id"] for s in read(paths[-1])["sources"]] if paths else []
+    return dict(snapshots=approved, required_sources=required)
+
+
+def snapshot_records(approved):
+    def record(ref):
+        return dict(path=ref["path"], expected_sha256=ref["sha256"])
+
+    rows = []
+    for name, item in sorted(approved.items()):
+        row = dict(source_id=name, format=item["format"], **record(item))
+        if "csv" in item:
+            row["csv"] = record(item["csv"])
+        rows.append(row)
+    return rows
+
+
+def snapshot_files(rows):
+    for row in rows:
+        yield row
+        if "csv" in row:
+            yield row["csv"]
+
+
+def used_sources(rows):
+    return [row["source_id"] for row in rows if row["used"] or row.get("csv", {}).get("used")]
+
+
+def snapshot_reads(m, opened=None):
+    if opened is None:
+        opened = {r["path"] for r in m["invocations"]["live"]["reads"] if r["class"] == "snapshot"}
+    # A --source-only run also exposes a copy of the primary at the legacy path.
+    primary = m["snapshot"]
+    if primary["path"] in opened and "origin" not in primary and isinstance(m["snapshots"], list):
+        aliases = [r.get("path") for r in m["snapshots"] if isinstance(r, dict)
+                   and r.get("expected_sha256") == primary["expected_sha256"]]
+        if len(aliases) == 1 and isinstance(aliases[0], str):
+            return opened.union(aliases)
+    return opened
+
+
+def validate_snapshots(m, opened=None):
+    rows = m.get("snapshots")
+    check(isinstance(rows, list) and rows)
+    refs = {}
+    fields = "path expected_sha256 before_sha256 after_sha256 opened_sha256 unchanged used"
+    for row in rows:
+        check(isinstance(row, dict))
+        csv = row.get("format") == "csv"
+        keys(row, fields + " source_id format" + (" csv" if csv else ""))
+        name = row["source_id"]
+        check(isinstance(name, str) and lineage.ID.fullmatch(name) and name not in refs)
+        refs[name] = dict(path=row["path"], sha256=row["expected_sha256"], format=row["format"])
+        if csv:
+            keys(row["csv"], fields)
+            refs[name]["csv"] = dict(path=row["csv"]["path"], sha256=row["csv"]["expected_sha256"])
+    check(list(refs) == sorted(refs))
+    lineage.approved_snapshots(None, dict(snapshots=dict(schema=lineage.SNAPSHOTS, sources=refs)))
+    for item in snapshot_files(rows):
+        check(type(item["unchanged"]) is bool and type(item["used"]) is bool)
+        check(item["opened_sha256"] == (item["before_sha256"] if item["used"] else None))
+        if opened is not None:
+            check(item["used"] == (item["path"] in opened))
+    check(m.get("used_sources") == used_sources(rows))
+    return refs
+
+
+def snapshot_issues(m, expected, opened=None):
+    approved = expected["snapshots"]
+    try:
+        refs = validate_snapshots(m, opened)
+    except (ValueError, KeyError, TypeError):
+        yield "SNAPSHOT_MISMATCH", "snapshots"
+        return
+    if refs != approved:
+        yield "SNAPSHOT_MISMATCH", "snapshots"
+    paths = set()
+    for item in snapshot_files(m["snapshots"]):
+        paths.add(item["path"])
+        if not item["unchanged"] or any(item[k] != item["expected_sha256"]
+                                        for k in ("before_sha256", "after_sha256")):
+            yield "SNAPSHOT_MISMATCH", item["path"]
+    if opened is not None:
+        for path in opened - paths - {"input/data.sqlite"}:
+            yield "SNAPSHOT_MISMATCH", path
+    missing = set(expected.get("required_sources", ())) - set(m["used_sources"])
+    for name in missing:
+        yield "NO_SNAPSHOT_OPEN", name
+    if not m["used_sources"] and not missing:
+        yield "NO_SNAPSHOT_OPEN", "snapshots"
 
 
 def evaluate(manifest, expected):
@@ -160,13 +263,23 @@ def evaluate(manifest, expected):
             or any(snap[k] != expected["snapshot_sha256"] for k in
                    ("expected_sha256", "before_sha256", "after_sha256"))):
         signal("SNAPSHOT_MISMATCH", snap["path"], ["live"])
+    multi = "snapshots" in expected or "snapshots" in m
+    if multi:
+        if "snapshots" not in expected or "snapshots" not in m:
+            signal("SNAPSHOT_MISMATCH", "snapshots", ["live"])
+        else:
+            live = m["invocations"]["live"]
+            for code, subject in snapshot_issues(m, expected, snapshot_reads(m)):
+                if code == "NO_SNAPSHOT_OPEN" and (live["timed_out"] or not live["complete"]):
+                    continue
+                signal(code, subject, ["live"])
     for mode, inv in m["invocations"].items():
         if inv["timed_out"]:
             continue
         if not inv["complete"]:
             signal("TRACE_INCOMPLETE", inv["trace"]["path"], [mode])
-        elif mode == "live" and not any(r["class"] == "snapshot" and r["path"] == snap["path"]
-                                       for r in inv["reads"]):
+        elif mode == "live" and (not multi or "origin" in snap) and not any(
+                r["class"] == "snapshot" and r["path"] == snap["path"] for r in inv["reads"]):
             signal("NO_SNAPSHOT_OPEN", snap["path"], [mode])
         for row in inv["reads"] + inv["blocked"]:
             if row["class"] == "unauthorized":
@@ -198,10 +311,11 @@ def keys(obj, names):
             check(isinstance(value, str) and value and "\0" not in value)
 
 
-def validate(m):
+def validate(m, snapshot_expected=None):
+    multi = isinstance(m, dict) and "snapshots" in m
     keys(m, "schema emitted_by case_id workflow_version workflow_commit mode execution_id track stage3_lock "
          "end_lock rule_sha256 runners command parameters entry tools interpreter runtime isolation_policy_sha256 "
-         "snapshot sources invocations fixture_sha256 signals verdict")
+         "snapshot sources invocations fixture_sha256 signals verdict" + (" snapshots used_sources" if multi else ""))
     check(m["schema"] == SCHEMA and m["emitted_by"] == "gates.harness.execution"
           and m["workflow_version"] == WORKFLOW_VERSION and m["mode"] in ("REAL", "SIMULATED")
           and m["track"] in TRACKS and m["verdict"] in ("PASS", "FAIL"))
@@ -275,6 +389,14 @@ def validate(m):
                     stage3_lock=m["stage3_lock"], snapshot_sha256=m["snapshot"]["expected_sha256"],
                     sources={s["path"]: s["reviewed_sha256"] for s in m["sources"]},
                     outputs={k: v["output"]["sha256"] for k, v in m["invocations"].items()})
+    if multi:
+        refs = validate_snapshots(m, snapshot_reads(m))
+        # Standalone FAIL records can name missing sources. Replay supplies the locked declaration.
+        missing = [s["subject"] for s in m["signals"] if s["code"] == "PROV_NO_SNAPSHOT_OPEN"
+                   and s["subject"] in refs]
+        expected.update(snapshots=refs, required_sources=missing)
+    if snapshot_expected is not None:
+        expected.update(snapshot_expected)
     check(m["signals"] == evaluate(m, expected))
     check((m["verdict"] == "FAIL") == bool(m["signals"] or any(
         v["timed_out"] for v in m["invocations"].values())))
@@ -283,9 +405,9 @@ def validate(m):
         for v in m["invocations"].values()))
 
 
-def load(path):
+def load(path, snapshot_expected=None):
     check(not path.is_symlink() and path.is_file() and path.stat().st_mode & 0o7777 == 0o444)
     manifest, error = load_json_strict(path)
     check(not error)
-    validate(manifest)
+    validate(manifest, snapshot_expected)
     return manifest

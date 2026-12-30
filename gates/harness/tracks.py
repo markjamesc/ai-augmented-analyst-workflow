@@ -169,6 +169,8 @@ def track_timeout(start):
 
 def run_tracks(root, aid, replay=False):
     start = read(root / "run_start.json")
+    snapshot_ids = prov.snapshot_expectations(root, start)
+    first_used = None
     timeout = track_timeout(start)
     directory = root / "stage4"
     runners = latest(directory, "runners.json")
@@ -252,6 +254,8 @@ def run_tracks(root, aid, replay=False):
                          snapshot=dict(path="input/data.sqlite", expected_sha256=snap, read_only=True),
                          sources=[dict(path=p, reviewed_sha256=h, staged_sha256=h, after_sha256=h)
                                   for p, h in own.items()], invocations={})
+                if snapshot_ids:
+                    m["snapshots"] = prov.snapshot_records(snapshot_ids["snapshots"])
                 if intake:
                     m["snapshot"].update(intake)
                     snap = intake["expected_sha256"]
@@ -276,21 +280,29 @@ def run_tracks(root, aid, replay=False):
                 expected_ids = dict(execution_id=aid, mode=lock_mode.mode(root), workflow_version=start["workflow_version"],
                                     stage3_lock=lock, sources=own, snapshot_sha256=snap,
                                     outputs={k: v["output"]["sha256"] for k, v in m["invocations"].items()})
+                expected_ids.update(snapshot_ids)
                 if replay:
-                    old = prov.load(parent / aid / f"{track}.json")
+                    old = prov.load(parent / aid / f"{track}.json", snapshot_ids)
                     expected_ids.update(stage3_lock=old["stage3_lock"],
                                         sources={s["path"]: s["reviewed_sha256"] for s in old["sources"]},
                                         outputs={k: v["output"]["sha256"] for k, v in old["invocations"].items()})
                 m["signals"] = prov.evaluate(m, expected_ids)
                 m["verdict"] = "FAIL" if m["signals"] or any(
                     v["timed_out"] for v in m["invocations"].values()) else "PASS"
+                if snapshot_ids:
+                    if (first_used is not None and first_used != m["used_sources"]
+                            and not failed_provenance and not m["signals"]):
+                        signals.append(dict(code="PROV_SNAPSHOT_MISMATCH", track=track,
+                                            invocations=["live"], subject="used_sources"))
+                        failed_provenance = True
+                    first_used = m["used_sources"]
                 signals.extend(m["signals"])
                 failed_provenance |= m["verdict"] != "PASS"
                 if replay:
                     require(prov.stable(old) == prov.stable(m), f"execution replay mismatch {m['signals']}")
                     refs.append(ref(root, parent / aid / f"{track}.json"))
                 else:
-                    prov.validate(m)
+                    prov.validate(m, snapshot_ids)
                     refs.append(store(bundle, track + ".json", m))
                 if generated:
                     inv = (old if replay else m)["invocations"]["fixture"]

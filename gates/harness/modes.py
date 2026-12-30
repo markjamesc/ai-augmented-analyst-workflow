@@ -6,7 +6,7 @@ import sys
 from contextlib import closing
 from decimal import Decimal
 
-from gates import fragility, root_cause as rc, tradeoffs as tr, experiment as exp, review_identity
+from gates import fragility, lineage, root_cause as rc, tradeoffs as tr, experiment as exp, review_identity
 from gates.common import sha256_file, text
 from . import catalog, models, outcomes
 from .files import base, ref, latest, read, require, version, versions
@@ -124,6 +124,11 @@ def declaration(root):
     if "root_cause" in selected:
         require(not exp.active(d) and not tr.active(d), "Decomposition runs alone")
         require(rc.active(d), "Choose decompose")
+    if exp.active(d) and PLANS[1] in plans and outcomes.plan(root)["timing"] == "planned":
+        start = read(root / "run_start.json")
+        require("snapshots" not in start or all(
+            s["path"] != "input/data.sqlite" for s in lineage.approved_snapshots(root, start).values()),
+                "Multi-source planned experiments require --source only (without --db)")
     doc = governing(root)
     for name, enabled, record, path in (("tradeoffs", tr.active(d), "tradeoff_figures", PLANS[2]),
                                         ("experiment", exp.active(d), "experiment_agreement", PLANS[1])):
