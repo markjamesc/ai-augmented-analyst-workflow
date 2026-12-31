@@ -4,6 +4,8 @@
 
 Write only the business decision at Stage 1. Run `mode-check` before lock. For root-cause analysis or decomposition, agree on a positive minimum meaningful change and a chance test before recommending action. If the measured change is below the minimum, within chance or cannot be assessed, **keep current policy and watch**. Call this the no meaningful change outcome. At Stage 3 lock the test and fallback before seeing results.
 
+For every root-cause decision, write these exact lines in `stage1/stage1_decision.md`, each on its own line: `Chance test: interval excludes zero`, `Minimum meaningful change: contribution threshold` and `Root cause unexplained: keep current policy and watch`. Also write one `Root cause <explanation>: <action>` line for each explanation, for example `Root cause mobile: repair`, matching the action later declared in the design. Do not paraphrase these lines or put a numeric threshold on the `Minimum meaningful change` line. Explain the agreed numeric minimum in plain business words and record that number in the brief or on a confirmed `PARAM` line. If Stage 1 was already locked without these lines, Stage 1 and all later stages must be relocked.
+
 List material side metrics even outside the decision rule. In the Stage 1 decision and Stage 2 question use one `SIDE_METRIC cancellations` or `SIDE_METRIC diversions` line per measure, or `SIDE_METRIC none`. Gates 1 and 2 refuse a missing line. Stage 5 must report the union beside the result in the conclusion, for example `Cancellations: +2%` and `Diversions: unchanged`.
 
 At Stage 3 supply a plausible movement range for each input and worked cases on both sides of the boundary.

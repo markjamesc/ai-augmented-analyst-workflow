@@ -23,6 +23,18 @@ Keep prompt drafts, extracts and scratch files outside the run root. Anything wr
 
 Give the Designer the current request, dictionary names and meanings, and the relevant filtered advisor view. Exclude the full index, README, case studies, prior run folders and any answer about a past result. Share only commitments and active hold scope and status. Keep past conclusions, effect sizes, observed metrics and trip proximity out. Use at most three sourced and dated conflicts in the one existing round.
 
+Include this template in the packet for a root-cause decision:
+
+```
+Chance test: interval excludes zero
+Minimum meaningful change: contribution threshold
+Root cause mobile: repair
+Root cause unexplained: keep current policy and watch
+SIDE_METRIC none
+```
+
+Replace the mobile example with one line per agreed explanation and list material side metrics in place of `SIDE_METRIC none`. Keep the other three lines exactly as written. Record the agreed numeric minimum separately in the brief or on a confirmed `PARAM` line.
+
 ## Confirmations in the approval channel
 
 These prompts apply only to the harness. In the project layout, use the existing recap confirmation. In the owner's approval channel, send the summary, explanations and alternatives in earlier messages. Replace the ellipsis with the agreed wording. Send only the applicable final prompt.

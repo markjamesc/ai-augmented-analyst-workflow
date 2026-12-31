@@ -16,6 +16,8 @@ PLAN = "root_cause_plan.json"
 PLANS = (PLAN, "experiment_design.json", "tradeoff_plan.json")
 FIXTURES = {"F-RC-D": rc.COVERAGE, "F-RC-R": rc.RESULT}
 STRADDLE = "builds_straddle_bar"
+# Both fallbacks record differences between independent builds at a decision boundary.
+DISAGREEMENT_REASONS = (STRADDLE, "attribution_disagreement")
 
 
 def disclosure(data, key=""):

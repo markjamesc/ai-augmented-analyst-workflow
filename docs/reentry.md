@@ -16,6 +16,8 @@ Keep the original evidence. Append numbered versions and repeat every dependent 
 | Conclusion or claim | Repeat Stage 5 critique, Analyst sign-off and Stakeholder lock. |
 | A hold trips | Read the [unsigned notice](monitoring.md). Open a review or a new request. Retain the original locked decision. |
 
+**Mode B with a missing or undetermined input.** If a Track A input to the ordinary decision is missing or infeasible, or if rounding changes its action, Stage 4 stops with `Cannot determine ordinary action` and does not lock. Keep the original result files. If Track A failed to report a measurement that exists, correct Track A and repeat Stage 4 execution, the independent rebuild and the lock. If the measurement itself is unavailable and a new data snapshot is needed, start a fresh run. If the decision rule must change, reopen Stage 1 for a fresh Stakeholder lock, state the agreed action for missing data, and repeat every later stage. If only the Stage 3 design needs correcting, review and lock Stage 3 again and repeat Stages 4 and 5. Keep the current policy while the run is stopped. Do not fill in the missing value or copy Track B's value into Track A.
+
 ## Changed thresholds in the harness
 
 Gate 1 scans the latest Stakeholder logs for both stages. If it flags the previous threshold in `stage2.md`, record the Stakeholder's updated Stage 2 round with `harness stakeholder "$run" 2 --file /path/round2.md` before retrying Gate 1. Keep the old round and declare only the current threshold in Stage 1. Relock Stage 1, update the question and repeat Stage 2 approval and downstream checks.

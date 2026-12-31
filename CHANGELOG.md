@@ -17,13 +17,16 @@ All notable changes to this design draft are recorded here. Dates are America/Ch
 11. Explain what the second source contributed to the answer.
 12. Move retired drafts into each stage's indexed history with a reason, time and digest.
 13. Recompute sensitivity independently in SQL and R and check that both select the same actions. When rounding would change the action, the report, both sweeps and Gate 5 keep the action on the saved values and give the reason.
-14. When a controlling mode falls back, its verified action is the decision. The ranges then describe the measured rule only. Both sweeps must still agree, except that builds on opposite sides of a bar (`builds_straddle_bar`) may differ if the conclusion discloses it. Both sweeps can also record a missing baseline with its reason.
+14. When a controlling mode falls back, its verified action is the decision. The ranges then describe the measured rule only. Both sweeps must still agree, except that builds on opposite sides of a bar (`builds_straddle_bar`) or root-cause builds that disagree about the explanation (`attribution_disagreement`) may differ if the conclusion discloses it. Both sweeps can also record a missing baseline with its reason.
 15. Explicit `FEASIBILITY_ACCEPT` lines count when the Stakeholder confirms them, including in the first Stage 2 round. They never cover `field_majority_missing`.
 16. `mode-check`, Gate 1 and Gate 2 refuse framing without a `SIDE_METRIC` line.
 17. Per-period missingness needs a real period column. Reading times and rows without a period no longer form periods.
 18. `dry-run` works only on simulation runs, logs each call and writes outside the run.
 19. Archived drafts follow the scan rules of their active family. While an older draft remains, the newest can be archived only after its successor exists. A sole remaining draft can be archived without one.
 20. An acceptance condition named in `model_decision` must match `ml_design`.
+21. Mode B still stops at Stage 4 when its ordinary decision input cannot determine an action. The re-entry guide documents the recovery steps.
+22. The Designer declares the analysis period before Stage 2 feasibility and Stage 3 design. Date and timestamp columns count as periods only when declared as lineage `time_basis` and repeated across rows.
+23. Stage 1 templates and Designer guidance list the exact root-cause lines, including `Chance test: interval excludes zero`, `Minimum meaningful change: contribution threshold` and `Root cause unexplained: keep current policy and watch`.
 
 `python3 -m gates.harness plumbing` checks rule boundaries, the stage sequence, agreement between gates and validators, scanner exceptions and leaks, and selection of current drafts. It uses synthetic inputs and local capture stand-ins.
 

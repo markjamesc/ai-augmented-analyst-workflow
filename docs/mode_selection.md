@@ -4,6 +4,8 @@
 
 For root-cause analysis or decomposition, agree on a positive minimum meaningful change and a chance test before recommending action. If the measured change is below the minimum, within chance or cannot be assessed, **keep current policy and watch**. Call this the no meaningful change outcome. At Stage 3 lock the test and fallback before seeing results. Use the [decomposition template](harness_modes.md#before-the-locks).
 
+For every root-cause decision, write these exact lines in `stage1/stage1_decision.md`, each on its own line: `Chance test: interval excludes zero`, `Minimum meaningful change: contribution threshold` and `Root cause unexplained: keep current policy and watch`. Also write one `Root cause <explanation>: <action>` line for each explanation, for example `Root cause mobile: repair`, matching the action later declared in the design. Do not paraphrase these lines or put a numeric threshold on the `Minimum meaningful change` line. Explain the agreed numeric minimum in plain business words and record that number in the brief or on a confirmed `PARAM` line. If Stage 1 was already locked without these lines, Stage 1 and all later stages must be relocked.
+
 See the [slim harness mode contract](harness_modes.md) for mode records, independent builds, outcome intake and worked examples.
 
 ## Purpose and timing

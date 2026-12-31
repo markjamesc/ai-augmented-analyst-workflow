@@ -688,7 +688,7 @@ def report(root):
     fallback = modes.fallback(root)
     if fallback:
         data["mode_fallback"] = dict(fallback, scope=MEASURED_ONLY)
-        if modes.STRADDLE in fallback["reasons"]:
+        if any(reason in fallback["reasons"] for reason in modes.DISAGREEMENT_REASONS):
             split = disagreement(*(sweep_results(d, evidence_values(p))[1] for p in paths))
             if split:
                 data["track_disagreement"] = split
@@ -908,5 +908,6 @@ def check_independence(root):
         # Builds on opposite sides of a controlling bar must differ. No other fallback excuses it,
         # and neither does a track without a baseline. Finish checks require the disclosure.
         fallback = modes.fallback(root)
-        require(fallback and modes.STRADDLE in fallback["reasons"] and all(r["baseline_action"] for r in found),
+        require(fallback and any(reason in fallback["reasons"] for reason in modes.DISAGREEMENT_REASONS)
+                and all(r["baseline_action"] for r in found),
                 "Fragility tracks disagree on baseline, its reason or nearest-change action")

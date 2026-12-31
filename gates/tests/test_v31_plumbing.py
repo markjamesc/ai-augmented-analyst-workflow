@@ -519,6 +519,12 @@ class Walk(Current, unittest.TestCase):
         return [saved["fragility_track_a.sql"], saved["fragility_track_b.R"]]
 
     def test_only_a_straddled_bar_excuses_disagreement(self):
+        self.check_disclosed_disagreement(modes.STRADDLE)
+
+    def test_root_cause_attribution_disagreement_finishes_with_disclosure(self):
+        self.check_disclosed_disagreement("attribution_disagreement")
+
+    def check_disclosed_disagreement(self, allowed_reason):
         from unittest.mock import patch
         from gates import executive_brief, fragility
         from gates.tests.test_v3_fragility import fixture
@@ -542,17 +548,17 @@ class Walk(Current, unittest.TestCase):
         for pair in ((missing, above), (above, missing), (above, below)):
             self.track_sweeps(d, *pair)
             refused()
-            for reason in ("within_chance", "no_lift", "plan_locked_late", "model_fallback", "attribution_disagreement"):
+            for reason in ("within_chance", "no_lift", "plan_locked_late", "model_fallback"):
                 with self.subTest(pair=pair, reason=reason), fell(reason):
                     refused()
         for pair in ((missing, above), (above, missing)):  # A straddle needs a reading on both sides of the bar.
             self.track_sweeps(d, *pair)
-            with fell(modes.STRADDLE):
+            with fell(allowed_reason):
                 refused()
 
         a, b = self.track_sweeps(d, above, below)
         self.assertEqual((a["baseline_action"], b["baseline_action"]), ("expand", "hold_steady"))
-        with fell(modes.STRADDLE):
+        with fell(allowed_reason):
             fragility.check_independence(self.root)
             report = fragility.report(self.root)
             self.assertEqual(report["reason"], "tracks_disagree")

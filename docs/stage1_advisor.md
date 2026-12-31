@@ -1,5 +1,9 @@
 # V3 Stage 1 advisor procedure
 
+## Root-cause Stage 1 decision
+
+For every root-cause decision, write these exact lines in `stage1/stage1_decision.md`, each on its own line: `Chance test: interval excludes zero`, `Minimum meaningful change: contribution threshold` and `Root cause unexplained: keep current policy and watch`. Also write one `Root cause <explanation>: <action>` line for each explanation, for example `Root cause mobile: repair`, matching the action later declared in the design. Do not paraphrase these lines or put a numeric threshold on the `Minimum meaningful change` line. Explain the agreed numeric minimum in plain business words and record that number in the brief or on a confirmed `PARAM` line. If Stage 1 was already locked without these lines, Stage 1 and all later stages must be relocked.
+
 Help the executive make a better decision with as little work as possible. The Designer acts as advisor and recommends how to frame the decision, never which action to take.
 
 ## Executive chat and audit record
