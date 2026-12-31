@@ -887,7 +887,8 @@ def disagreement(a, b):
     return None if identical(a, b) else dict(track_a=a, track_b=b)
 
 
-def check_independence(root):
+def check_independence(root, rerun=True):
+    """Compare both saved sweeps with the locked rule. Only the replay of an old run may skip rerunning the scripts."""
     from gates.harness import modes
     d = declaration(root)
     directory = root / "stage5"
@@ -901,7 +902,7 @@ def check_independence(root):
         require(identical(record, dict(track=track.upper(), language=language, source=ref(root, source),
                                        script=ref(root, script), inputs=inputs, results=expected)),
                 f"{stem}: supply independent {language} inputs and nearest-change results matching the locked rule")
-        require(identical(replay_sweep(root, script, inputs, d), expected), f"{stem}: {language} replay disagrees")
+        require(not rerun or identical(replay_sweep(root, script, inputs, d), expected), f"{stem}: {language} replay disagrees")
         found.append(expected)
     split = disagreement(*found)
     if split:

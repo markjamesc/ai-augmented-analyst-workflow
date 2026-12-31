@@ -13,12 +13,13 @@ from unittest.mock import patch
 from copy import deepcopy
 from pathlib import Path
 
-from gates import experiment as exp, ml_branch as ml, tradeoffs as tr, review_identity
+from gates import experiment as exp, lineage, ml_branch as ml, tradeoffs as tr, review_identity
 from gates.common import sha256_file
 from gates.harness import execution, modes, models, outcomes, tracks
 from gates.harness.files import read, ref, runner_files
 from gates.tests import test_ml_branch as training, test_v3_experiment as trial, test_v3_tradeoffs as money
 from gates.tests.test_hardened_harness import SyntheticRun
+from gates.tests.test_v311_audit import Audited
 
 STATEMENT = "[STAKEHOLDER] Use triage, expand or hold. Agree to randomization. Value 25 reach 50 cost 6000 or 0. Also 30 10000 2000 0.1."
 BRIEF = "Require 95% in June 2026. One unit. Limits 0 1 5 25 50 6000 0.01 30 10000 2000 0.1 12 0.25."
@@ -80,10 +81,15 @@ def model_script(track, mode):
 
 
 class Optional(SyntheticRun, unittest.TestCase):
-    def begin(self, records, name="modes", snapshot=None):
+    def begin(self, records, name="modes", snapshot=None, source=None):
         self.root = self.home / name
         self.note.write_text(BRIEF)
-        self.cli("init", "--brief", self.note, "--db", snapshot or self.home / "db", "--case-id", "optional")
+        args = []
+        if source:
+            args = ["--source", f"trial={shutil.copyfile(source, self.home / 'trial.sqlite')}"]
+        self.cli("init", "--brief", self.note, "--db", snapshot or self.home / "db", "--case-id", "optional", *args)
+        if source:
+            self.put(lineage.FAMILY, Audited.graph(dict(trial={}), [("arm", "trial", "assignments", "arm", "label")]))
         self.put("stage1/stage1_decision.md", "Consider waiting. Required field: id\nMode win: expand\n"
                  "Mode loss: hold\nMode fallback: hold")
         self.note.write_text(STATEMENT)
@@ -538,20 +544,22 @@ class Optional(SyntheticRun, unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Changed outcome"):
             outcomes.snapshot(self.root, d)
         if not combined:
-            # A historical study starts with the completed export already in its own init snapshot.
-            subjects = self.begin(records, "historical", db)
-            subjects[1].write_text(json.dumps(fixtures))
+            # A historical study starts with the completed export already in its own init snapshot,
+            # either as the only database or as a source beside the primary one.
             p["timing"] = "already_run"
             d["experiment"]["looks"] = read(looks)
-            self.put("stage3/modes.json", d)
-            path = self.put("stage3/experiment_design.json", p)
-            self.cli("mode-check")
-            state = outcomes.evaluate(self.root, d, tables, False)
-            self.assertEqual(state["state"], "fallback")
-            self.assertIn("design_locked_late", state["reasons"])
-            for field in ("table", "unit_column"):
-                path.write_text(json.dumps(dict(p, assignment=dict(p["assignment"], **{field: "absent"}))))
-                self.assertRegex(self.cli("mode-check", code=2), "table|column")
+            for name, snapshot, source in (("historical", db, None), ("beside", None, db)):
+                subjects = self.begin(records, name, snapshot, source)
+                subjects[1].write_text(json.dumps(fixtures))
+                self.put("stage3/modes.json", d)
+                path = self.put("stage3/experiment_design.json", p)
+                self.assertEqual("Checked assignments in input/sources/trial.sqlite" in self.cli("mode-check"), bool(source))
+                state = outcomes.evaluate(self.root, d, tables, False)
+                self.assertEqual(state["state"], "fallback")
+                self.assertIn("design_locked_late", state["reasons"])
+                for field in ("table", "unit_column"):
+                    path.write_text(json.dumps(dict(p, assignment=dict(p["assignment"], **{field: "absent"}))))
+                    self.assertRegex(self.cli("mode-check", code=2), "table|column")
 
     def check_relative(self, d, tables):
         a = dict(mode_outputs=deepcopy(tables))

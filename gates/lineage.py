@@ -1,11 +1,12 @@
 """Approved frozen sources, structural Stage 2 lineage and post-lock diagnostics."""
 import csv
 import json
+import math
 import re
 import shutil
 import sqlite3
 from contextlib import closing
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 from gates.common import sha256_file
@@ -30,6 +31,18 @@ def readonly(path):
     return db
 
 
+def _csv_rows(rows, width):
+    """Yield the records of a CSV. Blank lines may end the file, but one between records can mark a damaged export."""
+    blank = None
+    for row in rows:
+        if not row or len(row) == 1 < width and not row[0].strip():
+            blank = blank or rows.line_num
+            continue
+        require(blank is None, f"CSV has a blank line before its last record, at line {blank}")
+        require(len(row) == width, f"CSV line {rows.line_num} does not have one value per header column")
+        yield row
+
+
 def _import_csv(path, target, name):
     with path.open(encoding="utf-8-sig", newline="") as stream, closing(sqlite3.connect(target)) as db:
         rows = csv.reader(stream, strict=True)
@@ -38,7 +51,8 @@ def _import_csv(path, target, name):
         columns = ", ".join(quote(c) + " TEXT" for c in header)
         db.execute(f"CREATE TABLE {quote(name)} ({columns})")
         with db:
-            db.executemany(f"INSERT INTO {quote(name)} VALUES ({','.join('?' for _ in header)})", rows)
+            db.executemany(f"INSERT INTO {quote(name)} VALUES ({','.join('?' for _ in header)})",
+                           _csv_rows(rows, len(header)))
 
 
 def freeze_sources(root, specs):
@@ -104,6 +118,31 @@ def verify_snapshots(root, snapshots):
     return paths
 
 
+def holder(root, table, columns):
+    """Return the frozen database that holds a table with these columns. A plan names a table without its source.
+
+    Where several sources hold it, the ones that the lineage names for that table count, and the primary comes first.
+    The primary also stands in when no source holds the table, so that the caller's own check reports what is missing."""
+    start = read(root / "run_start.json")
+    snapshots = approved_snapshots(root, start)
+    primary = next(name for name, item in snapshots.items() if item["sha256"] == start["inputs"]["data.sqlite"])
+    if len(snapshots) > 1:
+        schema = read(latest(root / "stage2", "stage2_catalog.json", "stage2_profile.json"))
+        held = {}
+        for name in snapshots:
+            tables = {t.casefold(): {c.casefold() for c in fields} for t, fields in _tables(schema["sources"][name]).items()}
+            if table.casefold() in tables:
+                held[name] = tables[table.casefold()]
+        found = [name for name, fields in held.items() if {c.casefold() for c in columns} <= fields] or list(held)
+        if len(found) > 1:
+            named = {n["source_id"] for n in current(root)["nodes"] if n["table"].casefold() == table.casefold()}
+            found = [name for name in found if name in named] or found
+        if found and primary not in found:
+            require(len(found) == 1, f"several sources hold {table}, so name one of them in lineage: {', '.join(found)}")
+            primary = found[0]
+    return root / snapshots[primary]["path"]
+
+
 def enabled(root):
     start = root / "run_start.json"
     return bool(versions(root / FAMILY) or versions(root / SUPERSEDED) or versions(root / "stage2/history/lineage.json")) or (start.is_file() and "snapshots" in read(start))
@@ -116,13 +155,34 @@ FIELDS = {
     "edges": "from to transformation join_keys cardinality effective_time documented_basis",
     "terms": "term_id node_refs proxy_status",
 }
-OPTIONAL = {"nodes": "filter", "edges": "filter", "sources": "path snapshot_path format sha256 version time_basis units",
+OPTIONAL = {"nodes": "filter blank_means reported_with", "edges": "filter", "sources": "path snapshot_path format sha256 version time_basis units",
             "terms": "meaning unit"}
 LEAK = re.compile(
     r"\b(?:observed|actual|measured|empirical|examples?|samples?|drift|statistics?|"
     r"(?:match|missing|null|coverage|missingness) rates?|row counts?|e\.g\.)\b"
     r"|\b(?:n|count|matches|values?|coverage|missingness|cardinality)\s*[:=]"
     r"|\b(?:id|code|value|identifier)\s*[:=]\s*\S|\be\.g\.|\bfor instance\b|\b(?:percent|rows?|records?)\s+(?:matched|missing)\b", re.I)
+# Parts of a unit that state no quantity.
+UNIT_SYMBOL = re.compile(
+    r"(?<![\w.])(?:(?:[mcdkhnuµμ]?m|ft|in|yd|mi|s|k)(?:\^?[234]|[²³⁴])"  # ug/m3, km^2
+    r"|(?:[mcdkhnuµμ]?m|ft|in|s|k|kg|g|l|mol|h|hr|d|day|min|yr|ha)(?:\^?-[1-4]|⁻[¹²³⁴]))(?![\w%]|[.,/–—-]\d)"  # m s-1
+    r"|\bper\s+(?:hundred|thousand|million|billion)(?:\s+(?:thousand|million))?\b"
+    r"|(?:\bper\s+|/\s*)1(?:0{1,9}|0{0,2}(?:,000)+)(?![\w%]|[.,]\d)", re.I)  # deaths per 100,000
+# A spelled number belongs to a unit only as a whole expression, such as tenths of millimeters, thousands of USD or
+# USD per quarter. "Quarter late", "a quarter" and "thousands of dollars lost" could state a reading.
+_CURRENCY = r"(?:usd|eur|gbp|cad|aud|jpy|dollars?|euros?|[$€£¥])"
+_MEASURE = (r"(?:(?:square|cubic|metric|nautical|us)\s+)?(?:(?:milli|centi|deci|hecto|kilo|mega|micro)?"
+            r"(?:met(?:re|er)|gram|lit(?:re|er)|second|watt|pascal|joule|bar)s?|inch(?:es)?|f(?:oo|ee)t|yards?|miles?|knots?"
+            r"|degrees?|minutes?|hours?|days?|percent|tons?|tonnes?|pounds?|ounces?|gallons?|barrels?|acres?|hectares?|cents?"
+            r"|[mck]?m(?:/[sh])?|[mk]?g|m?l|m?s|hpa|mb|ft|mi|°[cf]?|" + _CURRENCY + r")(?!\w)")
+UNIT_WORDS = re.compile(
+    r"(?:\A\s*|\bin\s+|\()(?:(?:ten|hundred)ths?|(?:hundred|thousand|million|billion)s?)\s+(?:of\s+)?(?:an?\s+)?" + _MEASURE
+    + r"(?=\s*(?:\Z|[)/]|(?:per|[cf]|celsius|fahrenheit)\b))"
+    r"|(?:\bin\s+|\()(?:ten|hundred)ths(?=\s*(?:\Z|\)))"
+    r"|(?<!\w)" + _CURRENCY + r"[\s,(]+(?:in\s+)?(?:thousand|million|billion)s?(?=\s*(?:\Z|\)))"
+    r"|(?:\A\s*|\bper\s+|/\s*)(?:(?:fiscal|calendar|financial)\s+)?"
+    r"(?:quarters?(?:[\s-]hours?)?|half[\s-](?:hour|year)s?)(?=\s*\Z)"
+    r"|\A\s*(?:count|frequency|n|(?:dozen|hundred|thousand|million|billion)s?|(?:ten|hundred)ths?)\s*\Z", re.I)
 DATES = {"start", "end", "valid_from", "valid_to", "window_start", "window_end", "as_of"}
 
 
@@ -134,12 +194,60 @@ def _text(value, scan):
         scan(value.replace("_", " "))
 
 
+def _declared_units(value, key=""):
+    """Yield every unit in a lineage draft of any shape."""
+    if isinstance(value, dict):
+        for name, item in value.items():
+            yield from _declared_units(item, "unit" if key == "units" else name)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _declared_units(item, key)
+    elif key == "unit" and isinstance(value, str):
+        yield value
+
+
+def _beyond_unit(unit):
+    return UNIT_WORDS.sub(" ", UNIT_SYMBOL.sub(" ", unit))
+
+
+def _scan_rest(text, rest, scan):
+    """Scan the rest of a text without its units. Beside any number the units count too, as in 3 per 100."""
+    from gates.harness.catalog import quantities
+    scan(text if any(quantities(rest)) else rest)
+
+
+def _unit_text(value, scan):
+    _text(value, lambda text: _scan_rest(text, _beyond_unit(text), scan))
+
+
+def _naming(units, scan):
+    """Return a scan for text that may name the draft's own units, as a conversion must.
+
+    A unit with a spelled number counts only where a unit can stand, as in "convert tenths of millimeters to inches"."""
+    from gates.harness.catalog import quantities
+    names = sorted({unit.strip() for unit in units if any(quantities(unit))}, key=len, reverse=True)
+
+    def named(text):
+        rest = text
+        for name in names:
+            before, after = r"((?<![\w.]))", r"(?![\w%]|[.,/–—-]\d)"
+            if UNIT_WORDS.search(UNIT_SYMBOL.sub(" ", name)):
+                before = (r"(\A\s*|[(,;\x22]\s*|\b(?:convert(?:s|ed|ing)?|conversion|multiply|divide|scale|from|of|to|into"
+                          r"|in|by|per|as|and|or|between|fiscal|calendar)\s+)")
+                after = (r"(?=\s*(?:\Z|[,.;()/\x22])|\s+(?:to|into|and|or|as|by|for|with|before|then|using|over|within"
+                         r"|per|in|at|on|from)\b)")
+            rest = re.sub(before + re.escape(name) + after, lambda match: match[1] + _beyond_unit(name), rest, flags=re.I)
+        _scan_rest(text, rest, scan)
+    return named
+
+
 def _records(data, kind, scan, approved, schema_refs):
     required = set(FIELDS[kind].split())
     allowed = required | set(OPTIONAL.get(kind, "").split())
     rows = data[kind]
     require(isinstance(rows, list) and (rows or kind == "edges"), f"invalid lineage {kind}")
     index = {}
+    named = _naming(_declared_units(data), scan)
     for row in rows:
         require(isinstance(row, dict) and required <= row.keys() <= allowed, f"invalid structural {kind} fields")
         for key in row.keys() - {"declared_keys", "join_keys", "node_refs", "effective_time",
@@ -147,14 +255,16 @@ def _records(data, kind, scan, approved, schema_refs):
             value = row[key]
             if key == "schema_ref" and isinstance(value, str) and value in schema_refs:
                 continue
-            if key in {"field", "table", "time_basis", "path", "snapshot_path"}:
+            if key in {"field", "table", "time_basis", "reported_with", "path", "snapshot_path"}:
                 # These are checked for exact membership in the frozen catalog below.
                 require(isinstance(value, str) and value, "expected schema identifier")
             elif key in {"source_id", "node_id", "term_id", "from", "to"} and isinstance(value, str) and ID.fullmatch(value):
                 if value not in approved:
                     _text(re.sub(r"[_-]\d+$", "", value), scan)
+            elif key == "unit":
+                _unit_text(value, scan)
             else:
-                _text(value, scan)
+                _text(value, named if key in {"meaning", "transformation"} else scan)
         if kind != "edges":
             name = row[FIELDS[kind].split()[0]]
             require(name not in index, f"duplicate lineage {kind} ID")
@@ -203,6 +313,12 @@ def superseded(root):
     return version(Path(read(prior[-1])["path"])) if prior else 0
 
 
+def current(root):
+    """The newest lineage version, or None."""
+    paths = versions(root / FAMILY)
+    return read(paths[-1]) if paths else None
+
+
 def supersede(root, filename, reason):
     require(not versions(root / "stage2/lock.json"), "Supersede only before the first Stage 2 lock")
     paths = versions(root / FAMILY)
@@ -229,14 +345,14 @@ def _retired(root, paths, scan, snapshots, schema_refs):
         _text(entry["reason"], scan)
         cutoff = version(target)
 
-    def inspect(value, key=""):
+    def inspect(value, named, key=""):
         if isinstance(value, dict):
             for name, item in value.items():
                 _text(name, scan)
-                inspect(item, name)
+                inspect(item, named, "unit" if key == "units" else name)
         elif isinstance(value, list):
             for item in value:
-                inspect(item, key)
+                inspect(item, named, key)
         elif key == "cardinality" and str(value).lower() in ("1:1", "1:n", "n:1", "n:n", "m:n"):
             return
         elif key == "schema_ref" and value in schema_refs:
@@ -244,7 +360,10 @@ def _retired(root, paths, scan, snapshots, schema_refs):
         elif key == "sha256" and value in {s["sha256"] for s in snapshots.values()}:
             return
         elif value is not None and str(value).strip():
-            _text(str(value), scan)
+            if key == "unit":
+                _unit_text(str(value), scan)
+            else:
+                _text(str(value), named if key in {"meaning", "transformation"} else scan)
 
     for path in paths:
         if version(path) <= cutoff or path.parent == root / "stage2/history":
@@ -253,9 +372,9 @@ def _retired(root, paths, scan, snapshots, schema_refs):
             except ValueError:
                 # Truncated drafts still need a conservative raw-text scan.
                 body = re.sub(r'"cardinality"\s*:\s*"(?:1:1|1:n|n:1|n:n|m:n)"', "", path.read_text(), flags=re.I)
-                _text(body, scan)
+                _text(body, _naming(re.findall(r'"unit"\s*:\s*"([^"\n]*)"', body), scan))
             else:
-                inspect(data)
+                inspect(data, _naming(_declared_units(data), scan))
     return cutoff
 
 
@@ -314,7 +433,7 @@ def validate_prelock(root, schema=None):
             for field, unit in units.items():
                 require(field in columns or any(field == f"{t}.{c}" for t in tables[name] for c in tables[name][t]),
                         "unknown unit field")
-                _text(unit, scan)
+                _unit_text(unit, scan)
             if "time_basis" in source:
                 require(source["time_basis"] in columns, "unknown time basis")
         for node in nodes.values():
@@ -323,6 +442,14 @@ def validate_prelock(root, schema=None):
             clock = sources[node["source_id"]].get("time_basis")
             require(clock is None or clock in fields, "unknown node time basis")
         neighbors = {key: set() for key in nodes}
+
+        def place(node):  # Several source IDs can name one flat database.
+            return node["source_id"] if "sources" in schema else "data", node["table"]
+        # Columns that find or date a row. They are filled even when its readings are lost.
+        locators = {place(node): set() for node in nodes.values()}
+        for node in nodes.values():
+            source = sources[node["source_id"]]
+            locators[place(node)].update([*source["declared_keys"], *([source["time_basis"]] if "time_basis" in source else [])])
         for edge in data["edges"]:
             require(edge["from"] in nodes and edge["to"] in nodes, "unknown edge node")
             require(edge["cardinality"].lower() in ("1:1", "1:n", "n:1", "n:n", "m:n"), "invalid cardinality")
@@ -334,11 +461,14 @@ def validate_prelock(root, schema=None):
                 fields = tables[node["source_id"]][node["table"]]
                 for key in ("field", side + "_field"):
                     require(key not in window or window[key] in fields, "unknown effective time field")
+                    locators[place(node)].update({window.get(key)} - {None})
             for pair in _pairs(edge["join_keys"]):
                 for side, key in zip(("from", "to"), pair):
                     node = nodes[edge[side]]
                     fields = tables[node["source_id"]][node["table"]]
                     require(key in fields, "unknown join key")
+                    locators[place(node)].add(key)
+        _check_blanks(nodes.values(), tables, locators, place)
         relations = {key: (node["source_id"], node["table"]) for key, node in nodes.items()}
         for term in terms.values():
             refs = term["node_refs"]
@@ -347,6 +477,40 @@ def validate_prelock(root, schema=None):
                 continue
             require(set(refs) <= _reachable(neighbors, [refs[0]]), "disconnected term nodes")
     return data
+
+
+def _check_blanks(nodes, tables, locators, place):
+    """A blank may mean absent only when the dictionary says so and another reading shows that the record arrived."""
+    declared = {}
+    for node in nodes:
+        rule = node.get("reported_with")
+        require(("blank_means" in node) == (rule is not None), "declare blank_means and reported_with together")
+        require(declared.setdefault((*place(node), node["field"]), rule) == rule,
+                "nodes on the same field need the same blank_means and reported_with")
+        if rule is not None:
+            require(rule in tables[node["source_id"]][node["table"]] and rule != node["field"], "unknown reported_with field")
+            require(rule not in locators[place(node)],
+                    "reported_with needs a reading, not a key or time field that is filled when the reading is lost")
+    for (source, table, _), rule in declared.items():
+        require(rule is None or declared.get((source, table, rule)) is None,
+                "a field whose own blanks mean absent cannot vouch for another")
+
+
+def field_rules(data, source=None):
+    """Read the declared periods and the blanks that mean absent, for one source or for a single flat catalog.
+
+    Return a lookup from a table to its time_basis columns, and a map from (table, field) to the reported_with
+    column. Names are lower case, as in feasibility."""
+    data = data or dict(sources=[], nodes=[])
+    clocks = {s["source_id"]: s["time_basis"] for s in data["sources"]
+              if "time_basis" in s and source in (None, s["source_id"])}
+    nodes = [n for n in data["nodes"] if source in (None, n["source_id"])]
+
+    def periods(table):
+        bound = {n["source_id"] for n in nodes if n["table"].lower() == table}
+        return sorted({clock for name, clock in clocks.items() if not bound or name in bound})
+    return periods, {(n["table"].lower(), n["field"].lower()): n["reported_with"].lower()
+                     for n in nodes if "reported_with" in n}
 
 
 def _reachable(neighbors, refs):
@@ -427,6 +591,12 @@ def missing_sql(column):
     return f"({column} IS NULL OR upper(trim({column}, char(32,9,10,13,11,12))) IN ('', 'NA', 'N/A'))"
 
 
+def gap_sql(field, reported_with=None):
+    """Test for a missing value. A blank declared to mean absent is missing only when its companion reading is blank too."""
+    missing = missing_sql(quote(field))
+    return f"({missing} AND {missing_sql(quote(reported_with))})" if reported_with else missing
+
+
 def _join(db, left, right, edge):
     """Aggregate before joining so a fanout cannot materialize a Cartesian product."""
     pairs = list(_pairs(edge["join_keys"]))
@@ -469,34 +639,169 @@ def _join(db, left, right, edge):
     return defects
 
 
-def _profile(db, table, node, source, clock, fields):
-    field = quote(node["field"])
-    missing = missing_sql(field)
+def _same_record(left, right, sources, edge):
+    """True when an edge only links two fields of one record, matched on the declared record keys."""
+    keys = sources[left["source_id"]]["declared_keys"]
+    return bool(keys and left["source_id"] == right["source_id"] and left["table"] == right["table"]
+                and {tuple(pair) for pair in _pairs(edge["join_keys"])} == {(key, key) for key in keys})
+
+
+def _populations(root, schema):
+    """Return a lookup from a node's field to the row populations that feasibility checks it on.
+
+    None stands for all rows. The question is read as in feasibility.assess_snapshot."""
+    from gates import feasibility
+    from gates.harness import checks
+    paths = [p for name in ("stage2_question.md", "stage2_framing.md") for p in versions(root / "stage2" / name)]
+    question = newest(paths).read_text() if paths else ""
+    if not any(checks.ROWS_WHERE.match(d) for d, _ in checks.field_populations(question)):
+        return lambda table, field, columns: [None]
+    _, scope, groups, _ = feasibility.plan(schema, checks.stage1_content(root / "stage1"), question)
+
+    def covering(table, field, columns):
+        table, field, columns = table.lower(), field.lower(), {c.lower() for c in columns}
+        found = [g for g in groups if (table, field) in g["covers"]
+                 and all(name in columns for _, name, _, _ in g["terms"])]
+        # The rule in feasibility.assess. A field also named outside its population keeps the check on all rows.
+        return found if found and (table, field) not in scope else [*found, None]
+    return covering
+
+
+DAY = re.compile(r"(\d{4}-\d\d-\d\d)(?:[ T].*)?", re.S)
+# A bare year, a month such as 2026-06 or 202606, or a quarter such as 2026-Q2.
+PART = re.compile(r"((?:1[6-9]|2[01])\d\d)(?:-?(0[1-9]|1[0-2])|[ _-]?[Qq]([1-4]))?(?:\.0)?")
+FRESHNESS_DAYS = 1  # An overnight record can end the day after its counterpart.
+
+
+def _number(value):
+    try:
+        number = float(value)
+    except ValueError:
+        return None
+    return number if math.isfinite(number) else None
+
+
+def calendar_days(value):
+    """Return the first and last day a clock value can stand for, or None when it names no calendar date.
+
+    A timestamp counts on the date as written. Moving its offset to UTC would push evening readings into the next day."""
+    text = str(value).strip()
+    try:
+        if match := DAY.fullmatch(text):
+            return (date.fromisoformat(match[1]),) * 2
+    except ValueError:
+        return None
+    if match := PART.fullmatch(text):
+        year, month, quarter = (int(part) if part else None for part in match.groups())
+        first, length = (month, 1) if month else (3 * quarter - 2, 3) if quarter else (1, 12)
+        after = first + length
+        return date(year, first, 1), date(year + (after > 12), (after - 1) % 12 + 1, 1) - timedelta(1)
+    number = _number(text)
+    if number is not None and 2299160.5 <= number < 2600000:  # A Julian day, as SQLite's julianday() writes it.
+        return (date.fromordinal(int(number + .5) - 1721425),) * 2
+    return None
+
+
+# A clock named for years or months, and for nothing finer.
+YEARLY = re.compile(r"(?!.*(?:second|minute|hour|day|week|since|(?<![a-z])counts?(?![a-z])))"
+                    r".*(?:year|month|(?<![a-z])yr|analysis_period)", re.I)
+
+
+def calendar_numbers(clock, values):
+    """Return the plain numbers in a clock that stand for a year, a month or a Julian day.
+
+    Times such as 1630 and day counts can look like years, so a number that is no date rules out the others.
+    In a clock named for years or months, a stray such as 0 or 9999 is a bad entry and rules out only itself."""
+    numbers = {v for v in values if _number(str(v)) is not None}
+    found = set(filter(calendar_days, numbers))
+    return found if found == numbers or YEARLY.match(clock) else set()
+
+
+def _position(value, calendar):
+    """Order clock values in time, given the clock's calendar numbers. Other numbers, such as hours, order by themselves.
+
+    Months such as 202612 and 202701 are one step apart. A stray beside calendar numbers has no place in time."""
+    number = _number(str(value))
+    if number is None:
+        days = calendar_days(value)
+        return days[0].toordinal() if days else None
+    if calendar and value not in calendar:
+        return None
+    month = PART.fullmatch(str(value).strip()) if calendar else None
+    return int(month[1]) * 12 + int(month[2]) if month and month[2] else number
+
+
+def _span(db, table, clock, where=""):
+    """Find the dates a clock spans, and whether it can be judged at all.
+
+    The span is (first, last, latest). A year or month only bounds its readings, so first is the latest day the
+    earliest reading can have, last is the earliest day the newest one can have, and latest is the last day it can have."""
+    from gates.feasibility import dated, names_period
+    values = [v for v, in db.execute(f"SELECT DISTINCT {quote(clock)} FROM {table}{dated(clock, where)}")]
+    numbers = {v for v in values if _number(str(v)) is not None}
+    undated = numbers - calendar_numbers(clock, values)
+    days = [found for v in values if v not in undated and (found := calendar_days(v))]
+    if days:
+        return (min(end for _, end in days), max(start for start, _ in days), max(end for _, end in days)), True
+    # Season labels, month numbers and hours carry no calendar date, so they show nothing about freshness.
+    # Larger numbers, such as Unix seconds or 20260601, are dates that this check cannot read.
+    counts = len(numbers) == len(values) and all(0 <= _number(str(v)) < 5373485 for v in numbers)
+    return None, bool(values) and (names_period(clock) or counts)
+
+
+# Symbols in which a letter's case carries meaning: mW and MW, mm and Mm, Mb and MB, or a lone K and k.
+CASED = re.compile(r"[a-z]|[mp](?:[abcfgjlmnstvw]|[avw]h|pa|hz|sv|gy|bq|ev|mol|bar|cal|ohm)|[kmgtp]?i?b(?:ps)?")
+
+
+def same_unit(a, b):
+    """Compare two units. Letter case is only spelling in a word such as Minutes, but not in a symbol."""
+    a, b = (" ".join(unit.replace("L", "l").split()) for unit in (a, b))  # L and l both mean litre.
+    if a == b or a.casefold() != b.casefold():
+        return a == b
+    letters = (re.findall(r"[^\W\d_]+", unit) for unit in (a, b))
+    return not any(x != y and CASED.fullmatch(x.casefold()) for x, y in zip(*letters))
+
+
+def _condition(text):
+    """Normalize a row condition, so that a node's filter can repeat one from the question."""
+    return " ".join(re.split(r"\brows where\s", text.replace("`", ""), flags=re.I)[-1].split())
+
+
+def _states_other_unit(db, table, node, unit_field, where):
+    """Compare the unit column with a node's unit within one population, given as in _gaps.
+
+    A blank unit says nothing where the reading is blank too. Beside a reading it leaves the unit open, so it counts."""
+    blank, unread = (missing_sql(quote(c)) for c in (unit_field, node["field"]))
+    rows = db.execute(f"SELECT DISTINCT {quote(unit_field)}, {blank} AND {unread} FROM {table}{where}").fetchall()
+    return any(unit is not None and not nothing and not same_unit(str(unit), node["unit"]) for unit, nothing in rows)
+
+
+def _gaps(db, table, field, clock, where, reported_with=None):
+    """Check missing values within one population, given as a WHERE clause or an empty string."""
+    from gates.feasibility import judged
+    rows = db.execute(f"SELECT {quote(clock) if clock else 'NULL'}, count(*), sum({gap_sql(field, reported_with)}), "
+                      f"sum({missing_sql(quote(field))}) FROM {table}{where} GROUP BY 1").fetchall()
+    total, gaps, blanks = (sum(row[i] for row in rows) for i in (1, 2, 3))
     defects = []
-    units = source.get("units", {})
-    expected = units.get(node["table"] + "." + node["field"], units.get(node["field"], node["unit"]))
-    unit_field = next((c for c in (node["field"] + "_unit", "unit") if c in fields and c != node["field"]), None)
-    inconsistent = unit_field and db.execute(
-        f"SELECT 1 FROM {table} WHERE trim({quote(unit_field)}) <> ? LIMIT 1", (node["unit"],)).fetchone()
-    if inconsistent or expected != node["unit"]:
-        defects.append("LINEAGE_UNIT_MISMATCH")
-    time = f"date({quote(clock)})" if clock else "NULL"
-    rate, first, last = db.execute(f"SELECT avg({missing}), min({time}), max({time}) FROM {table}").fetchone()
-    if rate is None or rate == 1:
+    if blanks == total:
         defects.append("LINEAGE_UNPOPULATED")
-    if rate is None or rate >= .1:
+    if not total or gaps / total >= .1:
         defects.append("LINEAGE_MISSINGNESS")
-    if clock and not last:
-        defects.append("LINEAGE_FRESHNESS")
-    if first and first != last:
-        # Compare the two halves of the observed date span, independent of row order.
-        halves = db.execute(f"""SELECT avg({missing}) FROM {table} WHERE {time} IS NOT NULL
-            GROUP BY julianday({time}) > (julianday(?) + julianday(?)) / 2 ORDER BY min({time})""",
-                            (first, last)).fetchall()
-        shift = halves[-1][0] - halves[0][0]
-        if abs(shift) >= .2:
-            defects.append("LINEAGE_DRIFT")
-    return (first, last), defects
+    # Drift counts every blank, even one declared to mean absent, because a lost feed leaves the same blanks.
+    calendar = calendar_numbers(clock, [row[0] for row in rows]) if clock else set()
+    placed = [(at, n, blank) for value, n, _, blank in rows if (at := _position(value, calendar)) is not None]
+    middle = (min(p[0] for p in placed) + max(p[0] for p in placed)) / 2 if placed else 0
+    halves = [[p for p in placed if (p[0] > middle) == late] for late in (False, True)]
+    if all(halves):  # Compare the two halves of the population's span, independent of row order.
+        parts = [(sum(p[1] for p in half), sum(p[2] for p in half)) for half in halves]
+    else:  # Season labels have no order. Compare the periods, but only for the check below.
+        parts = judged([(n, blank) for value, n, _, blank in rows
+                        if value is not None and str(value).strip().upper() not in ("", "NA", "N/A")]) if reported_with else []
+    shares = [blank / n for n, blank in parts]
+    never_filled = reported_with and shares and max(shares) == 1 > min(shares)
+    if never_filled or all(halves) and abs(shares[1] - shares[0]) >= .2:
+        defects.append("LINEAGE_DRIFT")
+    return defects
 
 
 def _ruling(defects, **details):
@@ -506,74 +811,114 @@ def _ruling(defects, **details):
     return dict(**details, ruling=level, defects=codes)
 
 
+def _used_rows(pairs, side, other):
+    """Limit a lookup table to the rows whose keys the other side uses."""
+    own, theirs = (", ".join(quote(pair[i]) for pair in pairs) for i in (side, 1 - side))
+    present = " AND ".join(f"NOT {missing_sql(quote(pair[1 - side]))}" for pair in pairs)
+    return f" WHERE ({own}) IN (SELECT {theirs} FROM {other} WHERE {present})"
+
+
 def _assess(root, data, snapshots, schema, with_unassigned=False):
+    from gates.feasibility import analysis_periods, eligible_where, majority_missing
     sources = {s["source_id"]: s for s in data["sources"]}
     nodes = {n["node_id"]: n for n in data["nodes"]}
-    profiles, issues, edges = {}, {}, []
+    issues, edges, spans = {}, [], {}
+    populations = _populations(root, schema)
 
     def path(node):
         key = node["source_id"] if "sources" in schema else "data"
         return root / snapshots[key]["path"]
 
-    def profile(key, override=None):
-        node = nodes[key]
-        source = sources[node["source_id"]]
-        fields = _tables(schema.get("sources", {}).get(node["source_id"], schema))[node["table"]]
-        clock = override or source.get("time_basis") or next(
+    def columns(node):
+        return _tables(schema.get("sources", {}).get(node["source_id"], schema))[node["table"]]
+
+    def clock_of(node, override=None):
+        fields = columns(node)
+        clock = override or sources[node["source_id"]].get("time_basis") or next(
             (c for c in fields if c.lower() in ("date", "event_date", "timestamp", "observed_at")), None)
         if clock is None:
             dates = [c for c in fields if c.lower().endswith("_date")]
             if len(dates) == 1:
                 clock = dates[0]
         require(clock is None or clock in fields, "unknown node time basis")
+        return clock
+
+    def span(node, clock):
+        """Read each clock of a table once."""
+        key = path(node), node["table"], clock
+        if clock and key not in spans:
+            with closing(readonly(path(node))) as db:
+                spans[key] = _span(db, quote(node["table"]), clock)
+        return spans.get(key, (None, True))
+
+    def profile(key, clock):
+        node = nodes[key]
+        source, fields = sources[node["source_id"]], columns(node)
+        table, companion = quote(node["table"]), node.get("reported_with")
+        defects = [] if span(node, clock)[1] else ["LINEAGE_FRESHNESS"]
+        units = source.get("units", {})
+        if not same_unit(units.get(node["table"] + "." + node["field"], units.get(node["field"], node["unit"])), node["unit"]):
+            defects.append("LINEAGE_UNIT_MISMATCH")
+        unit_field = next((c for c in (node["field"] + "_unit", "unit") if c in fields and c != node["field"]), None)
+        groups = populations(node["table"], node["field"], fields)
+        # A filter that repeats one of the field's conditions says which rows carry the node's unit.
+        chosen = {_condition(g["text"]) for g in groups if g} & {_condition(node.get("filter", ""))}
         with closing(readonly(path(node))) as db:
-            span, defects = _profile(db, quote(node["table"]), node, source, clock, fields)
-            if v31(root):
-                from gates.feasibility import majority_missing, period_column, repeats
-                table = quote(node["table"])
-                period = override or source.get("time_basis")
-                if not period or not repeats(db, table, period):
-                    period = period_column(fields)  # A declared reading time is not an analysis period.
-                if any(majority_missing(db, table, node["field"], col) for col in (None, period)):
-                    defects.append("field_majority_missing")
-            return span, defects
+            for group in groups:
+                where = eligible_where(db, group)
+                if (unit_field and (not chosen or group and _condition(group["text"]) in chosen)
+                        and _states_other_unit(db, table, node, unit_field, where)):
+                    defects.append("LINEAGE_UNIT_MISMATCH")
+                defects.extend(_gaps(db, table, node["field"], clock, where, companion))
+                if v31(root):
+                    # An edge's effective_time dates its readings. Only time_basis declares the analysis period.
+                    periods = analysis_periods(db, table, fields, [source.get("time_basis")], where)
+                    if any(majority_missing(db, table, node["field"], col, where, companion) for col in (None, *periods)):
+                        defects.append("field_majority_missing")
+        return defects
 
     for key in nodes:
-        profiles[key], issues[key] = profile(key)
+        issues[key] = profile(key, clock_of(nodes[key]))
     for edge in data["edges"]:
         a, b = edge["from"], edge["to"]
         left, right = nodes[a], nodes[b]
+        window = _time(edge["effective_time"])
+        clocks = [window.get(side + "_field", window.get("field")) for side in ("from", "to")]
+        seen = [span(node, clock_of(node, clock))[0] for node, clock in zip((left, right), clocks)]
+        used = list(seen)
         with closing(readonly(path(left))) as db:
             namespace = "main"
             if path(left) != path(right):
                 db.execute("ATTACH DATABASE ? AS other", (path(right).as_uri() + "?mode=ro&immutable=1",))
                 namespace = "other"
-            defects = _join(db, "main." + quote(left["table"]), namespace + "." + quote(right["table"]), edge)
+            tables = ["main." + quote(left["table"]), namespace + "." + quote(right["table"])]
+            defects = _join(db, *tables, edge)
+            lookup = {"1:n": 0, "n:1": 1}.get(edge["cardinality"].lower())
+            if lookup is not None and used[lookup] and window.keys() & {"valid_from", "valid_to", "start", "end"}:
+                # A lookup table may keep older or newer rows than the mapping covers, as long as nothing uses them.
+                rows = _used_rows(list(_pairs(edge["join_keys"])), lookup, tables[1 - lookup])
+                used[lookup] = _span(db, tables[lookup], clock_of((left, right)[lookup], clocks[lookup]), rows)[0]
         transformation = edge["transformation"].casefold()
         conversion = (re.search(r"\b(?:convert(?:s|ed|ing)?|conversion)\b", transformation)
                       and not re.search(r"\b(?:no|not|without)\b", transformation)
                       and all(re.search(r"(?<!\w)" + re.escape(n["unit"].casefold()) + r"(?!\w)", transformation)
                               for n in (left, right)))
-        if left["unit"] != right["unit"] and not conversion:
+        if not same_unit(left["unit"], right["unit"]) and not conversion and not _same_record(left, right, sources, edge):
             defects.append("LINEAGE_UNIT_MISMATCH")
-        window = _time(edge["effective_time"])
-        periods = []
-        for side, key in (("from", a), ("to", b)):
-            clock = window.get(side + "_field", window.get("field"))
-            period, problems = profile(key, clock) if clock else (profiles[key], issues[key])
-            periods.append(period)
-            defects.extend(problems)
-        starts = [first for first, _ in periods if first]
-        ends = [last for _, last in periods if last]
-        starts.extend(window[k] for k in ("window_start", "as_of") if k in window)
-        ends.extend(window[k] for k in ("window_end", "as_of") if k in window)
-        lower = [window[k] for k in ("valid_from", "start") if k in window]
-        upper = [window[k] for k in ("valid_to", "end") if k in window]
-        horizon = max(starts + ends, default=None)
-        if ((lower and (not starts or min(starts + ends) < max(lower))) or
-                (upper and (not ends or horizon > min(upper)))):
+        for key, clock in zip((a, b), clocks):
+            defects.extend(issues[key] if clock in (None, clock_of(nodes[key])) else profile(key, clock))
+        dates = {k: date.fromisoformat(v) for k, v in window.items() if k in DATES}
+
+        def named(*keys):
+            return [dates[k] for k in keys if k in dates]
+        starts = [s[0] for s in used if s] + named("window_start", "as_of")
+        ends = [s[1] for s in used if s] + named("window_end", "as_of")
+        lower, upper = named("valid_from", "start"), named("valid_to", "end")
+        if ((lower and (not starts or min(starts + named("window_end")) < max(lower))) or
+                (upper and (not ends or max(ends + named("window_start")) > min(upper)))):
             defects.append("LINEAGE_EXPIRED_MAPPING")
-        if any(last and last < horizon for _, last in periods):
+        horizon = max([s[1] for s in seen if s] + named("window_start", "window_end", "as_of"), default=None)
+        if any(s and (horizon - s[2]).days > FRESHNESS_DAYS for s in seen):
             defects.append("LINEAGE_FRESHNESS")
         edges.append(_ruling(defects, **{"from": a, "to": b}))
     terms = []
@@ -583,7 +928,7 @@ def _assess(root, data, snapshots, schema, with_unassigned=False):
         defects = [code for key in refs for code in issues[key]]
         for i in indices:
             defects.extend(edges[i]["defects"])
-        if "unit" in term and term["unit"] != nodes[term["node_refs"][-1]]["unit"]:
+        if "unit" in term and not same_unit(term["unit"], nodes[term["node_refs"][-1]]["unit"]):
             defects.append("LINEAGE_UNIT_MISMATCH")
         terms.append(_ruling(defects, term_id=term["term_id"]))
     report = _ruling([code for row in edges + terms for code in row["defects"]],
@@ -593,8 +938,21 @@ def _assess(root, data, snapshots, schema, with_unassigned=False):
     return report
 
 
+def assess_frozen(root, with_unassigned=False):
+    """Assess the current graph on the frozen sources. The caller must first establish the Stage 2 lock."""
+    from gates.harness import catalog
+    snapshots = approved_snapshots(root)
+    verify_snapshots(root, snapshots)
+    try:
+        schema = catalog.catalog(root)
+        data = validate_prelock(root, schema)
+        return _assess(root, data, snapshots, schema, with_unassigned)
+    finally:
+        verify_snapshots(root, snapshots)
+
+
 def verify_postlock(root, *, with_unassigned=False):
-    from gates.harness import catalog, evidence
+    from gates.harness import evidence
     root = Path(root).resolve()
     if not enabled(root):
         report = _ruling([], edges=[], terms=[])
@@ -615,12 +973,7 @@ def verify_postlock(root, *, with_unassigned=False):
 
     check_meaning_lock(root)
     locked()
-    snapshots = approved_snapshots(root)
-    verify_snapshots(root, snapshots)
     try:
-        schema = catalog.catalog(root)
-        data = validate_prelock(root, schema)
-        return _assess(root, data, snapshots, schema, with_unassigned)
+        return assess_frozen(root, with_unassigned)
     finally:
-        verify_snapshots(root, snapshots)
         locked()

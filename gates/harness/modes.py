@@ -1,7 +1,6 @@
 """Translate reviewed slim-run artifacts into the optional project mode contracts."""
 import json
 import re
-import sqlite3
 import sys
 from contextlib import closing
 from decimal import Decimal
@@ -330,23 +329,34 @@ def precheck(root):
     from gates.feasibility import quote
     from . import tracks
     from .checks import catalog_root
+
+    def opened(table, path):
+        if path != root / "input/data.sqlite":  # Several sources can hold tables of the same name.
+            print("Checked", table, "in", path.relative_to(root))
+        return closing(lineage.readonly(path))
+
     directory = root / "stage3"
     d = declaration(root)
     require(d, "Expected stage3/modes.json")
     design(root, tracks.expected(latest(directory, "fixtures.json", "stage3_fixtures_expected.json")))
     catalog.validate(catalog_root(root, 3), 3)
-    with closing(sqlite3.connect((root / "input/data.sqlite").as_uri() + "?mode=ro&immutable=1", uri=True)) as db:
-        if "model" in d["active_modes"]:
-            models.check_shares(db, d["ml_design"]["split"])
-        if exp.active(d) and outcomes.plan(root)["timing"] == "already_run":
-            outcomes.check_schema(db, outcomes.plan(root))
-        if not rc.active(d):
-            return
-        p = read(latest(directory, PLAN))
-        for item in p["dimensions"]:
-            if "source" not in item:
-                continue
-            table, column = item["source"].split(".")
+    if "model" in d["active_modes"]:
+        split = d["ml_design"]["split"]
+        table = split["source_table"]
+        with opened(table, lineage.holder(root, table, [models.split_column(split)])) as db:
+            models.check_shares(db, split)
+    if exp.active(d) and outcomes.plan(root)["timing"] == "already_run":
+        plan = outcomes.plan(root)
+        with opened(plan["assignment"]["table"], outcomes.completed(root, plan)) as db:
+            outcomes.check_schema(db, plan)
+    if not rc.active(d):
+        return
+    p = read(latest(directory, PLAN))
+    for item in p["dimensions"]:
+        if "source" not in item:
+            continue
+        table, column = item["source"].split(".")
+        with opened(table, lineage.holder(root, table, [column])) as db:
             require(column in {row[1] for row in db.execute(f"PRAGMA table_info({quote(table)})")},
                     "Unknown dimension source")
             for e in p["explanations"]:

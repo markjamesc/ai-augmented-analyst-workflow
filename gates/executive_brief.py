@@ -4,7 +4,7 @@ from decimal import Context, Decimal
 from pathlib import Path
 from textwrap import shorten
 
-from gates import stage1_advisor as advisor
+from gates import lineage, stage1_advisor as advisor
 from gates.common import sha256_file
 from gates.fragility import normalized
 from gates.harness.checks import LIMIT, LIMITS_HEADING, latest_submission, locked_holds, stage2_skip
@@ -461,7 +461,7 @@ def trace_status(meta, track):
     trace = meta.with_suffix(".strace")
     if not trace.is_file() or trace.is_symlink() or not trace.stat().st_size:
         return "missing"
-    forbidden = r"track_a|stage5/" if track else r"data\.sqlite"
+    forbidden = r"track_a|stage5/" if track else r'data\.sqlite|input/sources/[^"]*\.(?:sqlite|csv)\b'
     with trace.open(errors="replace") as stream:
         for line in stream:
             if re.search(r"\b(?:open(?:at2?)?|execve)\(", line) and re.search(forbidden, line, re.I):
@@ -515,6 +515,15 @@ def format_analyst_signoff_brief(run_dir):
     start = read(root / "run_start.json")
     db = root / "input/data.sqlite"
     verified = db.is_file() and sha256_file(db) == start["inputs"]["data.sqlite"]
+    covered = changed = ""
+    if "snapshots" in start:
+        try:
+            approved = lineage.approved_snapshots(root, start)
+            lineage.verify_snapshots(root, approved)
+            covered = f" in every approved source ({', '.join(approved)})"
+        except ValueError as exc:
+            verified = False
+            changed = f" ({exc})"
     attempts = [read(p) for p in (root / "gates/attempts").glob("*.json")]
     receipts = {n: [read(p) for p in versions(root / f"gates/stage{n}_gate.json")] for n in range(1, 6)}
     statuses = []
@@ -573,7 +582,8 @@ def format_analyst_signoff_brief(run_dir):
     return "\n".join(["Analyst Sign-Off Brief" + (" (simulation)" if start.get("simulation_mode") else ""),
                       "", "1. Gates & locks", " · ".join(statuses),
                       f"{len(attempts)} recorded attempts. Manual overrides recorded: {overrides}. "
-                      + ("Input data SHA-256 verified unchanged." if verified else "WARNING: input SHA-256 mismatch or missing."),
+                      + (f"Input data SHA-256 verified unchanged{covered}." if verified
+                         else f"WARNING: input SHA-256 mismatch or missing{changed}."),
                       "", "2. Mid-run problems, retries & repairs", *(repairs or ["None recorded."]),
                       "", "3. Independence & blindness", f"Track A vs Track B, synthetic and live — {parity}.",
                       *(traces or ["No strace evidence found."]),

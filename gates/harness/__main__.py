@@ -148,6 +148,7 @@ def parser():
     cli = argparse.ArgumentParser(prog="python3 -m gates.harness")
     commands = cli.add_subparsers(dest="action", required=True)
     commands.add_parser("plumbing")
+    commands.add_parser("replay").add_argument("root", type=Path)
     for name in ("supersede", "dry-run", "outcomes", "mode-check", "commitments", "sensitivity", "fragility", "holds", "register-holds", "identity", "feasibility", "exec-brief", "signoff-brief", "stage2-skip",
                  "init", "signoff", "lineage", "catalog", "gate", "verify", "lock", "stakeholder", "review", "tool-run", "timing", "status"):
         p = commands.add_parser(name)
@@ -326,8 +327,11 @@ def main(argv=None):
         import unittest
         suite = unittest.defaultTestLoader.loadTestsFromName("gates.tests.test_v31_plumbing")
         return int(not unittest.TextTestRunner().run(suite).wasSuccessful())
-    root = a.root.resolve()
     try:
+        if a.action == "replay":  # Never lock or log in the original run. Sealed paths are refused before resolving.
+            from . import replay
+            return replay.run(a.root)
+        root = a.root.resolve()
         if a.action == "init":
             print(init(root, a))
             return 0

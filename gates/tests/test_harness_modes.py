@@ -11,8 +11,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from gates import root_cause as rc, review_identity
-from gates.common import sha256_file
-from gates.harness import modes, tracks
+from gates.common import ToolError, sha256_file
+from gates.harness import isolation, modes, tracks
 from gates.harness.files import read
 from gates.tests import test_v3_root_cause as example
 from gates.tests.test_hardened_harness import SyntheticRun
@@ -522,6 +522,20 @@ class WithinChance(SyntheticRun, unittest.TestCase):
         brief = self.cli("exec-brief", "--stage", 5)
         self.assertIn("eep current policy and watch", brief)
         self.assertIn("measured rule only", brief)
+        self.replay()
+
+    def replay(self):
+        """The v3.1 rows and the root-cause outcome of a complete run are checked again on a copy."""
+        def result(stage, check, code=0):
+            return re.search(rf"(?m)^{stage} +{check} {{2,}}(.+)$", self.cli("replay", code=code))[1].split(maxsplit=1)
+        shown = self.cli("replay")
+        for row in ("3 +analysis mode +PASS +root_cause", "4 +isolated tracks +PASS +rerun", "4 +analysis mode +PASS +root_cause",
+                    "5 +disclosures +PASS +-", "5 +independent sweeps +PASS +-", "5 +analysis mode +PASS +root_cause"):
+            self.assertRegex(shown, f"(?m)^{row}$")
+        with patch.object(isolation, "canary", side_effect=ToolError("missing bwrap")):
+            self.assertEqual(result(5, "independent sweeps"), ["PASS", "recorded evidence only"])
+        with patch.object(modes, "late", return_value=True):
+            self.assertEqual(result(4, "analysis mode", 1), ["FAIL", "see below"])
 
 
 def live_tables(path):

@@ -7,7 +7,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
-from gates import experiment as exp
+from gates import experiment as exp, lineage
 from gates.common import sha256_file, text
 from .files import base, latest, read, ref, require, save, version, versions
 
@@ -98,6 +98,15 @@ def collect(root, db, looks, reason):
     return dest / "receipt.json"
 
 
+def completed(root, p):
+    """Return the approved source that holds the assignments of an experiment that ran before init."""
+    a = p["assignment"]
+    columns = [a[k] for k in ("unit_column", "arm_column", "assigned_at_column")]
+    if "filter" in a:
+        columns.append(a["filter"]["column"])
+    return lineage.holder(root, a["table"], columns)
+
+
 def check_schema(conn, p):
     conn.execute("PRAGMA trusted_schema=OFF")
     require(conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=? COLLATE NOCASE",
@@ -114,7 +123,7 @@ def assignments(conn, p, outputs):
 
 def evaluate(root, d, builds, late):
     p = plan(root)
-    path, receipt = history(root) if p["timing"] == "planned" else (root / "input/data.sqlite", d["experiment"])
+    path, receipt = history(root) if p["timing"] == "planned" else (completed(root, p), d["experiment"])
     outputs = dict(experiment_looks=receipt["looks"])
     times = exp.looks(outputs)
     with closing(sqlite3.connect(path.as_uri()+"?immutable=1&mode=ro", uri=True)) as conn:

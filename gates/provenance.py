@@ -242,7 +242,7 @@ def snapshot_issues(m, expected, opened=None):
         yield "NO_SNAPSHOT_OPEN", "snapshots"
 
 
-def evaluate(manifest, expected):
+def evaluate(manifest, expected, version=None):
     """Pure comparison of observations with trusted run and replay identities."""
     m = manifest
     issues = {}
@@ -252,7 +252,7 @@ def evaluate(manifest, expected):
 
     lock = m["stage3_lock"]
     if any(m[k] != expected[k] for k in ("execution_id", "mode", "workflow_version", "stage3_lock")) or (
-            m["end_lock"] != lock or m["workflow_version"] != WORKFLOW_VERSION):
+            m["end_lock"] != lock or m["workflow_version"] != (version or WORKFLOW_VERSION)):
         signal("LOCK_MISMATCH", lock["path"])
     for source in m["sources"]:
         if len({source[k] for k in ("reviewed_sha256", "staged_sha256", "after_sha256")} |
@@ -290,6 +290,10 @@ def evaluate(manifest, expected):
             for (c, p), modes in sorted(issues.items())]
 
 
+# What a rerun takes from the machine and the checker instead of from the run.
+ENVIRONMENT = ("tools", "interpreter", "runtime", "isolation_policy_sha256")
+
+
 def stable(m):
     return {**m, "invocations": {k: {f: v[f] for f in ("exit_code", "output", "matches", "written", "complete")}
                                  for k, v in m["invocations"].items()}}
@@ -311,13 +315,15 @@ def keys(obj, names):
             check(isinstance(value, str) and value and "\0" not in value)
 
 
-def validate(m, snapshot_expected=None):
+def validate(m, snapshot_expected=None, version=None):
+    """Check a manifest. Only the replay of an old run passes the version that run recorded."""
+    version = version or WORKFLOW_VERSION
     multi = isinstance(m, dict) and "snapshots" in m
     keys(m, "schema emitted_by case_id workflow_version workflow_commit mode execution_id track stage3_lock "
          "end_lock rule_sha256 runners command parameters entry tools interpreter runtime isolation_policy_sha256 "
          "snapshot sources invocations fixture_sha256 signals verdict" + (" snapshots used_sources" if multi else ""))
     check(m["schema"] == SCHEMA and m["emitted_by"] == "gates.harness.execution"
-          and m["workflow_version"] == WORKFLOW_VERSION and m["mode"] in ("REAL", "SIMULATED")
+          and m["workflow_version"] == version and m["mode"] in ("REAL", "SIMULATED")
           and m["track"] in TRACKS and m["verdict"] in ("PASS", "FAIL"))
     for key in ("execution_id", "case_id", "workflow_commit"):
         check(isinstance(m[key], str) and m[key])
@@ -385,7 +391,7 @@ def validate(m, snapshot_expected=None):
         keys(issue, "code track invocations subject")
         check(issue["code"] in CODES and issue["track"] == m["track"]
               and issue["invocations"] in (["live"], ["fixture"], list(MODES)))
-    expected = dict(execution_id=m["execution_id"], mode=m["mode"], workflow_version=WORKFLOW_VERSION,
+    expected = dict(execution_id=m["execution_id"], mode=m["mode"], workflow_version=version,
                     stage3_lock=m["stage3_lock"], snapshot_sha256=m["snapshot"]["expected_sha256"],
                     sources={s["path"]: s["reviewed_sha256"] for s in m["sources"]},
                     outputs={k: v["output"]["sha256"] for k, v in m["invocations"].items()})
@@ -397,7 +403,7 @@ def validate(m, snapshot_expected=None):
         expected.update(snapshots=refs, required_sources=missing)
     if snapshot_expected is not None:
         expected.update(snapshot_expected)
-    check(m["signals"] == evaluate(m, expected))
+    check(m["signals"] == evaluate(m, expected, version))
     check((m["verdict"] == "FAIL") == bool(m["signals"] or any(
         v["timed_out"] for v in m["invocations"].values())))
     check(m["verdict"] == "FAIL" or not m["signals"] and all(
@@ -405,9 +411,9 @@ def validate(m, snapshot_expected=None):
         for v in m["invocations"].values()))
 
 
-def load(path, snapshot_expected=None):
+def load(path, snapshot_expected=None, version=None):
     check(not path.is_symlink() and path.is_file() and path.stat().st_mode & 0o7777 == 0o444)
     manifest, error = load_json_strict(path)
     check(not error)
-    validate(manifest, snapshot_expected)
+    validate(manifest, snapshot_expected, version)
     return manifest

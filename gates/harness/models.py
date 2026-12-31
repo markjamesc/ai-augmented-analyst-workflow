@@ -82,11 +82,15 @@ def partition(day, split):
             "validation" if day <= split["validation_end"] else "test")
 
 
+def split_column(split):
+    return split["time_column" if split["kind"] in ml.TEMPORAL_KINDS else "partition_column"]
+
+
 def check_shares(db, split):
     from gates.feasibility import quote
     temporal = split["kind"] in ml.TEMPORAL_KINDS
     table = split["source_table"]
-    column = split["time_column" if temporal else "partition_column"]
+    column = split_column(split)
     require(column in {r[1] for r in db.execute(f"PRAGMA table_info({quote(table)})")},
             "Unknown split source column")
     counts = dict.fromkeys(ml.PARTITIONS, 0)

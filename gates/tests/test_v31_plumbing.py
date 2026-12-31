@@ -784,6 +784,228 @@ class Walk(Current, unittest.TestCase):
             catalog.validate(self.root, 1)
 
 
+class Populations(Current, unittest.TestCase):
+    """Three sources with fields that are blank by design, taken through the Stage 2 lock.
+
+    Stations share no key with flights, so they reach them only through the weather readings."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name)
+        self.root = self.home / "run"
+        self.note = self.put(self.home / "brief", "Consider waiting.")
+
+    def build(self, *, wind=lambda report: 5):
+        flights, hourly = [], []
+        for day in ("2026-06-01", "2026-06-02", "2026-06-03", "2026-06-04"):
+            for seq in range(10):
+                home = seq < 4  # Two departures share each hour. Other airports have no local hour.
+                cancelled = seq in (0, 5)
+                late = None if cancelled else int(seq in (1, 6, 7))
+                flights.append((f"{day}-{seq}", day, "ORD" if home else "LGA", 9 + seq // 2 if home else None,
+                                int(cancelled), "A" if cancelled else None, late, 20 if late else None))
+            # Most reports have no weather to describe, so their sky code is blank by design.
+            hourly.extend(("KORD", "ORD", day, hour, report, wind(report), "RA" if (hour, report) == (9, "a") else None)
+                          for hour in (9, 10) for report in "abc")
+        sources = []
+        for name, table, rows, view in (
+                ("flights", "flights(flight_id, day, origin, hour_key, cancelled, cancel_code, late, delay_min)", flights,
+                 "CREATE VIEW departures AS SELECT * FROM flights WHERE origin = 'ORD'"),
+                ("weather", "hourly(station, airport, day, hour, report, wind, sky)", hourly, ""),
+                ("stations", "stations(station, elevation)", [("KORD", 672), ("KLGA", 21)], "")):
+            path = self.home / (name + ".sqlite")
+            with closing(sqlite3.connect(path)) as db, db:
+                db.execute("CREATE TABLE " + table)
+                db.executemany(f"INSERT INTO {table.split('(')[0]} VALUES ({','.join('?' * len(rows[0]))})", rows)
+                db.execute(view)
+            sources.extend(["--source", f"{name}={path}"])
+        self.cli("init", "--case-id", "blanks", "--brief", self.note, *sources)
+
+        def close(stage):
+            self.stakeholder(stage)
+            self.cli("identity", "--stage", stage, "--builder-tool", "builder", "--builder-model", "example")
+            self.cli("gate", stage)
+            self.cli("lock", stage, "--by", "stakeholder", "--approval", "Approved")
+
+        self.put("stage1/stage1_decision.md",
+                 "Consider waiting. Required fields: departures.hour_key, hourly.wind, stations.elevation" + SIDE)
+        close(1)
+        self.cli("catalog")
+        self.put("stage2/stage2_question.md", """Which departures run late?
+- Across all rows: `flight_id`, `day`, `origin`, `cancelled`, `station`, `airport`, `hour`, `report`, `wind`, `sky`, `elevation`
+- Across rows where `cancelled` = 1: `cancel_code`
+- Across rows where `cancelled` = 0: `late`
+- Across rows where `cancelled` = 0 and `late` = 1: `delay_min`""" + SIDE)
+        record = ["station", "day", "hour", "report"]
+        nodes = [("cancelled", "flights", "flights", "cancelled", "indicator"),
+                 ("cancel_code", "flights", "flights", "cancel_code", "code"),
+                 ("late", "flights", "flights", "late", "indicator"),
+                 ("delay", "flights", "flights", "delay_min", "minutes"),
+                 ("origin", "flights", "departures", "origin", "airport code"),
+                 ("local_hour", "flights", "departures", "hour_key", "clock hour"),
+                 ("airport", "weather", "hourly", "airport", "airport code"),
+                 ("reporter", "weather", "hourly", "station", "station code"),
+                 ("wind", "weather", "hourly", "wind", "knots"),
+                 ("sky", "weather", "hourly", "sky", "code"),
+                 ("station", "stations", "stations", "station", "station code"),
+                 ("elevation", "stations", "stations", "elevation", "feet")]
+        edges = [("cancel_code", "cancelled", ["flight_id"], "1:1"), ("delay", "late", ["flight_id"], "1:1"),
+                 ("local_hour", "origin", ["flight_id"], "1:1"), ("wind", "reporter", record, "1:1"),
+                 ("sky", "reporter", record, "1:1"),
+                 ("airport", "reporter", record, "1:1"), ("elevation", "station", ["station"], "1:1"),
+                 ("airport", "origin", dict(airport="origin", day="day", hour="hour_key"), "n:n"),
+                 ("reporter", "station", ["station"], "n:1")]
+        self.put(lineage.FAMILY, dict(
+            sources=[dict(source_id=name, schema_ref="stage2_catalog.json", dictionary_ref="dictionary",
+                          declared_keys=keys, **clock) for name, keys, clock in (
+                ("flights", ["flight_id"], dict(time_basis="day")), ("weather", record, dict(time_basis="day")),
+                ("stations", ["station"], {}))],
+            nodes=[dict(node_id=n, source_id=s, table=t, field=f, unit=u, meaning="Documented field",
+                        **(dict(blank_means="No weather to describe", reported_with="wind") if n == "sky" else {}))
+                   for n, s, t, f, u in nodes],
+            edges=[{"from": a, "to": b, "join_keys": keys, "cardinality": card, "effective_time": {},
+                    "transformation": "Match stored keys", "documented_basis": "dictionary"} for a, b, keys, card in edges],
+            terms=[dict(term_id=name, node_refs=refs, proxy_status="direct") for name, refs in (
+                ("cancellation", ["cancelled", "cancel_code"]), ("delay", ["late", "delay"]),
+                ("weather_match", ["wind", "sky", "airport", "origin", "local_hour"]), ("station_height", ["elevation", "origin"]))]))
+        self.cli("lineage")
+        close(2)
+
+    def test_structural_blanks_pass_and_replay(self):
+        from unittest.mock import patch
+        from gates.harness import evidence
+        self.build()
+        graph = read(self.root / lineage.FAMILY)
+        self.assertEqual([s["source_id"] for s in graph["sources"]], ["flights", "weather", "stations"])
+        # One term needs only stations and flights, and no edge joins those two. Its path must run through weather.
+        owner = {n["node_id"]: n["source_id"] for n in graph["nodes"]}
+        ends = {"flights", "stations"}
+        self.assertIn(ends, [{owner[n] for n in term["node_refs"]} for term in graph["terms"]])
+        self.assertNotIn(ends, [{owner[e["from"]], owner[e["to"]]} for e in graph["edges"]])
+        report = json.loads(self.cli("lineage", "--post-lock"))
+        self.assertEqual((report["ruling"], report["defects"], len(report["edges"])), ("yes", [], 9))
+        self.assertEqual(self.cli("feasibility"), "[]\n")
+        record = read(self.root / "gates/feasibility/stage2.json")
+        self.assertEqual((record["result"], record["lineage"]), ("PASS", report))
+        self.assertIn(dict(term="sky", feasible="yes", failure_type=None, blanks_reported_with=["wind"]), record["terms"])
+
+        def contents():
+            return {(p, p.stat().st_mode, p.stat().st_mtime_ns, p.is_file() and lineage.sha256_file(p))
+                    for p in self.root.rglob("*")}
+        before = contents()
+        # An old run was gated by other runner files, and replay never saves a receipt or lock.
+        with patch.object(evidence, "runner_files", side_effect=AssertionError), \
+                patch.object(evidence, "save", side_effect=AssertionError), \
+                patch.object(feasibility, "save", side_effect=AssertionError):
+            shown = self.cli("replay")
+        self.assertEqual(len(re.findall(r"(?m)^[12] .* PASS +-$", shown)), 8, shown)
+        self.assertIn("Original run unchanged", shown)
+        self.assertEqual(contents(), before)
+        # Replay judges the copy against the lock, so a later draft cannot pass.
+        self.put("stage2/lineage_v2.json", (self.root / lineage.FAMILY).read_text())
+        self.assertRegex(self.cli("replay", code=1), r"2 +recorded lock +FAIL")
+
+    def test_replay_needs_the_latest_receipt(self):
+        from unittest.mock import patch
+        from gates.harness import evidence
+        self.build()
+        with patch.object(evidence, "stage_checks", side_effect=ValueError("late failure")):
+            self.cli("gate", 2, code=1)  # The inputs are unchanged, so only the receipt is new.
+        shown = self.cli("replay", code=1)
+        self.assertRegex(shown, r"(?m)^1 +recorded lock +PASS")
+        self.assertIn("FAIL stage 2 recorded lock: stage 2 needs a current locked PASS", shown)
+
+    def test_replay_checks_attempts_and_receipt_history(self):
+        self.build()
+        self.put("stage3/stage3_design.md", "Draft")
+        self.cli("gate", 3, code=1)  # A failed later gate is part of an intact history.
+        self.cli("replay")
+        whole, name = self.root, read(self.root / "gates/stage2_gate.json")["attempt_id"] + ".json"
+
+        def rewrite(path, **changes):
+            path.chmod(0o644)
+            self.put(path, dict(read(path), **changes)).chmod(0o444)
+
+        def forge(**changes):
+            """Change the Stage 2 receipt, then make its attempt, lock and registry agree with it."""
+            receipt, lock = self.root / "gates/stage2_gate.json", self.root / "stage2/lock.json"
+            rewrite(receipt, **changes)
+            digest = lineage.sha256_file(receipt)
+            rewrite(self.root / "gates/attempts" / name, receipt_sha256=digest)
+            rewrite(lock, receipt=dict(read(lock)["receipt"], sha256=digest))
+            rewrite(self.root / "gates/stage2_lock.json", sha256=lineage.sha256_file(lock))
+
+        for i, (tamper, message) in enumerate((
+                (lambda: (self.root / "gates/attempts" / name).unlink(), "No such file.*" + name),
+                (lambda: rewrite(self.root / "gates/attempts" / name, result="FAIL"), "attempt mismatch"),
+                (lambda: self.put("gates/attempts/stage2-extra.json", "{}"), "orphaned attempt"),
+                (lambda: forge(supersedes=dict(path="gates/stage2_gate.json", sha256="0" * 64)), "broken chain"),
+                (lambda: forge(runner_files=[]), "unverified runner"),  # Not the files recorded at the run's start.
+                (lambda: self.put("stage3/stage3_design.md", "Edited"), "in-place overwrite: stage3/stage3_design.md"))):
+            with self.subTest(message):
+                self.root = Path(shutil.copytree(whole, self.home / f"tampered{i}"))
+                tamper()
+                self.assertRegex(self.cli("replay", code=1), "FAIL stage 2 recorded lock: .*" + message)
+
+    def test_replay_copy_holds_no_links_or_sealed_names(self):
+        from unittest.mock import patch
+        from gates.harness import replay
+        self.build()
+        whole, outside = self.root, self.home / "outside"
+        outside.mkdir()
+        (outside / "file").touch()
+
+        def link(name, target):
+            path = self.root / name
+            if path.exists():
+                path.rename(self.home / f"moved_{self.root.name}")
+            path.symlink_to(target)
+
+        # Skip the first check of the original, as if each name appeared just after it.
+        with patch.object(replay, "fingerprint", return_value="same"), \
+                patch.object(replay, "evaluate", side_effect=AssertionError):
+            for i, (plant, message) in enumerate((
+                    (lambda: link("logs/note", outside / "file"), "symlink in run: logs/note"),
+                    (lambda: link("logs/folder", outside), "symlink in run: logs/folder"),
+                    (lambda: link("timings.log", outside / "file"), "symlink in run: timings.log"),
+                    (lambda: link("stage3", outside), "symlink in run: stage3"),
+                    (lambda: (self.root / "logs/SEALED_notes").mkdir(), "refuses any path"))):
+                with self.subTest(message):
+                    self.root = Path(shutil.copytree(whole, self.home / f"planted{i}"))
+                    plant()
+                    self.assertIn(message, self.cli("replay", code=2))
+
+    def test_replay_refuses_sealed_paths(self):
+        from unittest.mock import patch
+        from gates.harness import replay
+        (self.home / "Sealed/run").mkdir(parents=True)
+        (self.home / "alias").symlink_to(self.home / "Sealed/run")
+        (self.home / "inner/logs/SEALED_notes").mkdir(parents=True)
+        with patch.object(replay, "sha256_file", side_effect=AssertionError):
+            for path in ("Sealed/run", "missing_sealed", "alias", "inner"):
+                self.root = self.home / path
+                self.assertIn("refuses any path", self.cli("replay", code=2), path)
+            # A path that names it as typed is refused before anything resolves it.
+            with patch.object(Path, "resolve", side_effect=AssertionError), \
+                    patch.object(replay.os.path, "realpath", side_effect=AssertionError):
+                for path in ("Sealed/run", "missing_sealed"):
+                    self.root = self.home / path
+                    self.assertIn("refuses any path", self.cli("replay", code=2), path)
+
+    def test_majority_missing_field_still_reopens(self):
+        self.build(wind=lambda report: 5 if report == "a" else None)
+        report = json.loads(self.cli("lineage", "--post-lock", code=1))
+        lost = ["LINEAGE_MISSINGNESS", "field_majority_missing"]  # Both terms whose path includes the readings.
+        self.assertEqual({row["term_id"]: row["defects"] for row in report["terms"]}, dict(
+            cancellation=[], delay=[], weather_match=lost, station_height=lost))
+        reopen = json.loads(self.cli("feasibility", code=1))
+        for term in ("hourly.wind", "sky"):  # A lost wind reading no longer vouches for a blank sky code.
+            self.assertIn(dict(term=term, failure_type="field_majority_missing"), reopen)
+        self.assertEqual(read(self.root / "gates/feasibility/stage2.json")["result"], "REOPEN")
+        self.assertRegex(self.cli("replay", code=1), r"2 +feasibility +REOPEN +LINEAGE_MISSINGNESS, field_majority_missing")
+
+
 class Policy(unittest.TestCase):
     def test_chance_and_size(self):
         from gates import root_cause as rc

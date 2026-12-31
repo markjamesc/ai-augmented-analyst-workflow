@@ -34,10 +34,14 @@ def outcome(root, path, rec):
                 receipt_sha256=sha256_file(path))
 
 
-def structural(root, path):
+def structural(root, path, recorded=None):
+    """Check a receipt and its attempt record.
+
+    Only replay passes recorded, the start record of an old run. Its runner files then replace the current ones."""
     rec = frozen(path)
     require(isinstance(rec, dict) and rec.get("emitted_by") == "gates.harness" and "checked_by" not in rec
-            and rec["mode"] == lock_mode.mode(root) and rec["artifact_type"] == "stage_gate" and rec["runner_files"] == runner_files()
+            and rec["mode"] == lock_mode.mode(root) and rec["artifact_type"] == "stage_gate"
+            and rec["runner_files"] == (runner_files() if recorded is None else recorded["runner_files"])
             and path == numbered(receipt(root, rec["stage"]), rec["receipt_version"]),
             f"unverified runner or path: {path}")
     require(frozen(attempt(root, rec["attempt_id"])) == outcome(root, path, rec),
@@ -45,7 +49,7 @@ def structural(root, path):
     return rec
 
 
-def execution_history(root, rec):
+def execution_history(root, rec, recorded=None):
     result = rec["stage4"]
     prov = result["provenance"]
     refs = prov["manifests"]
@@ -65,7 +69,7 @@ def execution_history(root, rec):
     for track, item in zip(provenance.TRACKS, refs):
         path = directory / (track + ".json")
         require(item == ref(root, path), "invalid manifest binding")
-        m = provenance.load(path, expected)
+        m = provenance.load(path, expected, recorded and recorded["workflow_version"])
         require(("snapshots" in m) == bool(expected), "PROV_SNAPSHOT_MISMATCH")
         if expected and prov["verdict"] == "PASS":
             require(used is None or used == m["used_sources"], "PROV_SNAPSHOT_MISMATCH")
@@ -89,7 +93,7 @@ def execution_history(root, rec):
     return {directory}
 
 
-def history(root):
+def history(root, recorded=None):
     for name, stages in (("reviews", range(1, 6)), ("feasibility", [2]), ("commitments", [1])):
         directory = root / "gates" / name
         known = set()
@@ -107,12 +111,12 @@ def history(root):
         first = receipt(root, stage)
         previous = None
         for i, p in enumerate(versions(first), 1):
-            rec = structural(root, p)
+            rec = structural(root, p, recorded)
             require(version(p) == i and rec.get("supersedes") == previous, f"broken chain: {p}")
             previous = ref(root, p)
             seen.add(attempt(root, rec["attempt_id"]))
             if stage == 4:
-                executions.update(execution_history(root, rec))
+                executions.update(execution_history(root, rec, recorded))
             for item in rec["inputs"]:
                 name = item["path"]
                 if name not in hashes:
@@ -304,8 +308,9 @@ def prerequisites(root, stage):
                 f"stage {n} has no current post-gate lock")
 
 
-def validate_locks(root):
-    for stage in range(1, 6):
+def validate_locks(root, stages=range(1, 6), recorded=None):
+    """Check every lock version of each stage. Only replay passes recorded, the start record of an old run."""
+    for stage in stages:
         first = root / f"stage{stage}/lock.json"
         registry = root / f"gates/stage{stage}_lock.json"
         locks = versions(first)
@@ -323,7 +328,7 @@ def validate_locks(root):
             seen.add(aid)
             target = root / frozen(attempt(root, aid))["receipt_path"]
             require(target in versions(receipt(root, stage)), message)
-            rec = structural(root, target)
+            rec = structural(root, target, recorded)
             locker(root, stage, lock, rec)
             ns = lock["locked_at_epoch_ns"]
             require(lock["stage"] == stage
@@ -338,7 +343,7 @@ def validate_locks(root):
 def integrity(root):
     start = frozen(root / "run_start.json")
     require(start.get("runner_files") == runner_files(), f"run start runner mismatch, use recorded workflow_commit {start.get('workflow_commit')}")
-    require(start.get("workflow_version") in (WORKFLOW_VERSION, "v3.0.0") and start.get("schema_versions") == SCHEMA_VERSIONS,
+    require(start.get("workflow_version") in (WORKFLOW_VERSION, "v3.1.0", "v3.0.0") and start.get("schema_versions") == SCHEMA_VERSIONS,
             "incompatible run evidence version")
     complexity_mode(start.get("complexity_mode", "standard"))
     validate_locks(root)

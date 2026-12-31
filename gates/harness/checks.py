@@ -290,7 +290,7 @@ SKIP = "STAGE2_CHECK: no_surprise_skip"
 def _schema_tables(catalog_dict):
     tables = {}
     for obj in catalog_dict.get("objects", []):
-        if obj.get("type", "table") in ("table", "view"):
+        if obj.get("type", "table") in ("table", "view") and not obj.get("unreadable"):
             tables[obj["name"].lower()] = {col["name"].lower() for col in obj.get("columns", [])}
     extra = catalog_dict.get("tables", {})
     if isinstance(extra, list):
@@ -379,6 +379,8 @@ _SKIP_ERROR = ("no_surprise_skip is not allowed because "
 
 
 ROWS_WHERE = re.compile(r"rows where\s+", re.I)
+POPULATION = re.compile(r"^[^\S\n]*(?:[-*+]\s+)?(?:Across (rows where [^:\n]+|[^:\n]+ rows)|"
+                        r"[\w-]+ missingness rates \(denominator: ([^)\n]+)\)):[^\S\n]*(.*)", re.I | re.M)
 
 
 def field_populations(question):
@@ -388,8 +390,7 @@ def field_populations(question):
     for line in question.replace("**", "").expandtabs().splitlines():
         body = line.lstrip()
         indent = len(line) - len(body)
-        match = re.match(r"^(?:[-*+]\s+)?(?:Across (rows where [^:]+|[^:]+ rows)|"
-                         r"[\w-]+ missingness rates \(denominator: ([^)]+)\)):\s*(.*)", body, re.I)
+        match = POPULATION.match(line)
         if match:
             target = [match[3]]
             header_indent = indent
@@ -408,29 +409,82 @@ def field_populations(question):
     return result
 
 
-def _missingness_scope(decision, question, refs):
-    """Check all references except subset-only fields in a paired audit."""
-    def mentioned(text):
-        return {name for name, ref in refs.items() if ref.search(text)}
+def mentions(text, names):
+    """Find each field name in text. Yield the table written before it or None, the name, and the match.
 
-    whole, subset, scored = [], [], []
+    A name before a dot is a table, even when a column shares it."""
+    for name in names:
+        for match in re.finditer(rf"(?:(?<!\w)(\w+)\.)?(?<!\w){re.escape(name)}(?!\.?\w)", text, re.I):
+            yield match[1] and match[1].lower(), name, match
+
+
+# An ordinary word such as "remarks" can equal a column name. Names like delay_min or ArrDelay cannot be prose.
+_PLAIN_WORD = re.compile(r"[A-Za-z][a-z]*")
+
+
+def missingness_scope(question, tables, declared, covered, selectors):
+    """Return the (table, field) pairs to check over every row.
+
+    A name written with its table means that table alone. A bare name means every table that has the field,
+    unless the question or Stage 1 names its table or a condition line already covers it."""
+    names = set().union(*tables.values())
+
+    def homes(fields):
+        return {(table, field) for table in tables for field in fields if field in tables[table]}
+
+    def named(text, listed=False, conditions=()):
+        """Split the names in text into (table, field) pairs and bare fields. An unknown table counts as bare.
+
+        Once the text marks its fields, an unmarked ordinary word is not one of them. In a list of fields it still
+        counts when it stands alone between commas. A bare name inside a condition is left out, because selectors
+        holds it for the tables of its line."""
+        spans = [m.span() for m in re.finditer("`[^`]+`", text)]
+        found = [(owner, field, match, any(start < match.start() < end for start, end in spans))
+                 for owner, field, match in mentions(text, names)]
+
+        def alone(match):
+            return (listed and re.search(r"(?:^|[\n,;:]|\band)\s*$", text[:match.start()], re.I)
+                    and re.match(r"\s*(?:$|[\n,;.]|and\b)", text[match.end():], re.I))
+        if any(marked for *_, marked in found):
+            found = [row for row in found if row[3] or not _PLAIN_WORD.fullmatch(row[2][0]) or alone(row[2])]
+        pairs = {(owner, field) for owner, field, *_ in found if field in tables.get(owner, ())}
+        return pairs, {field for owner, field, match, _ in found if (owner, field) not in pairs
+                       and not any(start <= match.start() < end for start, end in conditions)}
+
+    whole, subset = [], []
     for denominator, text in field_populations(question):
         # Unknown denominators cannot establish a conditional exemption.
         conditional = re.fullmatch(
             r"(?:all\s+)?(?:(?:eligible|non-cancell?ed(?: emergency)?) rows|"
             r"conducted searches(?:\s+search_conducted\s*=\s*1)?)", denominator, re.I)
-        if ROWS_WHERE.match(denominator):  # A table prefix is not a checked field.
-            scored.append(re.sub(r"\w+\.(?=\w)", "", text))
-        else:
+        if not ROWS_WHERE.match(denominator):  # Feasibility scores those fields within their own rows instead.
             (subset if conditional else whole).append(text)
+    all_rows, all_rows_bare = named("\n".join(whole), listed=True)
+    unscored, unscored_bare = named("\n".join(subset), listed=True)
 
-    referenced = mentioned(decision + "\n" + question)
-    population = mentioned("\n".join(whole))
-    conditional = mentioned("\n".join(subset))
-    if population and conditional:
-        referenced -= conditional - population
-    # Feasibility scores these fields within their own rows instead.
-    return referenced - (mentioned("\n".join(scored)) - population)
+    # A quoted category equal to a column name does not request a check on that column.
+    prose = re.sub(r"\brows where [^:\n]+:", lambda m: re.sub(r"([\x27\x22]).*?\1", "", m[0]),
+                   question.replace("**", ""), flags=re.I)
+    cited, cited_bare = named(prose, conditions=[m.span(1 if m[1] else 2) for m in POPULATION.finditer(prose)
+                                                 if ROWS_WHERE.match((m[1] or m[2]).replace("`", "").strip())])
+
+    first, first_bare = set(), set()
+    for name, is_table in declared.items():
+        if not is_table:  # A Stage 1 item can carry a note, as in "delay (minutes)".
+            pairs, bare = named(name)
+            first |= pairs
+            first_bare |= bare if "." not in name else set()
+
+    def fields(pairs):
+        return {field for _, field in pairs}
+    grounded = fields(cited | all_rows)
+    scope = (all_rows | homes(all_rows_bare - fields(first))
+             | {(table, field) for table, field in first if field in all_rows_bare})
+    rest = (cited | first | selectors | homes(first_bare - grounded)
+            | homes(cited_bare - grounded - fields(first | covered))) - covered
+    if (all_rows or all_rows_bare) and (unscored or unscored_bare):
+        rest -= unscored | homes(unscored_bare)
+    return scope | rest
 
 
 def _check_skip_flags(schema):
@@ -589,7 +643,8 @@ def latest_submission(directory):
     return latest(directory, *names)
 
 
-def stage_checks(root, stage, gate_time, approval=None, *, aid=None, replay=False):
+def readable(root, stage):
+    """Parse the current JSON files that no later check validates."""
     directory = root / f"stage{stage}"
     for p in files(directory):
         if stage == 2 and base(p) == root / lineage.FAMILY:
@@ -600,6 +655,61 @@ def stage_checks(root, stage, gate_time, approval=None, *, aid=None, replay=Fals
             continue
         if p.suffix == ".json" and p == versions(base(p))[-1]:
             read(p)
+
+
+def design_checks(root, gate_time):
+    """List the Stage 3 checks in gate order. Replay reports each one on its own."""
+    directory = root / "stage3"
+
+    def truth():
+        return expected(latest(directory, "fixtures.json", "stage3_fixtures_expected.json"))
+
+    def files_present():
+        fixtures = latest(directory, "fixtures.json", "stage3_fixtures_expected.json")
+        design = latest(directory, "stage3_design.md")
+        # Stage 4 requires a standalone Track A .sql file that the reviewed design names
+        # (S4-5 "missing Track A SQL"); reject a design that omits it before Stage 3 locks.
+        require(re.search(r'stage4/[^\s`"\'()\[\]{},;:]+\.sql\b', design.read_text(), re.IGNORECASE),
+                "Stage 3 design must declare a standalone stage4/*.sql file for Track A")
+        expected(fixtures)
+
+    def reviewed():
+        subjects = [p for p in files(directory) if base(p) != directory / "lock.json"
+                    and base(p) not in (directory / "stage3_claude_review.md", directory / "stage3_codex_review.md")
+                    and p == versions(base(p))[-1]]
+        review(root, 3, "review", subjects, gate_time)
+
+    def ranges():
+        note = fragility.check_design(root, truth())
+        latest(directory, "stage3_fixtures.py")
+        return note
+
+    return [("design files", files_present), ("analysis mode", lambda: modes.design(root, truth())),
+            ("fragility", ranges), ("sensitivity", lambda: sensitivity.check_design(root)), ("review", reviewed)]
+
+
+def finish_files(root):
+    directory = root / "stage5"
+    data = read(latest_submission(directory))
+    require(isinstance(data, dict) and data, "empty or invalid submission")
+    return latest(directory, "stage5_conclusion.md").read_text(), data
+
+
+def finish_checks(root, conclusion, data, gate_time):
+    """List the Stage 5 checks in gate order. A check introduced after the run's version is None."""
+    current = v31(root)
+    return [("disclosures", (lambda: finish_disclosures(root, conclusion, data)) if current else None),
+            ("independent sweeps", (lambda: fragility.check_independence(root)) if current else None),
+            ("holds and limits", lambda: check_stage5_holds_and_limits(root, holds.restrictions(holds.sources(root)))),
+            ("analysis mode", lambda: modes.finish(root, conclusion, data)),
+            ("fragility", lambda: fragility.check_finish(root, conclusion, data)),
+            ("holds", lambda: holds.check_finish(root, gate_time)),
+            ("critique", lambda: review(root, 5, "critique", review_identity.subjects(root, 5), gate_time))]
+
+
+def stage_checks(root, stage, gate_time, approval=None, *, aid=None, replay=False):
+    directory = root / f"stage{stage}"
+    readable(root, stage)
     if stage in (1, 2):
         modes.records(root, stage)
     if stage == 2:
@@ -653,39 +763,15 @@ def stage_checks(root, stage, gate_time, approval=None, *, aid=None, replay=Fals
     if stage in (3, 4):
         date_rule(directory)
     if stage == 3:
-        fixtures = latest(directory, "fixtures.json", "stage3_fixtures_expected.json")
-        design = latest(directory, "stage3_design.md")
-        # Stage 4 requires a standalone Track A .sql file that the reviewed design names
-        # (S4-5 "missing Track A SQL"); reject a design that omits it before Stage 3 locks.
-        require(re.search(r'stage4/[^\s`"\'()\[\]{},;:]+\.sql\b', design.read_text(), re.IGNORECASE),
-                "Stage 3 design must declare a standalone stage4/*.sql file for Track A")
-        truth = expected(fixtures)
-        modes.design(root, truth)
-        note = fragility.check_design(root, truth)
-        latest(directory, "stage3_fixtures.py")
-        subjects = [p for p in files(directory) if base(p) != directory / "lock.json"
-                    and base(p) not in (directory / "stage3_claude_review.md", directory / "stage3_codex_review.md")
-                    and p == versions(base(p))[-1]]
-        coverage = sensitivity.check_design(root)
-        review(root, stage, "review", subjects, gate_time)
-        return "; ".join(filter(None, [note, coverage]))
+        return "; ".join(filter(None, [check() for _, check in design_checks(root, gate_time)]))
     if stage == 4:
         return run_tracks(root, aid, replay)
     if stage == 5:
-        submission = latest_submission(directory)
-        data = read(submission)
-        require(isinstance(data, dict) and data, "empty or invalid submission")
-        conclusion = latest(directory, "stage5_conclusion.md").read_text()
         errors = []
-        for check in (lambda: finish_disclosures(root, conclusion, data) if v31(root) else None,
-                      lambda: fragility.check_independence(root) if v31(root) else None,
-                      lambda: check_stage5_holds_and_limits(root, holds.restrictions(holds.sources(root))),
-                      lambda: modes.finish(root, conclusion, data),
-                      lambda: fragility.check_finish(root, conclusion, data),
-                      lambda: holds.check_finish(root, gate_time),
-                      lambda: review(root, stage, "critique", review_identity.subjects(root, 5), gate_time)):
+        for _, check in finish_checks(root, *finish_files(root), gate_time):
             try:
-                check()
+                if check:
+                    check()
             except ValueError as exc:
                 errors.append(str(exc))
         require(not errors, "\n".join(errors))
@@ -714,6 +800,30 @@ def side_metrics(body):
     return names - {"none"}
 
 
+ORDINALS = "second third fourth fifth sixth seventh eighth ninth tenth".split()
+
+
+def source_contributions(sources, body):
+    """Require a line on what each source after the first one in lineage added to the answer."""
+    said = r":? (?:changed the answer|confirmed (?:it|the answer)|added nothing)\b"
+    names = [source["source_id"] for source in sources]
+    if len(sources) == 2:
+        require(re.search(r"(?im)^\s*(?:the )?second source" + said, body), "Explain whether the second source changed the answer, "
+                "confirmed it or added nothing")
+        return
+    missing = []
+    for i, name in enumerate(names[1:]):
+        exact = re.escape(name)
+        if [n.casefold() for n in names].count(name.casefold()) > 1:  # Only its case tells weather from Weather.
+            exact = f"(?-i:{exact})"
+        forms = [f"source `?{exact}`?", *(f"{word} source" for word in ORDINALS[i:i + 1])]
+        if not re.search(rf"(?im)^\s*(?:[-*+] )?(?:the )?(?:{'|'.join(forms)})" + said, body):
+            missing.append(name)
+    if missing:
+        raise ValueError(f"Give each additional source its own line in the conclusion, such as 'Source {missing[0]} changed the "
+                         "answer', '... confirmed it' or '... added nothing'. Missing: " + ", ".join(missing))
+
+
 def finish_disclosures(root, body, submission):
     first = stage1_content(root / "stage1")
     question = latest(root / "stage2", "stage2_question.md", "stage2_framing.md").read_text()
@@ -723,11 +833,9 @@ def finish_disclosures(root, body, submission):
                           r"unchanged|no change|0(?:\.0+)?%?)(?:[. ,]|$)", body),
                 f"Report side metric {name} with its change beside the result")
     if versions(root / lineage.FAMILY):
-        graph = read(latest(root / "stage2", "lineage.json"))
-        if len(graph["sources"]) > 1:
-            require(re.search(r"(?im)^\s*(?:the )?second source:? (?:changed the answer|confirmed (?:it|the answer)|"
-                              r"added nothing)\b", body), "Explain whether the second source changed the answer, "
-                              "confirmed it or added nothing")
+        sources = read(latest(root / "stage2", "lineage.json"))["sources"]
+        if len(sources) > 1:
+            source_contributions(sources, body)
     directory = root / "stage5"
     if not any(row.get("status") == "active" for row in read(latest(directory, "holds.json"))["holds"]):
         reason = submission.get("no_holds_reason")

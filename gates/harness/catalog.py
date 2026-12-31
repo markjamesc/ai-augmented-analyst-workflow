@@ -43,7 +43,13 @@ def _schema(db):
             obj.pop("sql")  # DDL can contain examples and literal defaults.
             name = obj["name"]
             if obj["type"] in ("table", "view"):
-                obj["columns"] = pragma("table_xinfo", name)
+                try:
+                    obj["columns"] = pragma("table_xinfo", name)
+                except sqlite3.OperationalError:
+                    # A view can outlive a table or column it reads. List it without columns, so that nothing can use it.
+                    if obj["type"] != "view":
+                        raise
+                    obj.update(columns=[], unreadable=True)
                 for column in obj["columns"]:
                     column["dflt_value"] = None
             if obj["type"] == "table":

@@ -167,7 +167,72 @@ def track_timeout(start):
     return timeout
 
 
-def run_tracks(root, aid, replay=False):
+def declared_tolerances(design):
+    tolerances = {}
+    for key, number in re.findall(r"^TOLERANCE +(\w+) +([0-9.eE+-]+) +\S.*$", design, re.M):
+        tolerances[key] = float(number)
+        require(math.isfinite(tolerances[key]) and tolerances[key] >= 0, "invalid tolerance")
+    return tolerances
+
+
+def delivered(root, specs, design):
+    """Check the delivered sources against the reviewed design. Return the commands, sources and digests for each track."""
+    commands = {t: command(root, specs[t], design, t) for t in prov.TRACKS}
+    sources = runner_sources(root, design, commands)
+    require(any(p.suffix.lower() == ".sql" and p.stat().st_size for p in sources), "missing Track A SQL")
+    reviewed_hashes = {str(p.relative_to(root)): sha256_file(p) for p in sorted(sources)}
+    identities = versions(root / "gates/reviews/stage4.json")
+    if identities:
+        subjects = {item["path"]: item["sha256"] for item in read(identities[-1])["subject_refs"]}
+        require(reviewed_hashes.keys() <= subjects.keys(), "PROV_SOURCE_MISMATCH: missing review subject")
+        reviewed_hashes = {p: subjects[p] for p in reviewed_hashes}
+    owned = {}
+    for track, (_, entry) in commands.items():
+        other = "track_b" if track == "track_a" else "track_a"
+        owned[track] = {p: h for p, h in reviewed_hashes.items()
+                        if other not in p and root / p != commands[other][1]
+                        and (track in p or root / p == entry or track == "track_a" and p.endswith(".sql"))}
+        require(str(entry.relative_to(root)) in owned[track], "cross-track entry point")
+    return commands, sources, owned
+
+
+def rule_errors(root, saved):
+    """Judge each saved result by the locked rule. Two tracks can agree on an action that the rule does not allow."""
+    from gates import fragility
+    declaration = fragility.declaration(root)
+    if declaration["status"] == "declared":
+        for track, result in saved.items():
+            try:
+                fragility.check_conditions(declaration["rule"], result)
+                if track == "track_a":  # B may straddle a reviewed numeric tolerance.
+                    fragility.baseline(declaration["rule"], result)
+            except (KeyError, ValueError) as exc:
+                yield f"{track} FRAG_ACTION_MISMATCH Stage 4 action {exc}"
+
+
+def generated_cases(root):
+    """Return the generated adversarial cases that the design declares, or None."""
+    from gates import adversarial
+    if generated := read(latest(root / "stage3", "adversarial.json")).get("generated"):
+        batch = adversarial.generate(generated["seed"])
+        return dict(batch, cases=[c for c in batch["cases"] if c["id"] in generated["case_ids"]])
+
+
+def judge_cases(batch, track, observed, truth, invocation):
+    """Return one track's verdicts on the generated cases and the errors they raise, or None if a case has no output."""
+    from gates import adversarial
+    if isinstance(observed, dict) and all(isinstance(observed.get(c["id"]), dict) for c in batch["cases"]):
+        ms = (invocation["ended_epoch_ns"] - invocation["started_epoch_ns"]) / 1e6
+        rows = list(adversarial.judge(batch, observed, truth, ms))
+        return rows, [f"{track}.{row['case_id']}.{row['first_difference']} mismatch" for row in rows if row["verdict"] == "FAIL"]
+
+
+def run_tracks(root, aid, replay=False, recorded=None):
+    """Run both tracks and return their parity and provenance. With replay, compare with the saved manifests.
+
+    Only the replay of an old run passes recorded, its start record. The manifests are then judged by the version
+    it names, and a changed interpreter, library or isolation tool is reported without failing the rerun."""
+    checker = recorded and recorded["workflow_version"]
     start = read(root / "run_start.json")
     snapshot_ids = prov.snapshot_expectations(root, start)
     first_used = None
@@ -181,24 +246,13 @@ def run_tracks(root, aid, replay=False):
     packet = fixture_inputs(fixtures, truth)
     rule = latest(root / "stage3", "stage3_design.md")
     design = rule.read_text()
-    tolerances = {}
-    for key, number in re.findall(r"^TOLERANCE +(\w+) +([0-9.eE+-]+) +\S.*$", design, re.M):
-        tolerances[key] = float(number)
-        require(math.isfinite(tolerances[key]) and tolerances[key] >= 0, "invalid tolerance")
-    commands = {t: command(root, specs[t], design, t) for t in prov.TRACKS}
-    sources = runner_sources(root, design, commands)
-    require(any(p.suffix.lower() == ".sql" and p.stat().st_size for p in sources), "missing Track A SQL")
-    reviewed_hashes = {str(p.relative_to(root)): sha256_file(p) for p in sorted(sources)}
-    identities = versions(root / "gates/reviews/stage4.json")
-    if identities:
-        subjects = {item["path"]: item["sha256"] for item in read(identities[-1])["subject_refs"]}
-        require(reviewed_hashes.keys() <= subjects.keys(), "PROV_SOURCE_MISMATCH: missing review subject")
-        reviewed_hashes = {p: subjects[p] for p in reviewed_hashes}
+    tolerances = declared_tolerances(design)
+    commands, sources, owned = delivered(root, specs, design)
     saved = {t: live(directory, t) for t in prov.TRACKS}
     lock = ref(root, latest(root / "stage3", "lock.json"))
     tools = isolation.canary(root)
     parent = root / "gates/provenance"
-    errors, signals, refs = [], [], []
+    errors, signals, refs, moved = [], [], [], set()
     failed_provenance = False
     outputs = {mode: {} for mode in prov.MODES}
 
@@ -213,33 +267,15 @@ def run_tracks(root, aid, replay=False):
         except (ValueError, TypeError, KeyError, AttributeError) as exc:
             errors.append(str(exc))
 
-    from gates import adversarial, fragility
-    generated = read(latest(root / "stage3", "adversarial.json")).get("generated")
-    audits = {}
-    if generated:
-        batch = adversarial.generate(generated["seed"])
-        batch["cases"] = [c for c in batch["cases"] if c["id"] in generated["case_ids"]]
+    generated, audits = generated_cases(root), {}
     parity(*saved.values(), "live parity")
-    declaration = fragility.declaration(root)
-    if declaration["status"] == "declared":
-        rule_spec = declaration["rule"]
-        for track, result in saved.items():
-            try:
-                fragility.check_conditions(rule_spec, result)
-                if track == "track_a":  # B may straddle a reviewed numeric tolerance.
-                    fragility.baseline(rule_spec, result)
-            except (KeyError, ValueError) as exc:
-                errors.append(f"{track} FRAG_ACTION_MISMATCH Stage 4 action {exc}")
+    errors.extend(rule_errors(root, saved))
     try:
         with tempfile.TemporaryDirectory(dir=None if replay else root / "gates") as tmp:
             bundle = Path(tmp) / aid
             bundle.mkdir()
             for track, (cmd, entry) in commands.items():
-                other = "track_b" if track == "track_a" else "track_a"
-                own = {p: h for p, h in reviewed_hashes.items()
-                       if other not in p and root / p != commands[other][1]
-                       and (track in p or root / p == entry or track == "track_a" and p.endswith(".sql"))}
-                require(str(entry.relative_to(root)) in own, "cross-track entry point")
+                own = owned[track]
                 if selection and "model" in selection["active_modes"]:
                     runtime, env = runtime_identity(root, cmd, tools, model=True)
                 else:
@@ -282,11 +318,11 @@ def run_tracks(root, aid, replay=False):
                                     outputs={k: v["output"]["sha256"] for k, v in m["invocations"].items()})
                 expected_ids.update(snapshot_ids)
                 if replay:
-                    old = prov.load(parent / aid / f"{track}.json", snapshot_ids)
+                    old = prov.load(parent / aid / f"{track}.json", snapshot_ids, checker)
                     expected_ids.update(stage3_lock=old["stage3_lock"],
                                         sources={s["path"]: s["reviewed_sha256"] for s in old["sources"]},
                                         outputs={k: v["output"]["sha256"] for k, v in old["invocations"].items()})
-                m["signals"] = prov.evaluate(m, expected_ids)
+                m["signals"] = prov.evaluate(m, expected_ids, checker)
                 m["verdict"] = "FAIL" if m["signals"] or any(
                     v["timed_out"] for v in m["invocations"].values()) else "PASS"
                 if snapshot_ids:
@@ -299,20 +335,19 @@ def run_tracks(root, aid, replay=False):
                 signals.extend(m["signals"])
                 failed_provenance |= m["verdict"] != "PASS"
                 if replay:
-                    require(prov.stable(old) == prov.stable(m), f"execution replay mismatch {m['signals']}")
+                    changed = {k: old[k] for k in prov.ENVIRONMENT if recorded and old[k] != m[k]}
+                    moved.update(changed)
+                    require(prov.stable(old) == prov.stable({**m, **changed}), " / ".join(
+                        [f"execution replay mismatch {m['signals']}", *(errors if recorded else ()),
+                         *([track + " ran with another " + ", ".join(sorted(changed))] if changed else ())]))
                     refs.append(ref(root, parent / aid / f"{track}.json"))
                 else:
                     prov.validate(m, snapshot_ids)
                     refs.append(store(bundle, track + ".json", m))
-                if generated:
-                    inv = (old if replay else m)["invocations"]["fixture"]
-                    ms = (inv["ended_epoch_ns"] - inv["started_epoch_ns"]) / 1e6
-                    observed = outputs["fixture"][track]
-                    if isinstance(observed, dict) and all(isinstance(observed.get(c["id"]), dict) for c in batch["cases"]):
-                        audits[track] = list(adversarial.judge(batch, observed, truth, ms))
-                        for row in audits[track]:
-                            if row["verdict"] == "FAIL":
-                                errors.append(f"{track}.{row['case_id']}.{row['first_difference']} mismatch")
+                if generated and (judged := judge_cases(generated, track, outputs["fixture"][track], truth,
+                                                        (old if replay else m)["invocations"]["fixture"])):
+                    audits[track], found = judged
+                    errors.extend(found)
             if not replay:
                 parent.mkdir(exist_ok=True)
                 require(not (parent / aid).exists(), "execution id already used")
@@ -337,4 +372,6 @@ def run_tracks(root, aid, replay=False):
         result["modes"] = state
     if generated:
         result["adversarial"] = audits
+    if moved:
+        result["environment"] = sorted(moved)
     return result

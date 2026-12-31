@@ -1,6 +1,7 @@
 """Structured restrictions and wait conditions carried through the finish lock."""
 import re
 from datetime import date
+from decimal import Decimal
 from hashlib import sha256
 
 from gates.fragility import identical, locked_path, numeric, text, write_current
@@ -11,34 +12,100 @@ FIELDS = set("""hold_id case_id kind scope metric operator threshold unit source
 trip_condition owner cadence persistence_rule expiry required_response provenance_status predecessor_id""".split())
 UNRESOLVED = ("owner", "cadence", "persistence_rule", "expiry", "required_response")
 NUMBER = re.compile(r"(?<![\w.])[-+]?\d+(?:,\d{3})*(?:\.\d+)?"
-                    r"(?:(?=(?:x|pp|k|m|bn)\b)|\b(?!\.\d|,\d{3}))", re.I)
+                    r"(?:(?=(?:x|pp|k|mn?|bn?)\b)|\b(?!\.\d|,\d{3}))", re.I)
 COMPARATORS = {
     ">=": ("at least", "no less than", "not fall below", ">=", "≥"),
     "<=": ("at most", "no more than", "not exceed", "up to", "<=", "≤"),
     ">": ("exceeds", "more than", "over", "above", ">"),
     "<": ("below", "under", "less than", "fewer than", "<"),
 }
+# "Must not drop below 40" and "do not let staffing fall under 40" state the limit that has to hold, here >=.
+# Only listed words may stand between the negation and the bound. "Do not expand if coverage is below 40" stays <.
+_MOVE = r"(?:be|go|get|fall|drop|dip|sink|slip|slide|decline|decrease|rise|climb|grow|increase|cost|spend|pay|charge|lose)"
+_OBJECT = (r"(?:(?!(?:that|which|who|whose|with|without|in|at|for|from|where|when|while|if|unless|until|and|or|but|to)\b)"
+           r"[\w'’-]+\s+){1,4}")
+NEGATED = re.compile(
+    r"(?:\b(?:not|never|no|cannot)|n['’]t)\s+(?:ever\s+)?(?:be\s+(?:allowed|permitted)\s+to\s+)?"
+    rf"(?:{_MOVE}\s+|(?:let|allow|permit)\s+{_OBJECT}(?:to\s+)?{_MOVE}\s+|(?:cut|reduce|lower|raise|increase)\s+{_OBJECT})?"
+    r"(?:(below|under|less than|fewer than)|above|over|more than)$")
+SCALES = dict(thousand=10**3, k=10**3, million=10**6, m=10**6, mn=10**6, billion=10**9, b=10**9, bn=10**9)
+CODES = "usd|eur|gbp|cad|aud|jpy"
+CURRENCY = rf"(?:[$£€¥]|\b(?:{CODES}|dollars?|euros?|pounds?)\b)"
+# The currency mark in front of an amount, as in US$10k. It can stand between a comparator or a minus sign and the number.
+MARK = re.compile(rf"(?:\b[a-z]{{1,3}}(?=\$))?{CURRENCY}\s*$")
+# A letter after a number can stand for a unit instead of a scale, as in 500m or 300K.
+LETTERS = dict(k=r"\b(?:k|kelvins?|degrees?|km|kilomet(?:re|er)s?)\b", b=r"\b(?:b|bits?|bytes?)\b",
+               m=r"\b(?:m|met(?:re|er)s?|min(?:ute)?s?|mi|miles?|mos?|months?)\b")
+PERCENT = r"\s*(?:%|per ?cent(?:age)?\b|pct\b|pp\b)"
+# Scales that belong to another amount or to a rate, as in 2 million or per million.
+ELSEWHERE = re.compile(r"(?:\d[\d,.]*|\bper\b|\ban?\b)\s*(?:thousand|million|billion|k|mn?|bn?)\b")
 
 
 def comparisons(quote):
+    """Yield each number as written, its operator or None, and the text on both sides."""
     for m in NUMBER.finditer(quote):
         prefix = quote[:m.start()].lower().rstrip()
+        before, value = MARK.sub("", prefix), m[0].replace(",", "")
+        if before != prefix and value[0].isdigit() and re.search(r"(?:^|[\s(])[-−]$", before):
+            before, value = before[:-1], "-" + value  # -$5k
+        before = before.rstrip()
         options = [(len(phrase), op) for op, phrases in COMPARATORS.items() for phrase in phrases
-                   if re.search(r"(?<!\w)" + re.escape(phrase) + "$", prefix) or
-                   not phrase[0].isalpha() and prefix.endswith(phrase)]
-        yield m[0].replace(",", ""), max(options, default=(0, None))[1], quote[m.end():]
+                   if re.search(r"(?<!\w)" + re.escape(phrase) + "$", before) or
+                   not phrase[0].isalpha() and before.endswith(phrase)]
+        op = max(options, default=(0, None))[1]
+        if negated := NEGATED.search(before):
+            op = ">=" if negated[1] else "<="
+        yield value, op, prefix, quote[m.end():]
+
+
+def named_scale(text):
+    """Read the scale that lowercase text names, as in thousand usd, usd k or $000s."""
+    if word := re.search(r"\b(thousand|million|billion)s?\b", text):
+        return SCALES[word[1]]
+    if re.search(r"(?<![\d,])000s?\b", text):
+        return SCALES["k"]
+    letter = re.search(rf"(?:(?<![a-z])|(?<={CODES}))(k|mn?|bn?)(?![a-z])|(?<![a-z])(k|mn?|bn?)(?={CODES})", text)
+    return SCALES[letter[1] or letter[2]] if letter and re.search(rf"[$£€¥]|{CODES}|dollar|euro|pound", text) else 1
+
+
+def thresholds(number, prefix, tail, unit):
+    """List the thresholds that state a quoted number in this unit, the likeliest first.
+
+    There is a second one only where the unit is unknown or the quote leaves the scale open."""
+    number = Decimal(number)
+    unit = unit.strip().lower()
+    counted = re.split(r"\bper\b|\s+an?\s|/", unit)[0]  # A rate such as cases per million names no scale.
+    scale = named_scale(counted)
+    money = re.search(CURRENCY + r"\s*$", prefix)
+    suffix = re.match(r"\s*(thousand|million|billion)\b|(k|mn?|bn?)\b", tail.lstrip() if money else tail, re.I)
+    if suffix:
+        name = (suffix[1] or suffix[2]).lower()
+        scaled = number * SCALES[name] / scale
+        written = suffix[1] or money or re.match(r"[\s-]*" + CURRENCY, tail[suffix.end():], re.I)
+        if unit == "unknown":
+            return [number, scaled] if name == "m" and not written else [scaled, number]
+        return [number] if not written and re.search(LETTERS.get(name, "$^"), counted) else [scaled]
+    if re.match(PERCENT, tail, re.I):
+        share = re.search(r"\b(?:proportion|fraction|share|ratio)\b", unit) and not re.search("%|per ?cent|pct", unit)
+        return [number / 100 if share else number]
+    # Beside a currency or the unit's own noun the number counts single units, unless the quote names the scale too.
+    # "Spend must not exceed 10,000" alone may already count in thousands.
+    quote = ELSEWHERE.sub(" ", f"{prefix} {tail.lower()}")
+    noun = re.match(r"\s*([a-z]+)", tail.lower())
+    single = re.search(CURRENCY, quote) or noun and noun[1].removesuffix("s") in {
+        word.removesuffix("s") for word in re.findall("[a-z]+", counted)}
+    return [number / scale] if single and named_scale(quote) != scale else [number, number / scale]
 
 
 def check_comparison(row):
-    from decimal import Decimal
     keys = ("metric", "operator", "threshold", "unit")
     if all(row[k] is None for k in keys):
         require(row["trip_condition"] == "manual", "HOLD_INVALID manual")
         return
     require(text(row["metric"]) and text(row["unit"]) and numeric(row["threshold"])
             and row["operator"] in (">", ">=", "<", "<=", "==", "!="), "HOLD_INVALID comparison")
-    choices = [op for value, op, _ in comparisons(row["source_ref"]["quote"])
-               if Decimal(value) == Decimal(str(row["threshold"]))]
+    choices = [op for value, op, *around in comparisons(row["source_ref"]["quote"])
+               if Decimal(str(row["threshold"])) in thresholds(value, *around, row["unit"])]
     require(choices, "HOLD_THRESHOLD_MISMATCH " + row["hold_id"])
     require(not any(choices) or row["operator"] in choices, "HOLD_COMPARATOR_MISMATCH " + row["hold_id"])
 
@@ -103,9 +170,10 @@ def draft(root):
         if prior:
             row.update(prior, source_ref=source, date=day, status="active")
         else:
-            for value, op, tail in comparisons(quote):
+            for value, op, prefix, tail in comparisons(quote):
                 if op:
-                    row.update(metric="unknown", operator=op, threshold=float(value) if "." in value else int(value),
+                    limit = thresholds(value, prefix, tail, "unknown")[0]
+                    row.update(metric="unknown", operator=op, threshold=float(limit) if limit % 1 else int(limit),
                                unit="percent" if re.match(r"\s*(?:%|percent)", tail) else "unknown")
                     break
     for item in legacy(case):
