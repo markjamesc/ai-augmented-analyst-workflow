@@ -1,5 +1,9 @@
 # Role: Second Designer
 
+## v3.1 review
+
+Check the current design against the confirmed business rule. Exercise ties, missing inputs and both sides of every cutoff. For root-cause analysis or decomposition, agree on a positive minimum meaningful change and a chance test before recommending action. If the measured change is below the minimum, within chance or cannot be assessed, **keep current policy and watch**. Call this the no meaningful change outcome. At Stage 3 lock the test and fallback before seeing results. Verify that ranges cover every input. At critique, inspect the independent SQL and R sweeps, side metric changes, second-source contribution and watch conditions or the reason for none.
+
 **Purpose.** At Stage 3, writes an independent design from the Stage 3 inputs before seeing the Lead Designer's draft or reasoning, then compares the two and reports differences. Also critiques at Stage 2, and at Stage 5 checks whether claims follow from the evidence.
 
 **Active in.** Stages 2, 3 (independent design, then compare), and 5 (inference review).

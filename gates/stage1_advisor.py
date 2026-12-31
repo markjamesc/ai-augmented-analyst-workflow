@@ -5,7 +5,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from gates import commitments, lock_mode, stakeholder as SH
-from gates.harness.catalog import PARAM, WORKFLOW, quantities
+from gates.harness.catalog import PARAM, RULE_ID, WORKFLOW, quantities
 
 LOG = "logs/stakeholder/stage1.md"
 INDEX = Path(__file__).resolve().parents[1] / "requests/index.md"
@@ -45,7 +45,8 @@ def normalized(s):
 
 def numbers(text):
     """Use the same canonical magnitudes as the project threshold gate."""
-    text = MODEL_OR_VERSION.sub("model", text)
+    text = re.sub(r"(?im)^Chance test: interval excludes zero$", "chance test", text)
+    text = MODEL_OR_VERSION.sub("model", RULE_ID.sub("rule", text))
     return SH.numbers(IDIOM.sub(" ", WORKFLOW.sub(" ", text)), words=True)
 
 
@@ -213,6 +214,8 @@ def record_scopes(text, expected):
     for line in text.splitlines():
         bullet = re.match(r"\s*[-*+]\s+", line)
         line = plain_line(line)
+        if line.lower() == "chance test: interval excludes zero":
+            continue  # The interval condition excludes no members of the population.
         if line.lower() == "exclusions:":
             listing = True
             continue
@@ -414,11 +417,23 @@ def final_confirmation(prompt, reply, stage):
     body = re.fullmatch(r"(.+) Do you confirm it\?", match[2], re.I)
     if not body or not re.search(r"\w", body[1]):
         return False
-    return bool(re.fullmatch(r"(?:yes|yep|correct|approved|yes\. i confirm(?: it)?|yep, confirmed|(?:yes,? )?(?:i confirm(?: it)?|confirmed|that['’]s right))[.!]?",
+    return short_confirmation(reply)
+
+
+def short_confirmation(reply):
+    return bool(re.fullmatch(r"(?:yes|yep|correct|approved|yes, lock it|yes\. i confirm(?: it)?|yep, confirmed|(?:yes,? )?(?:i confirm(?: it)?|confirmed|that['’]s right))[.!]?",
                              SH.norm(reply), re.I))
 
 
+def approval_words(words, mode):
+    """Only the exact simulation actor label is metadata. Never discard free text."""
+    if mode == "SIMULATED":
+        return re.sub(r"\s*\(SIMULATED_STAKEHOLDER_LOCK\)\s*$", "", words)
+    return words
+
+
 def clean_lock(words, log, mode):
+    words = approval_words(words, mode)
     pair = confirmation_pair(words)
     if pair:
         confirmation = final_confirmation(pair[1], pair[2], 1)
@@ -549,7 +564,8 @@ def captured_blocks(message):
 
 
 def unchanged(words, block, mode):
-    return (clean_lock(words, block, mode) or SH.pair_answer(words, "1") is not None
+    return (clean_lock(words, block, mode) or short_confirmation(words)
+            or SH.pair_answer(words, "1") is not None
             or normalized(words) in {"that matches", "looks good to me", "thanks", "thank you", "thanks a lot"})
 
 

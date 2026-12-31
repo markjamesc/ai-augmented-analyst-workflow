@@ -583,6 +583,12 @@ def d_metrics(g, md):
         probs.append("metrics.higher_is_better must be true or false")
     elif primary in METRIC_HIGHER and m["higher_is_better"] != METRIC_HIGHER[primary]:
         probs.append(f"metrics.higher_is_better must be {str(METRIC_HIGHER[primary]).lower()} for {primary}")
+    if m.get("minimum_kind", "absolute") not in ("absolute", "relative"):
+        probs.append("metrics.minimum_kind must be absolute or relative")
+    if type(m.get("require_every_group_improvement", False)) is not bool:
+        probs.append("require_every_group_improvement must be boolean")
+    elif m.get("require_every_group_improvement") and not text(_dict(md.get("split")).get("group_column")):
+        probs.append("every-group improvement needs split.group_column")
     mi = m.get("min_improvement_over_baseline")
     if not (_num(mi) and mi >= 0):
         probs.append("metrics.min_improvement_over_baseline must be a number >= 0")
@@ -673,7 +679,8 @@ def d_uncertainty(g, md):
           and u.get("unit") in (("group",) if grouped else ("row", "group"))
           and _num(u.get("level")) and .80 <= u["level"] <= .99
           and _int(u.get("replicates")) and 200 <= u["replicates"] <= 10000 and _int(u.get("seed"))
-          and u.get("use") in ("report_only", "required_for_lift"))
+          and u.get("use") in ("report_only", "required_for_lift")
+          and type(u.get("require_lower_bound_gt_zero", False)) is bool)
     g.add(D_UNCERTAINTY, ok, f"{DESIGN_REL}: lock paired_bootstrap improvement_over_baseline, row or group "
           "(group for grouped splits), level .80-.99, 200-10000 replicates, integer seed and lift use")
 
@@ -1440,10 +1447,15 @@ def _tol(md):
     return t if _num(t) and 0 < t <= _max_tol(md) else None
 
 
-def _beats(model, base, higher, min_imp, tol=0.0):
+def _beats(model, base, higher, min_imp, tol=0.0, minimum_kind="absolute"):
     """The model beats the baseline when it improves on it by more than tol and by at least min_improvement (absolute,
     in the metric's own units). G4c passes RECOMPUTED scores (MF-3). The inclusive minimum carries a tiny float guard so
     0.7 - 0.6 meets a minimum of 0.1 (SF-6); an exact tie never beats."""
+    if minimum_kind == "relative":
+        if base == 0:
+            return False
+        # Keep the rounding guard and tolerance in metric units.
+        min_imp *= abs(base)
     imp = (model - base) if higher else (base - model)
     eps = 8 * math.ulp(max(abs(model), abs(base), abs(min_imp), 1e-300))   # rounding of one subtraction
     if min_imp > 0:                        # v01f: never a material share of the declared minimum (1e15 case)
@@ -1484,7 +1496,7 @@ def r_metrics(g, c):
         return g.add(R_METRICS, False, _join(probs, ""))
     # MF-3: the lift decision uses the gate's recomputed scores, never the reported ones
     rm, rb = sc["model"], sc["base"]
-    truth = _beats(rm, rb, higher, min_imp, _tol(c.md))
+    truth = _beats(rm, rb, higher, min_imp, _tol(c.md), dm.get("minimum_kind", "absolute"))
     if claims != truth:
         probs.append(f"claims_beats_baseline {claims} but recomputed {truth} (model {rm:.9g}, baseline {rb:.9g})")
     if not truth and not text(c.receipt.get("disclosure")):
@@ -2080,7 +2092,8 @@ def r_uncertainty(g, c):
     missing = c.missing("md", "frame", "manifest", "predictions")
     if missing:
         return g.add(R_UNCERTAINTY, False, detail + "restore inputs for recomputation. " + missing)
-    if not u or any(report.get(k) != v or isinstance(report.get(k), bool) for k, v in u.items()):
+    if not u or any(report.get(k) != v or isinstance(report.get(k), bool) != isinstance(v, bool)
+                    for k, v in u.items()):
         return g.add(R_UNCERTAINTY, False, detail + "regenerate using locked settings")
     n = u["replicates"]
     values = [_float(r["improvement"]) for r in rows if r["improvement"] not in ("", "NA")]
@@ -2117,6 +2130,30 @@ def _statuses(rows, ident, key, values, reason):
             and all(r.get(key) in values and text(r.get(reason)) for r in rows))
 
 
+def _every_group_improves(c):
+    metrics = c.md["metrics"]
+    column = c.split()["group_column"]
+    frame = {row["row_id"]: row for row in c.frame}
+    predictions = {row["row_id"]: row for row in c.predictions}
+    groups = {}
+    for key in sorted(c.ids_in("test")):
+        group = frame[key].get(column)
+        if group is None or _missing_cell(group):
+            return False
+        groups.setdefault(group, []).append(key)
+    for keys in groups.values():
+        actual = [frame[k][c.target()] for k in keys]
+        scores = []
+        for field in (".pred", ".pred_baseline"):
+            score, error = _metric(metrics["primary"], actual, [predictions[k][field] for k in keys])
+            if error:
+                return False
+            scores.append(score)
+        if not _beats(*scores, metrics["higher_is_better"], 0):
+            return False
+    return bool(groups)
+
+
 def r_claim(g, c):
     r = c.receipt or {}
     md = c.md or {}
@@ -2128,7 +2165,15 @@ def r_claim(g, c):
     lift = r.get("claims_beats_baseline")
     if _dict(md.get("uncertainty")).get("use") == "required_for_lift":
         lower = getattr(c, "lower", None)
-        lift = lift and lower is not None and lower > 0 and lower >= md["metrics"]["min_improvement_over_baseline"]
+        minimum = md["metrics"]["min_improvement_over_baseline"]
+        if md["metrics"].get("minimum_kind") == "relative":
+            minimum *= abs(_scores(c)["base"])
+        lift = lift and lower is not None and lower > 0 and lower >= minimum
+    if _dict(md.get("uncertainty")).get("require_lower_bound_gt_zero"):
+        lower = getattr(c, "lower", None)
+        lift = lift and lower is not None and lower > 0
+    if _dict(md.get("metrics")).get("require_every_group_improvement"):
+        lift = lift and _every_group_improves(c)
     fallback = c.mode == "A" and (not lift or any(_dict(s).get("status") == "failed" for s in statuses or []))
     ok = (ok and isinstance(lift, bool) and r.get("lift_supported") is lift
           and (c.mode != "A" or r.get("fallback_applied") is fallback)

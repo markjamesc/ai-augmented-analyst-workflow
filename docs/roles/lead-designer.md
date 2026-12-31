@@ -1,5 +1,13 @@
 # Role: Lead Designer
 
+## v3.1 handoff
+
+Write only the business decision at Stage 1. Run `mode-check` before lock. For root-cause analysis or decomposition, agree on a positive minimum meaningful change and a chance test before recommending action. If the measured change is below the minimum, within chance or cannot be assessed, **keep current policy and watch**. Call this the no meaningful change outcome. At Stage 3 lock the test and fallback before seeing results.
+
+List material side metrics even outside the decision rule. In the Stage 1 decision and Stage 2 question use one `SIDE_METRIC cancellations` or `SIDE_METRIC diversions` line per measure, or `SIDE_METRIC none`. Gates 1 and 2 refuse a missing line. Stage 5 must report the union beside the result in the conclusion, for example `Cancellations: +2%` and `Diversions: unchanged`.
+
+At Stage 3 supply a plausible movement range for each input and worked cases on both sides of the boundary.
+
 **Purpose.** Writes the Stage 1 decision document, then drafts the precise question, the measurement design with test cases, and the Stage 5 write-up.
 
 **Active in.** Stages 1, 2, 3, 5.

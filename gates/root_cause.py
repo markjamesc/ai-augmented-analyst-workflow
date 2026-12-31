@@ -244,6 +244,35 @@ def method(table):
     return all(abs(x-y) <= tol for row in table.values() for x, y in zip(row[4:], effects(row, table[ALL])))
 
 
+WATCH = "keep current policy and watch"
+
+
+def chance_design(framing, plan=None, decision=None):
+    lines = framing.lower().splitlines()
+    require("chance test: interval excludes zero" in lines, "Root cause requires a chance test: interval excludes zero")
+    require("minimum meaningful change: contribution threshold" in lines,
+            "Root cause requires a minimum meaningful change")
+    require("root cause unexplained: " + WATCH in lines, "Root cause fallback must be " + WATCH)
+    if plan is not None:
+        require(plan.get("chance_test") == "bucket_jackknife_95", "Declare chance_test bucket_jackknife_95")
+        require(number(plan.get("minimum_meaningful_change"))
+                and plan["minimum_meaningful_change"] == plan["min_contribution"]["value"] > 0,
+                "Lock minimum meaningful change at the contribution threshold")
+        require(decision.get("fallback") == WATCH and decision["branches"].get("unexplained") == WATCH,
+                "Root cause fallback must be " + WATCH)
+
+
+def jackknife_variance(group):
+    """Delete one open bucket at a time, preserving numerator/denominator pairing."""
+    n = len(group)
+    a, b = (fsum(row[i] for row in group) for i in (2, 3))
+    if n < 2 or any(b <= row[3] for row in group):
+        return None
+    estimates = [(a - x) / (b - y) for _, _, x, y in group]
+    mean = fsum(estimates) / n
+    return (n - 1) / n * fsum((x - mean)**2 for x in estimates)
+
+
 def coverage(p, rows):
     expected = calendar(p)
     groups = defaultdict(list)
@@ -266,6 +295,8 @@ def coverage(p, rows):
         records, unknown, numerators, denominators = zip(*group)
         summary[period] = dict(n=fsum(numerators), d=fsum(denominators), minimum=min(records),
                                volume=sum(records)/len(records), unknown=sum(unknown)/max(1, sum(records)))
+        if p.get("chance_test") == "bucket_jackknife_95":
+            summary[period]["variance"] = jackknife_variance(group)
     return summary
 
 
@@ -297,6 +328,10 @@ def evaluate(p, summary, table, stable, late):
             (flags if q["on_volume_shift"] == "report" else reasons).append("volume_shift")
         if sign * change < bar:
             reasons.append("change_not_confirmed")
+    if p.get("chance_test") == "bucket_jackknife_95":
+        if (change is None or any(s.get("variance") is None for s in (base, comp))
+                or sign * change <= 1.96 * (base["variance"] + comp["variance"])**0.5):
+            reasons.append("within_chance")
     blocked = bool(reasons)
     dims = {x["id"] for x in p["dimensions"]}
     cells = {}

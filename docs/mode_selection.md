@@ -1,5 +1,9 @@
 # Designer mode-selection guide
 
+## v3.1 decision boundary
+
+For root-cause analysis or decomposition, agree on a positive minimum meaningful change and a chance test before recommending action. If the measured change is below the minimum, within chance or cannot be assessed, **keep current policy and watch**. Call this the no meaningful change outcome. At Stage 3 lock the test and fallback before seeing results. Use the [decomposition template](harness_modes.md#before-the-locks).
+
 See the [slim harness mode contract](harness_modes.md) for mode records, independent builds, outcome intake and worked examples.
 
 ## Purpose and timing

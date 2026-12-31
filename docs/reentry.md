@@ -28,7 +28,7 @@ After lock, run project G2F or `python3 -m gates.harness feasibility "$run"`. Th
 
 An empty array permits Stage 3. Exit 1 returns only the term and failure type. Keep diagnostics and all quantitative evidence out of framing, including briefs and logs. Exit 2 requires investigation before retrying.
 
-For an incomplete field whose meaning still holds, record the Stakeholder's explicit acceptance on a line such as `FEASIBILITY_ACCEPT secret field_incomplete` in the next round. Obtain a new Stakeholder lock and rerun feasibility. The simulated Stakeholder may do this in a simulation. A Parent lock cannot accept a limitation. Drop or replace an unusable term and reopen Stage 1 if its required declarations change.
+For an incomplete field whose meaning still holds, record the Stakeholder's explicit acceptance on a line such as `FEASIBILITY_ACCEPT secret field_incomplete` in the next round. Obtain a new Stakeholder lock and rerun feasibility. The line also counts in the first Stage 2 round when the Stakeholder states it explicitly and confirms the lock. When Stage 2 is locked again, only a round recorded since the previous lock counts. The simulated Stakeholder may do this in a simulation. A Parent lock cannot accept a limitation. No acceptance covers `field_majority_missing` or any other failure that leaves a term unusable. Drop or replace an unusable term and reopen Stage 1 if its required declarations change.
 
 ## Historical holds
 

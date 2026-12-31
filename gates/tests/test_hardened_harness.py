@@ -70,10 +70,27 @@ class SyntheticRun:
         self.cli("init", "--brief", self.note, "--db", db, "--case-id", "c01")
         self.put("stage1/stage1_decision.md", "Consider waiting. Required field: id")
 
+    # These fixtures describe the released 3.0 contracts, including optional ranges.
+    fixture_version = "v3.0.0"
+
     def cli(self, action, *args, code=0):
+        if action == "init" and self.fixture_version and not getattr(self, "_version_pinned", False):
+            for module in ("harness.files", "provenance"):
+                pin = patch("gates." + module + ".WORKFLOW_VERSION", self.fixture_version)
+                pin.start()
+                self.addCleanup(pin.stop)
+            self._version_pinned = True
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
             result = main([action, str(self.root), *map(str, args)])
+        if (action == "tool-run" and "--strace" in args and result != code
+                and os.environ.get("GATES_REQUIRE_SANDBOX") != "1"
+                and "PTRACE_TRACEME: Operation not permitted" in Path(out.getvalue().strip()).with_suffix(".stderr").read_text()):
+            self.skipTest("Track capture unavailable: kernel denied ptrace")
+        if (action == "gate" and args[0] == 4 and result == 2
+                and "PTRACE_TRACEME: Operation not permitted" in out.getvalue()
+                and os.environ.get("GATES_REQUIRE_SANDBOX") != "1"):
+            self.skipTest("Stage 4 isolation unavailable: kernel denied ptrace")
         self.assertEqual(result, code, out.getvalue())
         return out.getvalue()
 

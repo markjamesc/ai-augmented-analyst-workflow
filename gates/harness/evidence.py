@@ -118,8 +118,14 @@ def history(root):
                 if name not in hashes:
                     target = root / name
                     require(target.resolve().is_relative_to(root), "invalid input path")
+                    if not target.exists() and re.fullmatch(r"stage[1-5]/[^/]+", name):
+                        target = target.parent / "history" / target.name
                     hashes[name] = sha256_file(target)
                 if item["sha256"] != hashes[name]:
+                    if re.fullmatch(r"stage[1-5]/history/index.json", name):
+                        previous_index = root / name
+                        if any(sha256_file(p) == item["sha256"] for p in previous_index.parent.glob("index_v*.json")):
+                            continue
                     code = ""
                     if name.startswith("stage4/"):
                         code = "PROV_OUTPUT_MISMATCH live replay" if "result" in name else "PROV_SOURCE_MISMATCH"
@@ -135,7 +141,7 @@ def inputs(root, stage):
     paths.extend(versions(root / "gates/commitments/stage1.json"))
     for n in range(1, stage + 1):
         directory = root / f"stage{n}"
-        paths.extend(p for p in files(directory) if base(p) != directory / "lock.json")
+        paths.extend(p for p in files(directory, history=True) if base(p) != directory / "lock.json")
         for identity in versions(root / f"gates/reviews/stage{n}.json"):
             paths.append(identity)
             builder = read(identity).get("builder_capture_ref")
@@ -247,6 +253,7 @@ def locker(root, stage, lock, rec):
     require(lock["lock_kind"] == actor, "lock kind differs from locker")
     words = lock["approval"] or ""
     require(isinstance(words, str), "expected approval text")
+    words = stage1_advisor.approval_words(words, lock["mode"])
     # Never let the Parent's lock word validate a missing or invalid reply.
     labelled = re.search(r"^\s*parent\s*:|[\r\n]\s*stakeholder\s*:", words, re.I | re.M)
     if labelled:
@@ -331,7 +338,7 @@ def validate_locks(root):
 def integrity(root):
     start = frozen(root / "run_start.json")
     require(start.get("runner_files") == runner_files(), f"run start runner mismatch, use recorded workflow_commit {start.get('workflow_commit')}")
-    require(start.get("workflow_version") == WORKFLOW_VERSION and start.get("schema_versions") == SCHEMA_VERSIONS,
+    require(start.get("workflow_version") in (WORKFLOW_VERSION, "v3.0.0") and start.get("schema_versions") == SCHEMA_VERSIONS,
             "incompatible run evidence version")
     complexity_mode(start.get("complexity_mode", "standard"))
     validate_locks(root)

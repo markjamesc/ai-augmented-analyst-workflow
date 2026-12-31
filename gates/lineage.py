@@ -9,10 +9,13 @@ from datetime import date
 from pathlib import Path
 
 from gates.common import sha256_file
-from gates.harness.files import latest, newest, numbered, read, ref, require, versions
+from gates.harness.files import latest, newest, next_path, numbered, read, ref, require, save, version, versions, v31
 
 FAMILY = "stage2/lineage.json"
 CHANGED = "LINEAGE_MEANING_CHANGED: fresh Stage 2 Stakeholder lock required"
+DEFECTS = frozenset("""LINEAGE_CARDINALITY LINEAGE_COVERAGE LINEAGE_DRIFT LINEAGE_EXPIRED_MAPPING LINEAGE_FRESHNESS
+LINEAGE_KEY_MISMATCH LINEAGE_M2M_JOIN LINEAGE_MISSINGNESS LINEAGE_UNIT_MISMATCH LINEAGE_UNPOPULATED
+field_majority_missing""".split())
 ID = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*")
 SNAPSHOTS = "v3/snapshots/1"
 
@@ -103,7 +106,7 @@ def verify_snapshots(root, snapshots):
 
 def enabled(root):
     start = root / "run_start.json"
-    return bool(versions(root / FAMILY)) or (start.is_file() and "snapshots" in read(start))
+    return bool(versions(root / FAMILY) or versions(root / SUPERSEDED) or versions(root / "stage2/history/lineage.json")) or (start.is_file() and "snapshots" in read(start))
 
 
 # Closed record shapes also reject unrecognized empirical keys at any depth.
@@ -113,7 +116,7 @@ FIELDS = {
     "edges": "from to transformation join_keys cardinality effective_time documented_basis",
     "terms": "term_id node_refs proxy_status",
 }
-OPTIONAL = {"sources": "path snapshot_path format sha256 version time_basis units",
+OPTIONAL = {"nodes": "filter", "edges": "filter", "sources": "path snapshot_path format sha256 version time_basis units",
             "terms": "meaning unit"}
 LEAK = re.compile(
     r"\b(?:observed|actual|measured|empirical|examples?|samples?|drift|statistics?|"
@@ -191,6 +194,71 @@ def _tables(schema):
             for obj in schema["objects"] if obj["type"] in ("table", "view")}
 
 
+SUPERSEDED = "stage2/lineage_superseded.json"
+
+
+def superseded(root):
+    """The newest lineage version already marked retired, with every version before it."""
+    prior = versions(root / SUPERSEDED)
+    return version(Path(read(prior[-1])["path"])) if prior else 0
+
+
+def supersede(root, filename, reason):
+    require(not versions(root / "stage2/lock.json"), "Supersede only before the first Stage 2 lock")
+    paths = versions(root / FAMILY)
+    require(paths and filename in {path.name for path in paths}, "Name an existing lineage draft")
+    target = root / "stage2" / filename
+    require(not target.is_symlink() and target.is_file(), "Invalid lineage draft")
+    require(reason and reason.strip() and not LEAK.search(reason), "Give a structural reason")
+    from gates.harness.catalog import check_statistics
+    check_statistics(reason, set(), "", "", "supersession reason")
+    require(version(target) > superseded(root), "Already superseded")
+    return save(next_path(root / SUPERSEDED), dict(ref(root, target), reason=reason))
+
+
+def _retired(root, paths, scan, snapshots, schema_refs):
+    cutoff = 0
+    for i, marker in enumerate(versions(root / SUPERSEDED), 1):
+        require(marker == numbered(root / SUPERSEDED, i) and not marker.is_symlink(), "Invalid supersession chain")
+        entry = read(marker)
+        target = root / entry["path"]
+        if not target.exists() and target.parent == root / "stage2":
+            target = target.parent / "history" / target.name
+        require(target in paths and version(target) > cutoff and entry == dict(path="stage2/" + target.name, sha256=sha256_file(target), reason=entry["reason"]),
+                "Invalid superseded lineage reference")
+        _text(entry["reason"], scan)
+        cutoff = version(target)
+
+    def inspect(value, key=""):
+        if isinstance(value, dict):
+            for name, item in value.items():
+                _text(name, scan)
+                inspect(item, name)
+        elif isinstance(value, list):
+            for item in value:
+                inspect(item, key)
+        elif key == "cardinality" and str(value).lower() in ("1:1", "1:n", "n:1", "n:n", "m:n"):
+            return
+        elif key == "schema_ref" and value in schema_refs:
+            return
+        elif key == "sha256" and value in {s["sha256"] for s in snapshots.values()}:
+            return
+        elif value is not None and str(value).strip():
+            _text(str(value), scan)
+
+    for path in paths:
+        if version(path) <= cutoff or path.parent == root / "stage2/history":
+            try:
+                data = read(path)
+            except ValueError:
+                # Truncated drafts still need a conservative raw-text scan.
+                body = re.sub(r'"cardinality"\s*:\s*"(?:1:1|1:n|n:1|n:n|m:n)"', "", path.read_text(), flags=re.I)
+                _text(body, scan)
+            else:
+                inspect(data)
+    return cutoff
+
+
 def validate_prelock(root, schema=None):
     """Read schema metadata only. Check historical versions too so they cannot leak values."""
     from gates.harness.catalog import catalog, check_statistics, quantities
@@ -216,8 +284,12 @@ def validate_prelock(root, schema=None):
                    for path in versions(root / "stage2" / name) if path.is_file() and not path.is_symlink()
                    for ref in (path.name, str(path.relative_to(root)))}
     paths = versions(root / FAMILY)
-    require(paths and paths[0] == root / FAMILY, "missing stage2/lineage.json")
-    for index, path in enumerate(paths, 1):
+    require(not any(path.is_symlink() or path.parent.is_symlink() for path in paths), "symlink lineage")
+    retired = versions(root / "stage2/history/lineage.json")
+    cutoff = _retired(root, paths + retired, scan, snapshots, schema_refs)
+    active = [path for path in paths if version(path) > cutoff]
+    require(active, "missing active lineage successor" if cutoff else "missing stage2/lineage.json")
+    for index, path in enumerate(active, cutoff + 1):
         require(path == numbered(root / FAMILY, index), "broken lineage version chain")
         require(not path.is_symlink() and not path.parent.is_symlink(), "symlink lineage")
         data = read(path)
@@ -455,7 +527,16 @@ def _assess(root, data, snapshots, schema, with_unassigned=False):
                 clock = dates[0]
         require(clock is None or clock in fields, "unknown node time basis")
         with closing(readonly(path(node))) as db:
-            return _profile(db, quote(node["table"]), node, source, clock, fields)
+            span, defects = _profile(db, quote(node["table"]), node, source, clock, fields)
+            if v31(root):
+                from gates.feasibility import majority_missing, period_column, repeats
+                table = quote(node["table"])
+                period = override or source.get("time_basis")
+                if not period or not repeats(db, table, period):
+                    period = period_column(fields)  # A declared reading time is not an analysis period.
+                if any(majority_missing(db, table, node["field"], col) for col in (None, period)):
+                    defects.append("field_majority_missing")
+            return span, defects
 
     for key in nodes:
         profiles[key], issues[key] = profile(key)

@@ -11,13 +11,33 @@ def checked(g):
     require(not errors, " / ".join(errors))
 
 
+def flagged(score, record):
+    if record.get("score_comparison", "ge") == "gt":
+        return score > record["value"]
+    return score >= record["value"]
+
+
+CONDITIONS = {"require_every_group_improvement": "metrics", "require_lower_bound_gt_zero": "uncertainty"}
+
+
+def agreed_conditions(record, md=None):
+    """Hold the design to each acceptance condition named in the agreed decision."""
+    for key in CONDITIONS.keys() & record.keys():
+        require(type(record[key]) is bool, f"{key} must be true or false in model_decision")
+        if md is not None:
+            locked = md.get(CONDITIONS[key], {}).get(key, False)
+            require(locked is record[key], f"ml_design.{CONDITIONS[key]}.{key} differs from the agreed rule")
+
+
 def design(root, d, record):
     mode, md = d["ml_mode"], d["ml_design"]
     g = Gate("harness", root)
     ml.design_checks(g, mode, d, d["allowed_claim_types"])
     checked(g)
-    require(md["metrics"]["min_improvement_over_baseline"] == record["minimum"],
+    require(md["metrics"]["min_improvement_over_baseline"] == record["minimum"]
+            and md["metrics"].get("minimum_kind", "absolute") == record.get("minimum_kind", "absolute"),
             "Lock the same minimum improvement")
+    agreed_conditions(record, md)
     require(md["baseline"]["kind"] in ml.BASELINE_METRICS, "Use a recomputable training baseline")
     require(md["identification"]["claim_type"] != "causal", "A predictive check cannot establish causality")
     digits = md.get("rounding_digits")
@@ -180,8 +200,8 @@ def evaluate(root, d, saved, fresh, review, record, late):
             if rid in pred or key == "row_id":
                 require(rid in pred and ml._score_matches(str(row[".pred"]), pred[rid], tol),
                         "Unverified score. Use a different key for a disjoint scoring population")
-            high = row[".pred"] >= record["value"]
-            if rid in pred and (float(pred[rid]) >= record["value"]) != high:
+            high = flagged(row[".pred"], record)
+            if rid in pred and flagged(float(pred[rid]), record) != high:
                 reasons.add("builds_straddle_bar")
             units[rid] = record["above" if high else "below"]
         checked_count = len(units.keys() & pred.keys())

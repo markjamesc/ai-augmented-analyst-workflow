@@ -362,6 +362,10 @@ def finish_limits(directory, stated=()):
     if versions(directory / "fragility.json"):
         record = read(latest(directory, "fragility.json"))
         baseline = record["baseline_action"]
+        if record.get("mode_fallback"):
+            yield record["mode_fallback"]["scope"]
+        if record.get("track_disagreement"):
+            yield "The two independent sensitivity checks disagreed. Any change listed here comes from the first one."
         if record["withdrawn"]:
             yield "Post hoc revision. A previously declared range was withdrawn or changed."
         if record.get("withdrawn_comparisons"):

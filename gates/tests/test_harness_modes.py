@@ -1,10 +1,12 @@
 """Slim mode runs with synthetic SQLite sessions and independent SQL and R tracks."""
 import json
+import re
 import sqlite3
 import time
 import unittest
 from contextlib import closing
 from copy import deepcopy
+from datetime import date, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -370,6 +372,156 @@ class HarnessModes(SyntheticRun, unittest.TestCase):
             self.put("stage3/modes.json", dict(selection(), active_modes=active))
             with self.assertRaisesRegex(ValueError, "Unsupported|alone|separately"):
                 modes.declaration(self.root)
+
+
+SWEEP_SQL = """WITH RECURSIVE steps(i) AS (SELECT -2 UNION ALL SELECT i + 1 FROM steps WHERE i < 4),
+base AS (SELECT CAST(json_extract(:inputs, '$.mobile_rate') AS REAL) mobile,
+                CAST(json_extract(:inputs, '$.paid_mix') AS REAL) paid,
+                json_extract(:design, '$.rule.branches[0].when[0].threshold') bar),
+moves AS (SELECT 0 k, i, mobile + i * 0.005 value, mobile + i * 0.005 mobile, paid, bar FROM base, steps
+          UNION ALL SELECT 1, i, paid + i * 0.005, mobile, paid + i * 0.005, bar FROM base, steps),
+actions AS (SELECT k, i, value, CASE
+    WHEN round(mobile, 9) <= bar AND round(mobile, 9) <= round(paid, 9) THEN 'repair'
+    WHEN round(paid, 9) <= bar THEN 'hold' ELSE 'keep_current_policy_and_watch' END action FROM moves),
+ranked AS (SELECT a.k, a.i, a.value, a.action, row_number() OVER (PARTITION BY a.k ORDER BY abs(a.i), a.i) n
+           FROM actions a JOIN actions b ON a.k = b.k AND b.i = 0 AND a.action <> b.action),
+nearest AS (SELECT keys.k, r.i, r.value, r.action FROM (SELECT 0 k UNION SELECT 1) keys
+            LEFT JOIN ranked r ON r.k = keys.k AND r.n = 1 ORDER BY keys.k)
+SELECT json_object('baseline_action', (SELECT action FROM actions WHERE k = 0 AND i = 0),
+  'nearest_change_actions', json_group_array(action),
+  'nearest_changes', json_group_array(CASE WHEN i IS NULL THEN NULL ELSE
+     json_object('change', printf('%.3f', i * 0.005), 'value', printf('%.3f', value)) END)) FROM nearest"""
+
+SWEEP_R = """
+library(dplyr)
+library(purrr)
+
+## Load ####
+inputs <- jsonlite::read_json("inputs.json") %>% map_dbl(as.numeric)
+design <- jsonlite::read_json("design.json")
+bar <- design$rule$branches[[1]]$when[[1]]$threshold
+
+## Derive ####
+decide <- function(x) {
+  x <- round(x, 9)
+  case_when(
+    x[["mobile_rate"]] <= bar & x[["mobile_rate"]] <= x[["paid_mix"]] ~ "repair",
+    x[["paid_mix"]] <= bar ~ "hold",
+    TRUE ~ design$rule$otherwise
+  )
+}
+baseline <- decide(inputs)
+nearest <- map(design$ranges, function(range) {
+  steps <- seq(round(range$lower_change / range$step), round(range$upper_change / range$step))
+  tibble(change = steps[order(abs(steps), steps)] * range$step) %>%
+    mutate(value = inputs[[range$id]] + change,
+           action = map_chr(value, ~ decide(replace(inputs, range$id, .x)))) %>%
+    filter(action != baseline) %>%
+    slice_head(n = 1)
+})
+
+## Deliver ####
+result <- list(
+  baseline_action = baseline,
+  nearest_change_actions = map(nearest, ~ if (nrow(.x)) .x$action else NULL),
+  nearest_changes = map(nearest, ~ if (nrow(.x)) {
+    list(change = sprintf("%.3f", .x$change), value = sprintf("%.3f", .x$value))
+  } else NULL)
+)
+cat(jsonlite::toJSON(result, auto_unbox = TRUE, null = "null"))
+"""
+
+
+def noisy_sessions():
+    """The documented drop, with swings between days that are larger than the drop itself."""
+    for day in range(42):
+        bucket = (date(2026, 1, 1) + timedelta(days=day)).isoformat()
+        for i in range(100):
+            mobile = i < 50
+            converted = (8 if day % 2 else 2) if not mobile else (10, 0)[day % 2 == 0] if day < 28 else 4 * (day % 2)
+            yield (day*100 + i, bucket, "mobile" if mobile else "desktop", "paid" if (i+day) % 2 else "organic",
+                   int(i % 50 < converted))
+
+
+class WithinChance(SyntheticRun, unittest.TestCase):
+    """A current run whose measured rule and verified fallback select different actions."""
+    fixture_version = None
+    lock_root_cause_design = HarnessModes.lock_root_cause_design
+
+    def framing(self):
+        super().framing()
+        self.put("stage2/stage2_question.md", "Use 95% in June 2026?\nSIDE_METRIC none")
+
+    def test_fallback_passes_finish_with_declared_ranges(self):
+        docs = (Path(__file__).parents[2] / "docs/harness_modes.md").read_text()
+        d, plan, ranges = map(json.loads, re.findall(r"`{3}json\n(.*?)\n`{3}", docs, re.S)[:3])
+        framing = re.search(r"`{3}text\n(Root cause mobile:.*?)\n`{3}", docs, re.S)[1]
+        self.root = self.home / "noisy"
+        db = self.home / "db"
+        with closing(sqlite3.connect(db)) as conn:
+            conn.execute(example.CREATE)
+            conn.executemany("INSERT INTO sessions VALUES (?,?,?,?,?)", noisy_sessions())
+            conn.commit()
+        self.note.write_text("Require 95% in June 2026. Minimum contribution 0.02. A drop reads as -0.02 or lower.")
+        self.cli("init", "--brief", self.note, "--db", db, "--case-id", "noisy")
+        self.put("stage1/stage1_decision.md", "Consider waiting. Required field: id\n" + framing)
+        subjects = self.design()
+        subjects[1].write_text(json.dumps(fixture_data()))
+        subjects[-1].write_text(json.dumps(ranges))
+        subjects += [self.put("stage3/modes.json", d), self.put("stage3/root_cause_plan.json", plan)]
+        self.cli("mode-check")
+        subjects.append(Path(self.cli("sensitivity").strip()))
+        self.lock_root_cause_design(subjects)
+
+        self.put("stage4/track_a.sql", SQL)
+        self.put("stage4/run_track_a.py", TRACK_A)
+        self.put("stage4/track_b.R", track_b())
+        self.put("stage4/runners.json", dict(track_a=dict(cmd=["python3", "stage4/run_track_a.py"], results="a.json"),
+                                            track_b=dict(cmd=["Rscript", "stage4/track_b.R"], results="b.json")))
+        time.sleep(.01)
+        for track in "ab":
+            self.put(f"stage4/track_{track}_result.json", live_tables(db))
+        review = dict(root_cause_review=dict(definitions_stable=True, verdict="accepted", reason="Same session definition"))
+        self.cli("tool-run", "--name", "track_b_codex", "--prompt", self.note, "--model", "fake",
+                 "--effort", "high", "--strace", "--", self.home / "codex", "VERDICT: PASS\nMODE_REVIEW " + json.dumps(review))
+        self.close(4)
+        state = modes.outcome(self.root)
+        watch = rc.WATCH
+        self.assertEqual((state["state"], state["reasons"], state["action"]), ("unexplained", ["within_chance"], watch))
+
+        report = read(Path(self.cli("fragility").strip()))
+        self.assertEqual(report["baseline_action"], "repair")
+        self.assertEqual(report["mode_fallback"]["decision_action"], watch)
+        self.cli("holds")
+        reason = "The launch review ended and nothing remains to watch."
+        finding = dict(id="change", type="finding", quote="The fall is within ordinary variation between days.",
+                       result_rows=[dict(dimension="all", value="all")], evidence=[rc.COVERAGE, rc.RESULT])
+        rec = dict(id="action", type="recommendation", quote="Operational Action: " + watch,
+                   trace=dict(applied_branch="unexplained", action=watch, findings=["change"]))
+        body = "\n".join([finding["quote"], rec["quote"], "Result: unexplained", *state["reasons"], *state["flags"],
+                          *("Explanation " + e + ": undetermined" for e in state["explanations"]), reason,
+                          "Limitation: This is descriptive only."])
+        data = dict(decision_action=watch, no_holds_reason=reason, mode_claims=[finding, rec])
+        self.put("stage5/stage5_conclusion.md", body)
+        self.put("stage5/stage5_submission.json", data)
+        results = dict(baseline_action="repair", nearest_change_actions=["keep_current_policy_and_watch", None],
+                       nearest_changes=[dict(change="0.015", value="-0.015"), None])
+        for track, language, ext, code in (("a", "SQL", "sql", SWEEP_SQL), ("b", "R", "R", SWEEP_R)):
+            script = self.put(f"stage5/fragility_track_{track}.{ext}", code)
+            self.put(f"stage5/fragility_track_{track}.json", dict(
+                track=track.upper(), language=language, inputs=dict(mobile_rate="-0.03", paid_mix="0"),
+                source=modes.ref(self.root, self.root / f"stage4/track_{track}_result.json"),
+                script=modes.ref(self.root, script), results=results))
+        with self.fork_run():  # The measured rule's action is still the wrong decision.
+            self.put("stage5/stage5_submission.json", dict(data, decision_action="repair"))
+            self.review(review_identity.subjects(self.root, 5), stage=5)
+            self.assertIn("verified mode fallback", str(self.gate(5, 1)))
+        self.review(review_identity.subjects(self.root, 5), stage=5)
+        self.close(5)
+        self.cli("verify", 5)
+        brief = self.cli("exec-brief", "--stage", 5)
+        self.assertIn("eep current policy and watch", brief)
+        self.assertIn("measured rule only", brief)
 
 
 def live_tables(path):

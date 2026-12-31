@@ -7,7 +7,7 @@ from decimal import Decimal
 from fractions import Fraction
 
 from gates.harness.files import (base, latest, newest, next_path, read, ref, require,
-                                 save, versions)
+                                 save, versions, v31)
 from gates.harness.tracks import is_live_result, live_paths
 
 MAX_PAIRS = 10
@@ -193,13 +193,18 @@ def validate_ranges(ranges, inputs, allowed):
 
 def declaration(root):
     paths = versions(root / "stage3/plausible_ranges.json")
-    require(paths, "FRAG_RANGES_MISSING " + json.dumps(DEFAULT))
+    require(paths, "FRAG_RANGES_MISSING stage3/plausible_ranges.json must declare movement ranges"
+            if v31(root) else "FRAG_RANGES_MISSING " + json.dumps(DEFAULT))
     try:
         d = read(newest(paths))
     except ValueError as exc:
         raise ValueError(f"FRAG_RANGES_INVALID {exc}") from exc
     from gates.harness.checks import numeric_parameters
     validate(d, numeric_parameters(root))
+    if v31(root):
+        valid(d["status"] == "declared", "v3.1 requires declared plausible ranges")
+        missing = set(d["rule"]["inputs"]) - {r["id"] for r in d["ranges"]}
+        valid(not missing, "missing movement range for " + ", ".join(sorted(missing)))
     return d
 
 
@@ -674,11 +679,28 @@ def report(root):
             valid(d["status"] == "declared", "post hoc ranges require a declared rule")
             validate_ranges(d["ranges"] + extra, d["rule"]["inputs"], numeric_parameters(root))
     paths = list(map(newest, tracks))
-    return dict(schema_version=1, case_id=read(root / "run_start.json")["case_id"],
+    data = dict(schema_version=1, case_id=read(root / "run_start.json")["case_id"],
                 rule_ref=ref(root, latest(root / "stage3", "stage3_design.md")),
                 stage3_ranges_ref=ref(root, latest(root / "stage3", "plausible_ranges.json")),
                 stage4_evidence_refs=[ref(root, p) for p in paths + [latest(root / "stage4", "lock.json")]],
                 **calculate(d, *map(evidence_values, paths), original, extra))
+    from gates.harness import modes
+    fallback = modes.fallback(root)
+    if fallback:
+        data["mode_fallback"] = dict(fallback, scope=MEASURED_ONLY)
+        if modes.STRADDLE in fallback["reasons"]:
+            split = disagreement(*(sweep_results(d, evidence_values(p))[1] for p in paths))
+            if split:
+                data["track_disagreement"] = split
+    return data
+
+
+MEASURED_ONLY = "These changes test the measured rule only. The verified mode fallback set the action."
+
+
+def rule_action(data):
+    """The action the measured rule must account for. A mode fallback answers to its own checks."""
+    return None if data.get("mode_fallback") else data["baseline_action"]
 
 
 def identical(a, b):
@@ -702,7 +724,7 @@ CLAIM = re.compile(r"\b(guarantee[sd]?|with certainty|certain to|cannot flip|wil
                    r"\b(robust|insensitive|not sensitive|does not flip)\b", re.I)
 
 
-def check_claims(body, overall, combined=None):
+def check_claims(body, overall, combined=None, measured_only=False):
     for line in re.split(r"(?<=[.!?])\s+|\n", body.lower()):
         if not re.search(r"\b(decision|action|recommendation|conclusion|rule)\b", line):
             continue
@@ -711,6 +733,8 @@ def check_claims(body, overall, combined=None):
                 continue
             require(m[2] and overall == "no_flip_in_range" and re.search(r"\b(tested|declared range)\b", line),
                     "FRAG_UNSUPPORTED_CLAIM " + line)
+            require(not measured_only or "measured rule" in line,
+                    "FRAG_UNSUPPORTED_CLAIM the mode fallback set the action, so limit this to the measured rule")
             # A withdrawn pair may have flipped, so it limits the claim as well.
             if combined and (combined["withdrawn"]
                              or any(r["result"] != "no_flip_in_range" for r in combined["results"])):
@@ -730,20 +754,29 @@ def check_finish(root, conclusion, submission):
     errors = []
     if not identical(saved, data):
         errors.append("FRAG_RECORD_STALE")
-    submitted = submission.get("decision_action", submission.get("decision"))
-    if data["baseline_action"] and normalized(submitted) != data["baseline_action"]:
+    submitted = normalized(submission.get("decision_action", submission.get("decision")))
+    fallback = data.get("mode_fallback")
+    if fallback and submitted != normalized(fallback["decision_action"]):
+        errors.append("FRAG_ACTION_MISMATCH set decision_action to the verified mode fallback")
+    action = rule_action(data)
+    if action and submitted != action:
         errors.append("FRAG_ACTION_MISMATCH set decision_action to the locked action")
     if data.get("withdrawn_comparisons") or any(r["post_hoc"] for r in data.get("comparisons", ())) or any(
             block["withdrawn"] or any(r["post_hoc"] for r in block["results"])
             for block in (data, data.get("combined")) if block):
         if not re.search(r"\bpost[-_ ]hoc\b", conclusion, re.I):
             errors.append("FRAG_POST_HOC_UNDISCLOSED")
+    split = data.get("track_disagreement")
+    if split and not re.search(r"\btracks_disagree\b", conclusion):
+        errors.append("FRAG_DISAGREEMENT_UNDISCLOSED state tracks_disagree and what each track found")
     try:
-        check_trace(root, conclusion, submission, data["baseline_action"])
+        check_trace(root, conclusion, submission, action)
     except ValueError as exc:
         errors.append(str(exc))
     try:
-        check_claims(conclusion + "\n" + "\n".join(strings(submission)), data["overall"], data.get("combined"))
+        # One track's quiet range cannot support a claim that the other track contradicts.
+        check_claims(conclusion + "\n" + "\n".join(strings(submission)), "not_assessable" if split else data["overall"],
+                     data.get("combined"), measured_only=bool(fallback))
     except ValueError as exc:
         errors.append(str(exc))
     require(not errors, "\n".join(errors))
@@ -784,3 +817,96 @@ def check_trace(root, conclusion, submission, action):
               or not identical(trace, dict(template, reason=trace["reason"]))):
             errors.append("FALLBACK_TRACE_MISMATCH")
     require(not errors, "\n".join(errors))
+
+
+def replay_sweep(root, script, inputs, design):
+    """Give each implementation only its own measured inputs and the locked rule."""
+    import sqlite3
+    import tempfile
+    from contextlib import closing
+    from pathlib import Path
+    from gates.harness import isolation
+
+    if script.suffix == ".sql":
+        with closing(sqlite3.connect(":memory:")) as db:
+            db.execute("PRAGMA query_only=ON")
+            db.set_authorizer(lambda op, *_: sqlite3.SQLITE_DENY if op in (
+                sqlite3.SQLITE_ATTACH, sqlite3.SQLITE_DETACH, sqlite3.SQLITE_PRAGMA) else sqlite3.SQLITE_OK)
+            db.set_progress_handler(lambda: 1, 50_000_000)
+            try:
+                query = script.read_text()
+                require(":inputs" in query and ":design" in query, "SQL must use :inputs and :design")
+                rows = db.execute(query, dict(inputs=json.dumps(inputs), design=json.dumps(design))).fetchmany(2)
+                require(len(rows) == 1 and len(rows[0]) == 1, "Expected one SQL fragility result")
+                return json.loads(rows[0][0])
+            except sqlite3.Error as exc:
+                raise ValueError(f"Fragility SQL failed: {exc}") from exc
+    require(all(name in script.read_text() for name in ("inputs.json", "design.json")),
+            "R must read inputs.json and design.json")
+    tools = isolation.canary(root)
+    binary, mounts, env, _ = isolation.runtime(root, "Rscript", tools)
+    with tempfile.TemporaryDirectory() as folder:
+        tmp = Path(folder)
+        (tmp / "work").mkdir()
+        binds = {"/work/sweep.R": script}
+        for key, obj in (("inputs", inputs), ("design", design)):
+            binds[f"/work/{key}.json"] = save(tmp / key, obj)
+        cmd = isolation.command(tools, tmp, mounts, binds, [binary["path"], "--vanilla", "sweep.R"])
+        return json.loads(isolation.probe(cmd, env=env))
+
+
+def sweep_inputs(rule, data, values, reason):
+    """Give a sweep the evidence behind its baseline, including what made one unavailable."""
+    if reason == "input_missing":
+        return {}
+    if reason != "baseline_infeasible":
+        return {k: plain(v) for k, v in values.items()}
+    raw = {k: resolve(data, s["pointer"]) if "pointer" in s else s["locked_value"] for k, s in rule["inputs"].items()}
+    return {k: plain(number(v)) if numeric(v) and rule["inputs"][k]["unit"] != "category"
+            else json.loads(json.dumps(v, default=float)) for k, v in raw.items()}
+
+
+def sweep_results(d, data):
+    """Return one track's inputs and the results they support under the locked rule."""
+    values, action, reason = baseline(d["rule"], data)
+    result = calculate(d, data)
+    rows = result["results"] + result.get("combined", {}).get("results", [])
+    # The baseline is the locked action on the saved values, exactly as fragility.json and Gate 5 read it.
+    # It is null only when the evidence supports none. A rounding conflict keeps it and gives the reason.
+    expected = dict(baseline_action=action,
+                    nearest_change_actions=[r["alternative_action"] for r in rows],
+                    nearest_changes=[r["nearest_flip"] for r in rows])
+    if reason:
+        expected["reason"] = reason
+    return sweep_inputs(d["rule"], data, values, reason), expected
+
+
+def disagreement(a, b):
+    """Return what each track found when the sweeps differ, else None."""
+    a, b = ({k: r[k] for k in ("baseline_action", "reason", "nearest_change_actions") if k in r} for r in (a, b))
+    return None if identical(a, b) else dict(track_a=a, track_b=b)
+
+
+def check_independence(root):
+    from gates.harness import modes
+    d = declaration(root)
+    directory = root / "stage5"
+    found = []
+    for track, language, ext in (("a", "SQL", "sql"), ("b", "R", "R")):
+        stem = "fragility_track_" + track
+        record = read(latest(directory, stem + ".json"))
+        script = latest(directory, stem + "." + ext)
+        source = newest(live_paths(root / "stage4", "track_" + track))
+        inputs, expected = sweep_results(d, evidence_values(source))
+        require(identical(record, dict(track=track.upper(), language=language, source=ref(root, source),
+                                       script=ref(root, script), inputs=inputs, results=expected)),
+                f"{stem}: supply independent {language} inputs and nearest-change results matching the locked rule")
+        require(identical(replay_sweep(root, script, inputs, d), expected), f"{stem}: {language} replay disagrees")
+        found.append(expected)
+    split = disagreement(*found)
+    if split:
+        # Builds on opposite sides of a controlling bar must differ. No other fallback excuses it,
+        # and neither does a track without a baseline. Finish checks require the disclosure.
+        fallback = modes.fallback(root)
+        require(fallback and modes.STRADDLE in fallback["reasons"] and all(r["baseline_action"] for r in found),
+                "Fragility tracks disagree on baseline, its reason or nearest-change action")

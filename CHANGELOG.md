@@ -2,6 +2,31 @@
 
 All notable changes to this design draft are recorded here. Dates are America/Chicago.
 
+## v3.1.0 (2026-12-30)
+
+1. Stage 1 records the business rule in the owner's words. Tool settings stay in design files.
+2. Run `mode-check` on the decision draft before locking it. With `--spec` it also checks that the decision states every experiment, valuation or decomposition branch action.
+3. Models support absolute or relative minimum gains, gains in every group, strict score cutoffs and an interval lower bound above zero. Either model mode can cite the agreement directly in Stage 3.
+4. Practice runs write only verdicts, field identifiers and defect codes.
+5. Replace malformed lineage drafts without losing the scan for leaked data.
+6. The runner records v3.1.0 and applies the new requirements to new runs.
+7. A decomposition must clear both a meaningful-change minimum and a chance test. Otherwise keep current policy and watch.
+8. Declare a plausible range for every decision input. Register a watch condition or explain why none is needed.
+9. Carry material side metrics from framing to the result, including their changes.
+10. Switch sources or narrow the question if more than half the needed readings are missing overall or in a period.
+11. Explain what the second source contributed to the answer.
+12. Move retired drafts into each stage's indexed history with a reason, time and digest.
+13. Recompute sensitivity independently in SQL and R and check that both select the same actions. When rounding would change the action, the report, both sweeps and Gate 5 keep the action on the saved values and give the reason.
+14. When a controlling mode falls back, its verified action is the decision. The ranges then describe the measured rule only. Both sweeps must still agree, except that builds on opposite sides of a bar (`builds_straddle_bar`) may differ if the conclusion discloses it. Both sweeps can also record a missing baseline with its reason.
+15. Explicit `FEASIBILITY_ACCEPT` lines count when the Stakeholder confirms them, including in the first Stage 2 round. They never cover `field_majority_missing`.
+16. `mode-check`, Gate 1 and Gate 2 refuse framing without a `SIDE_METRIC` line.
+17. Per-period missingness needs a real period column. Reading times and rows without a period no longer form periods.
+18. `dry-run` works only on simulation runs, logs each call and writes outside the run.
+19. Archived drafts follow the scan rules of their active family. While an older draft remains, the newest can be archived only after its successor exists. A sole remaining draft can be archived without one.
+20. An acceptance condition named in `model_decision` must match `ml_design`.
+
+`python3 -m gates.harness plumbing` checks rule boundaries, the stage sequence, agreement between gates and validators, scanner exceptions and leaks, and selection of current drafts. It uses synthetic inputs and local capture stand-ins.
+
 ## v3.0.0 (2026-12-30)
 
 V3 adds provenance and read-only Stage 4 isolation; the Stage 2 boundary and post-lock feasibility; fragility and structured holds; adversarial testing; the optional commitment ledger; the notification-only monitor; four optional analysis modes plus the mode-selection guide; and multi-source lineage.

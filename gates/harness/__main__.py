@@ -147,10 +147,20 @@ def status(root):
 def parser():
     cli = argparse.ArgumentParser(prog="python3 -m gates.harness")
     commands = cli.add_subparsers(dest="action", required=True)
-    for name in ("outcomes", "mode-check", "commitments", "sensitivity", "fragility", "holds", "register-holds", "identity", "feasibility", "exec-brief", "signoff-brief", "stage2-skip",
+    commands.add_parser("plumbing")
+    for name in ("supersede", "dry-run", "outcomes", "mode-check", "commitments", "sensitivity", "fragility", "holds", "register-holds", "identity", "feasibility", "exec-brief", "signoff-brief", "stage2-skip",
                  "init", "signoff", "lineage", "catalog", "gate", "verify", "lock", "stakeholder", "review", "tool-run", "timing", "status"):
         p = commands.add_parser(name)
         p.add_argument("root", type=Path)
+        if name == "supersede":
+            p.add_argument("--stage", required=True, type=int, choices=range(1, 6))
+            p.add_argument("--file", required=True)
+            p.add_argument("--reason", required=True)
+        if name == "dry-run":
+            p.add_argument("--verdict-out", required=True, type=Path)
+        if name == "mode-check":
+            p.add_argument("--stage1-draft", action="store_true")
+            p.add_argument("--spec", type=Path)
         if name == "commitments":
             p.add_argument("--domain", required=True)
             p.add_argument("--ledger", type=Path, default=commitments.LEDGER)
@@ -171,7 +181,10 @@ def parser():
             p.add_argument("--looks", type=Path, required=True)
             p.add_argument("--reason")
         if name == "lineage":
-            p.add_argument("--post-lock", action="store_true")
+            group = p.add_mutually_exclusive_group()
+            group.add_argument("--post-lock", action="store_true")
+            group.add_argument("--supersede")
+            p.add_argument("--reason")
         if name == "init":
             p.add_argument("--simulation", action="store_true")
             p.add_argument("--complexity-mode", choices=("standard", "complex"), default="standard")
@@ -213,8 +226,18 @@ def dispatch(root, a, cmd):
     if a.action == "outcomes":
         from . import outcomes
         print(outcomes.collect(root, a.db, a.looks, a.reason))
+    elif a.action == "supersede":
+        from .history import archive
+        print(archive(root, a.stage, a.file, a.reason))
+    elif a.action == "dry-run":
+        from gates import dryrun
+        dryrun.run(root, a.verdict_out)
     elif a.action == "mode-check":
         from . import modes
+        if a.stage1_draft or a.spec or not (root / "stage1/lock.json").exists():
+            modes.draft_check(root, a.spec)
+            print("Stage 1 draft checks passed")
+            return 0
         evidence.validate_run(root, 3)
         modes.precheck(root)
         print("Mode design checks passed")
@@ -233,7 +256,8 @@ def dispatch(root, a, cmd):
             directory = root / "stage5"
             try:
                 fragility.check_trace(root, latest(directory, "stage5_conclusion.md").read_text(),
-                                      read(latest_submission(directory)), fragility.report(root)["baseline_action"])
+                                      read(latest_submission(directory)),
+                                      fragility.rule_action(fragility.report(root)))
             except (ValueError, OSError, TypeError, AttributeError, KeyError) as exc:
                 print("Warning:", exc, file=sys.stderr)
     elif a.action == "register-holds":
@@ -252,6 +276,10 @@ def dispatch(root, a, cmd):
     elif a.action == "stage2-skip":
         print(record_stage2_no_surprise_skip(root, a.reason))
     elif a.action == "lineage":
+        if a.supersede:
+            print(lineage.supersede(root, a.supersede, a.reason))
+            return 0
+        require(a.reason is None, "--reason requires --supersede")
         if a.post_lock:
             report = lineage.verify_postlock(root)
             print(json.dumps(report))
@@ -294,6 +322,10 @@ def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     split = argv.index("--") if "--" in argv else len(argv)
     a = parser().parse_args(argv[:split])
+    if a.action == "plumbing":
+        import unittest
+        suite = unittest.defaultTestLoader.loadTestsFromName("gates.tests.test_v31_plumbing")
+        return int(not unittest.TextTestRunner().run(suite).wasSuccessful())
     root = a.root.resolve()
     try:
         if a.action == "init":

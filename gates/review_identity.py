@@ -50,6 +50,12 @@ def subjects(root, stage):
         from gates.harness.checks import latest_submission
         from gates.harness.files import latest
         names = ["fragility.json", "holds.json"]
+        from gates.harness.files import v31
+        if v31(root):
+            names.extend(["fragility_track_a.json", "fragility_track_b.json", "fragility_track_a.sql",
+                          "fragility_track_b.R"])
+            if versions(directory / "holds_declaration.json"):
+                names.append("holds_declaration.json")
         if versions(directory / "post_hoc_ranges.json"):
             names.append("post_hoc_ranges.json")
         return [latest(directory, "stage5_conclusion.md"), latest_submission(directory),

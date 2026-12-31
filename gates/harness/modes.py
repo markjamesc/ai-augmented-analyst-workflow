@@ -9,12 +9,13 @@ from decimal import Decimal
 from gates import fragility, lineage, root_cause as rc, tradeoffs as tr, experiment as exp, review_identity
 from gates.common import sha256_file, text
 from . import catalog, models, outcomes
-from .files import base, ref, latest, read, require, version, versions
+from .files import base, ref, latest, read, require, version, versions, v31
 
 DECLARATION = "modes.json"
 PLAN = "root_cause_plan.json"
 PLANS = (PLAN, "experiment_design.json", "tradeoff_plan.json")
 FIXTURES = {"F-RC-D": rc.COVERAGE, "F-RC-R": rc.RESULT}
+STRADDLE = "builds_straddle_bar"
 
 
 def disclosure(data, key=""):
@@ -61,19 +62,109 @@ def records(root, stage):
             if row["amount"] is not None:
                 threshold(root, dict(threshold=row["id"], value=row["amount"]))
     if "model_decision" in doc:
-        m = doc["model_decision"]
-        statement = lookup(m["statement"], "Cite model decision")
-        threshold(root, dict(threshold=m["minimum_param"], value=m["minimum"]))
-        require(m["mode"] in ("A", "B") and exp.number(m["minimum"]) and m["minimum"] >= 0, "Check model minimum")
-        if m["mode"] == "A":
-            threshold(root, m)
-            require(exp.number(m["value"]) and all(text(m[k]) and m[k] in statement
-                    for k in ("action", "above", "below", "fallback")), "Cite both actions and fallback")
+        validate_model(root, doc["model_decision"], log)
     return doc
 
 
-def governing(root):
-    return {**records(root, 1), **records(root, 2)}
+def validate_model(root, m, log):
+    require(isinstance(m, dict) and m.get("mode") in ("A", "B"), "Check model mode")
+    statement = m.get("statement")
+    require(text(statement) and statement in log.splitlines()
+            and re.match(r"^(?:\[STAKEHOLDER\]|Choice [A-Z]:) +\S", statement), "Cite model decision")
+    require(text(m.get("minimum_param")) and exp.number(m.get("minimum")) and m["minimum"] >= 0
+            and m.get("minimum_kind", "absolute") in ("absolute", "relative"), "Check model minimum")
+    models.agreed_conditions(m)
+    threshold(root, dict(threshold=m["minimum_param"], value=m["minimum"]))
+    if m["mode"] == "A":
+        require(text(m.get("threshold")) and exp.number(m.get("value"))
+                and m.get("score_comparison", "ge") in ("gt", "ge"), "Check score threshold and comparison")
+        threshold(root, m)
+        require(all(text(m.get(k)) and m[k] in statement for k in ("action", "above", "below", "fallback"))
+                and m["above"] != m["below"], "Cite both actions and fallback")
+
+
+def governing(root, d=None):
+    doc = {**records(root, 1), **records(root, 2)}
+    if d and "model_decision" in d:
+        require(not any(versions(root / f"stage{n}/mode_records.json") for n in (1, 2)),
+                "Earlier mode records govern. Remove the duplicate model_decision")
+        logs = [paths[-1].read_text() for n in (1, 2)
+                if (paths := versions(root / f"logs/stakeholder/stage{n}.md"))]
+        validate_model(root, d["model_decision"], "\n".join(logs))
+        doc["model_decision"] = d["model_decision"]
+    return doc
+
+
+def draft_check(root, spec=None):
+    from .checks import business_rule, side_metrics, stage1_content
+    require(not versions(root / "stage1/lock.json"), "Stage 1 already locked")
+    framing = stage1_content(root / "stage1")
+    business_rule(framing)
+    if v31(root):
+        side_metrics(framing)
+        if re.search(r"\b(?:root[- ]cause|decomposition)\b", framing, re.I):
+            rc.chance_design(framing)
+    doc = records(root, 1)
+    if spec is None:
+        return
+    d = read(spec)
+    require(isinstance(d, dict), "Expected a draft mode object")
+    if "model_decision" in d:
+        validate_model(root, d["model_decision"], latest(root / "logs/stakeholder", "stage1.md").read_text())
+        require("model_decision" not in doc or d["model_decision"] == doc["model_decision"],
+                "Draft conflicts with Stage 1 model record")
+        doc["model_decision"] = d["model_decision"]
+    record = doc.get("model_decision", {})
+    mode = record.get("mode", "None")
+    require(("model_decision" in d or "ml_mode" in d) and d.get("ml_mode", mode) == mode
+            and ("model" in d.get("active_modes", ["model"] if record else [])) == bool(record),
+            "Draft needs a matching model_decision and mode")
+    if "ml_design" in d:
+        metrics = d["ml_design"]["metrics"]
+        require(record and metrics["min_improvement_over_baseline"] == record["minimum"]
+                and metrics.get("minimum_kind", "absolute") == record.get("minimum_kind", "absolute"),
+                "Draft minimum differs from the agreed rule")
+        models.agreed_conditions(record, d["ml_design"])
+    draft_branches(d, latest(root / "stage1", "stage1_decision.md", "stage1_framing.md").read_text())
+
+
+def draft_branches(d, framing):
+    """Refuse a draft whose branch actions the Stage 1 decision does not state. The lock would make that permanent."""
+    active = {name for name, module in (("root_cause", rc), ("experiment", exp), ("tradeoffs", tr))
+              if module.active(d) or name in d.get("active_modes", [])}
+    if not active:
+        return
+    # A valuation names its own options, so only its fallback has a fixed name.
+    fixed = ({"unexplained"} if "root_cause" in active else {"win", "loss", "fallback"} if "experiment" in active
+             else {"fallback"})
+    branches = (d.get("decision_rule") or {}).get("branches")
+    require(isinstance(branches, dict) and fixed <= branches.keys() and len(branches) > 1,
+            "Draft needs every action in decision_rule.branches, including " + ", ".join(sorted(fixed)))
+    if "root_cause" in active:
+        root_cause_lines(framing, branches)
+    else:
+        distinct_win(branches)
+        branch_lines(framing, branches)
+
+
+def distinct_win(actions):
+    safe = {fragility.normalized(actions[k]) for k in ("loss", "fallback") if k in actions}
+    require(not safe & {fragility.normalized(v) for k, v in actions.items() if k not in ("loss", "fallback")},
+            "A loss cannot authorize the win action or share it with fallback")
+
+
+def branch_lines(framing, branches):
+    for branch, action in branches.items():
+        prefixes = (f"{branch.capitalize()}: ", f"Mode {branch}: ")
+        matches = [x[len(prefix):] for x in framing.splitlines() for prefix in prefixes if x.startswith(prefix)]
+        require(text(action) and matches == [action], "Lock action in Stage 1 for " + branch)
+
+
+def root_cause_lines(framing, branches):
+    for branch, action in branches.items():
+        prefix = f"Root cause {branch}: "
+        require(fragility.normalized(action) and [line for line in framing.splitlines() if line.startswith(prefix)]
+                == [prefix + action], "Lock branch in Stage 1: " + branch)
 
 
 def declaration(root):
@@ -118,7 +209,7 @@ def declaration(root):
                 and ("ml_design" in d) == ("model" in selected), "Unsupported harness modes or ml_mode")
     require(set(d) <= {"active_modes", "ml_mode", "status", "why", "rejected", "root_cause",
                        "decision_thresholds", "decision_rule", "allowed_claim_types", "judgment_rules",
-                       "fixtures", "reconciliation", "ml_design", "experiment", "tradeoffs", "interval_methods"},
+                       "fixtures", "reconciliation", "ml_design", "model_decision", "experiment", "tradeoffs", "interval_methods"},
             "Unknown fields in modes.json")
     require(d["status"] == "ready" and text(d["why"]) and text(d["rejected"]), "Explain ready selection")
     if "root_cause" in selected:
@@ -129,7 +220,7 @@ def declaration(root):
         require("snapshots" not in start or all(
             s["path"] != "input/data.sqlite" for s in lineage.approved_snapshots(root, start).values()),
                 "Multi-source planned experiments require --source only (without --db)")
-    doc = governing(root)
+    doc = governing(root, d)
     for name, enabled, record, path in (("tradeoffs", tr.active(d), "tradeoff_figures", PLANS[2]),
                                         ("experiment", exp.active(d), "experiment_agreement", PLANS[1])):
         require(enabled == (name in selected) == (path in plans), "Unsupported declaration or missing " + path)
@@ -218,11 +309,12 @@ def design(root, truth):
     framing = latest(root / "stage1", "stage1_decision.md", "stage1_framing.md").read_text()
     required = {"unexplained"} | {e["branch"] for e in p["explanations"] if "branch" in e}
     require(set(decision["branches"]) == required, "Map only planned branches")
-    for branch, action in decision["branches"].items():
-        prefix = f"Root cause {branch}: "
-        require(fragility.normalized(action) and [line for line in framing.splitlines() if line.startswith(prefix)]
-                == [prefix + action], "Lock branch in Stage 1: " + branch)
-    require(fragility.declaration(root)["status"] == "not_assessable", "Use not_assessable for decomposition")
+    root_cause_lines(framing, decision["branches"])
+    if v31(root):
+        rc.chance_design(framing, p, decision)
+        fragility.declaration(root)
+    else:
+        require(fragility.declaration(root)["status"] == "not_assessable", "Use not_assessable for decomposition")
     require({x["name"] for x in d["reconciliation"]["outputs"]} == set(FIXTURES.values())
             and {x["id"] for x in d["fixtures"]} == set(FIXTURES), "Declare both root cause tables and fixtures")
     for item in d["reconciliation"]["outputs"] + d["fixtures"]:
@@ -389,6 +481,29 @@ def outcome(root):
     return read(latest(root / "gates", "stage4_gate.json"))["stage4"]["modes"]
 
 
+def fallback(root):
+    """Return the verified outcome when a controlling mode fell back, else None.
+
+    The mode's own checks then set the action, so the measured rule may select another one.
+    Mode B never controls the action. Its ordinary rule still decides."""
+    if not v31(root):
+        return None
+    d = declaration(root)
+    if not d or d["active_modes"] == ["normal"]:
+        return None
+    state = outcome(root)
+    control = next((state[k] for k in ("tradeoffs", "experiment", "model") if k in state), state)
+    unresolved = "unexplained" if rc.active(d) else "fallback"
+    # A lost trial also overrides a valuation, whatever the valuation measured.
+    if control["state"] == unresolved or "experiment_not_won" in control["reasons"]:
+        reasons = list(control["reasons"])
+        # A valuation says only that its model or trial failed. Name a straddle underneath.
+        if STRADDLE not in reasons and any(STRADDLE in state[k]["reasons"] for k in ("model", "experiment") if k in state):
+            reasons.append(STRADDLE)
+        return dict(state=state["state"], reasons=reasons, decision_action=state["action"])
+    return None
+
+
 def finish(root, body, data):
     try:
         check_submission(root, body, data)
@@ -513,6 +628,7 @@ def brief(root):
         "definition_changed": "Definitions changed between periods.",
         "volume_shift": "Record volume shifted beyond the agreed limit.",
         "change_not_confirmed": "The change did not meet the agreed threshold.",
+        "within_chance": "The change was within ordinary variation, so chance could explain it.",
         "baseline_sensitive": "The alternate baseline did not confirm the change.",
         "one_period_values": "Some groups appeared in only one period.",
         "missing_labels": "Some group labels were missing.",
@@ -538,7 +654,7 @@ def validate_rows(item, rows):
 def optional_design(root, d, truth):
     from gates.stage_gates import _valid_causal_design
     from .tracks import fixture_inputs
-    doc = governing(root)
+    doc = governing(root, d)
     outputs, fixtures = d["reconciliation"]["outputs"], d["fixtures"]
     require(all("id" not in x for x in outputs) and all("name" not in x for x in fixtures),
             "Use name for outputs and id for fixtures")
@@ -547,7 +663,9 @@ def optional_design(root, d, truth):
     require(rc.identifiers(fixtures) <= truth.keys() and outputs and len({x["name"] for x in outputs}) == len(outputs),
             "Resolve mode fixtures and outputs")
     require({"finding", "recommendation"} <= set(d["allowed_claim_types"]), "Allow findings and recommendations")
-    if d["ml_mode"] != "B" or tr.active(d):
+    if v31(root):
+        fragility.declaration(root)
+    elif d["ml_mode"] != "B" or tr.active(d):
         require(fragility.declaration(root)["status"] == "not_assessable", "Use not_assessable for controlling modes")
     for item in outputs + fixtures:
         tol = item.get("tolerance", {})
@@ -579,10 +697,7 @@ def optional_design(root, d, truth):
         protocol = outcomes.plan(root)
         require(not e.get("design") or e["design"] == ref(root, latest(root / "stage3", PLANS[1])),
                 "Use the current experiment design")
-        actions = protocol["actions"]
-        require(fragility.normalized(actions["win"]) not in
-                {fragility.normalized(actions[k]) for k in ("loss", "fallback")},
-                "A loss cannot authorize the win action or share it with fallback")
+        distinct_win(protocol["actions"])
         require(exp.complete(protocol, d["ml_mode"]) and exp.power(protocol) and exp.stopping(protocol)
                 and exp.causal(d, e, _valid_causal_design) and exp.mapping(None, d, protocol)
                 and exp.contracts(d, e, protocol), "Check randomized design, stopping, actions and fixtures")
@@ -614,11 +729,8 @@ def optional_design(root, d, truth):
     if exp.active(d) or tr.active(d):
         require(len({x["id"] for x in d["decision_thresholds"]}) == len(d["decision_thresholds"]),
                 "Use unique threshold names")
-        framing = latest(root / "stage1", "stage1_decision.md", "stage1_framing.md").read_text()
-        for branch, action in d["decision_rule"]["branches"].items():
-            prefix = f"Mode {branch}: "
-            require(text(action) and [x for x in framing.splitlines() if x.startswith(prefix)] == [prefix+action],
-                    "Lock action in Stage 1 for " + branch)
+        branch_lines(latest(root / "stage1", "stage1_decision.md", "stage1_framing.md").read_text(),
+                     d["decision_rule"]["branches"])
 
 
 def optional_execution(root, d, saved, fresh):
@@ -641,7 +753,7 @@ def decide(root, d, saved, fresh, rv, delayed):
     model_failed = False
     experiment = None
     if "model" in d["active_modes"]:
-        state = result["model"] = models.evaluate(root, d, saved, fresh, rv, governing(root)["model_decision"], delayed)
+        state = result["model"] = models.evaluate(root, d, saved, fresh, rv, governing(root, d)["model_decision"], delayed)
         model_failed = state["state"] == "fallback"
         action = state.get("action")
     if exp.active(d):

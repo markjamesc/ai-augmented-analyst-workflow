@@ -4,10 +4,10 @@ from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
-from gates import commitments, sensitivity, fragility, holds, lock_mode, review_identity, stage1_advisor
+from gates import lineage, root_cause, commitments, sensitivity, fragility, holds, lock_mode, review_identity, stage1_advisor
 from gates.common import sha256_file
 from . import catalog, modes
-from .files import base, capture_files, files, latest, next_path, read, require, save, stamp, versions
+from .files import base, capture_files, files, latest, next_path, read, require, save, stamp, versions, v31
 from .tracks import expected, run_tracks
 
 
@@ -261,6 +261,14 @@ def frozen_view(root):
         require(not paths[-1].is_symlink() and paths[-1].stat().st_mode & 0o777 == 0o444,
                 "expected read-only commitments view")
         return commitments.checked_view(read(paths[-1]))
+
+
+def business_rule(content):
+    # Only a capital letter labels a mode. "Which mode a rider prefers" is ordinary business language.
+    internal = re.search(r"\b(?:[Mm]ode[ \t]+[AB]|(?i:model_decision|ml_design|harness\s+action|mode_records|ml_mode|"
+                         r"stage\d+/[\w.-]+\.json|gates\.harness))\b", content)
+    require(not internal, "Stage 1 decision must state only the business rule. Remove tooling reference "
+            + (internal[0] if internal else ""))
 
 
 def stage1_content(directory):
@@ -584,6 +592,8 @@ def latest_submission(directory):
 def stage_checks(root, stage, gate_time, approval=None, *, aid=None, replay=False):
     directory = root / f"stage{stage}"
     for p in files(directory):
+        if stage == 2 and base(p) == root / lineage.FAMILY:
+            continue  # validate_prelock handles malformed superseded drafts and scans all versions.
         if base(p) in (root / "stage3/adversarial.json", root / "stage3/sensitivity.json",
                        root / "stage3/plausible_ranges.json", root / "stage5/holds.json",
                        root / "stage5/fragility.json", root / "stage5/post_hoc_ranges.json"):
@@ -598,6 +608,8 @@ def stage_checks(root, stage, gate_time, approval=None, *, aid=None, replay=Fals
             require(len(versions(root / "logs/stakeholder/stage2.md")) == 1,
                     "cannot skip Stage 2 after an earlier Stage 2 log exists")
             check_schema_confirmation(root, record)
+        if v31(root):  # Stage 5 reports these. Catch an omission before the lock.
+            side_metrics(latest(directory, "stage2_question.md", "stage2_framing.md").read_text())
         log = latest(root / "logs/stakeholder", "stage1.md").read_text()
         brief = (root / "input/brief.md").read_text()
         decision = stage1_content(root / "stage1")
@@ -610,6 +622,11 @@ def stage_checks(root, stage, gate_time, approval=None, *, aid=None, replay=Fals
                 require(not stale, f"{path.name}: Stage 2 uses discarded Stage 1 value: {sorted(stale)}")
     if stage == 1:
         content = stage1_content(directory)
+        if v31(root):
+            business_rule(content)
+            side_metrics(content)
+            if re.search(r"\b(?:root[- ]cause|decomposition)\b", content, re.I):
+                root_cause.chance_design(content)
         log = latest(root / "logs/stakeholder", "stage1.md").read_text()
         # A quoted source identifier can fail the catalog independently of an unconfirmed offer.
         # Report both so a catalog error never hides the reason to revisit the decision.
@@ -660,7 +677,9 @@ def stage_checks(root, stage, gate_time, approval=None, *, aid=None, replay=Fals
         require(isinstance(data, dict) and data, "empty or invalid submission")
         conclusion = latest(directory, "stage5_conclusion.md").read_text()
         errors = []
-        for check in (lambda: check_stage5_holds_and_limits(root, holds.restrictions(holds.sources(root))),
+        for check in (lambda: finish_disclosures(root, conclusion, data) if v31(root) else None,
+                      lambda: fragility.check_independence(root) if v31(root) else None,
+                      lambda: check_stage5_holds_and_limits(root, holds.restrictions(holds.sources(root))),
                       lambda: modes.finish(root, conclusion, data),
                       lambda: fragility.check_finish(root, conclusion, data),
                       lambda: holds.check_finish(root, gate_time),
@@ -680,3 +699,40 @@ def execution_checks(result):
     if "PROV_OUTPUT_MISMATCH" in codes:
         detail += " (live replay)"
     yield "provenance", provenance["verdict"], detail or provenance["verdict"]
+
+
+def side_metrics(body):
+    """Read whole-line declarations, with or without a leading Markdown bullet."""
+    names = set()
+    for line in body.splitlines():
+        line = re.sub(r"^\s*(?:[-*+]\s+)?", "", line)
+        if re.match(r"SIDE_METRIC\b", line, re.I):
+            match = re.fullmatch(r"SIDE_METRIC\s+([\w][\w -]*?)\s*", line, re.I)
+            require(match, "Use SIDE_METRIC <name> or SIDE_METRIC none")
+            names.add(match[1].casefold())
+    require(names and ("none" not in names or len(names) == 1), "List SIDE_METRIC <name> or SIDE_METRIC none")
+    return names - {"none"}
+
+
+def finish_disclosures(root, body, submission):
+    first = stage1_content(root / "stage1")
+    question = latest(root / "stage2", "stage2_question.md", "stage2_framing.md").read_text()
+    for name in sorted(side_metrics(first) | side_metrics(question)):
+        require(re.search(r"(?im)^\s*(?:[-*] )?" + re.escape(name) +
+                          r"\s*:\s*(?:[+−-]\d+(?:\.\d+)?(?:%|\s+\w+)?|(?:up|down) (?:by )?\d+(?:\.\d+)?%?|"
+                          r"unchanged|no change|0(?:\.0+)?%?)(?:[. ,]|$)", body),
+                f"Report side metric {name} with its change beside the result")
+    if versions(root / lineage.FAMILY):
+        graph = read(latest(root / "stage2", "lineage.json"))
+        if len(graph["sources"]) > 1:
+            require(re.search(r"(?im)^\s*(?:the )?second source:? (?:changed the answer|confirmed (?:it|the answer)|"
+                              r"added nothing)\b", body), "Explain whether the second source changed the answer, "
+                              "confirmed it or added nothing")
+    directory = root / "stage5"
+    if not any(row.get("status") == "active" for row in read(latest(directory, "holds.json"))["holds"]):
+        reason = submission.get("no_holds_reason")
+        if versions(directory / "holds_declaration.json"):
+            reason = read(latest(directory, "holds_declaration.json")).get("no_holds_reason")
+        require(isinstance(reason, str) and len(re.findall(r"[a-zA-Z]+", reason)) >= 4
+                and reason.strip().casefold() in body.casefold(),
+                "Register an active hold or disclose a plain no_holds_reason in the conclusion")

@@ -10,7 +10,7 @@ from gates.fragility import OPS
 from gates.lock_mode import SIM_LOCK
 from gates import lineage
 from gates.harness import catalog, checks
-from gates.harness.files import latest, next_path, read, ref, require, save, versions
+from gates.harness.files import latest, next_path, read, ref, require, save, versions, v31
 
 
 def quote(name):
@@ -87,8 +87,13 @@ def plan(schema, decision, question):
     declared = dict(checks.declarations(decision))
     names.update(k.split(".")[-1] for k, table in declared.items() if not table)
     refs = {k: re.compile(rf"(?<!\w){re.escape(k)}(?!\w)", re.I) for k in names}
-    scope = checks._missingness_scope(" ".join(declared), question, refs)
     groups = eligible_rows(schema, question)
+    # A quoted category equal to a column name does not request a check on that column.
+    def mask_literals(match):
+        return re.sub(r"([\x27\x22]).*?\1", "", match[0])
+
+    scope_text = re.sub(r"\brows where [^:\n]+:", mask_literals, question, flags=re.I)
+    scope = checks._missingness_scope(" ".join(declared), scope_text, refs)
     covered = set().union(*(g["covers"] for g in groups))
     conditional = {field for _, field in covered}
 
@@ -137,7 +142,43 @@ def check_populations(root):
                 "Use a number from the brief or a Stage 1 PARAM")
 
 
-def count_gaps(db, table, fields, group=None):
+PERIODS = ("analysis_period", "period", "bucket", "year_month", "month", "quarter", "season", "week", "year")
+
+
+def period_column(columns):
+    """Name a column that holds analysis periods. Dates and timestamps say when a reading was taken,
+    so they count as periods only when declared."""
+    names = {c.lower(): c for c in sorted(columns)}
+    return next((names[c] for c in PERIODS if c in names),
+                next((names[c] for c in names if c.endswith("_period")), None))
+
+
+def dated(clock, where=""):
+    """Keep rows that name a period. A row without one must not form a group of its own."""
+    return where + (" AND " if where else " WHERE ") + "NOT " + lineage.missing_sql(quote(clock))
+
+
+def repeats(db, table_sql, clock, where=""):
+    """Periods hold two or more rows on average. In a column of single readings one gap would condemn its own period."""
+    rows, periods = db.execute(f"SELECT count(*), count(DISTINCT {quote(clock)}) "
+                               f"FROM {table_sql}{dated(clock, where)}").fetchone()
+    return periods > 0 and rows >= 2 * periods
+
+
+def majority_missing(db, table_sql, field, clock=None, where=""):
+    """Test overall missingness, or each period of a clock that repeats. Exactly half is allowed."""
+    missing = lineage.missing_sql(quote(field))
+    group = ""
+    if clock:
+        if not repeats(db, table_sql, clock, where):
+            return False
+        where = dated(clock, where)
+        group = f" GROUP BY {quote(clock)}"
+    return bool(db.execute(f"SELECT count(*) FROM {table_sql}{where}{group} "
+                           f"HAVING 2 * sum({missing}) > count(*) LIMIT 1").fetchone())
+
+
+def count_gaps(db, table, fields, group=None, clock=None):
     """Count rows and missing values, with one scan for all fields of a group."""
     missing = [f"sum({lineage.missing_sql(c)})" for c in map(quote, fields)]
     where = ""
@@ -147,10 +188,11 @@ def count_gaps(db, table, fields, group=None):
             selects(v, op, literal) for v, (_, _, op, literal) in zip(values, terms)), deterministic=True)
         where = f" WHERE eligible_row({', '.join(quote(name) for _, name, _, _ in terms)})"
     total, *gaps = db.execute(f"SELECT count(*), {', '.join(missing)} FROM {quote(table)}{where}").fetchone()
-    return {field: (total, n) for field, n in zip(fields, gaps)}
+    return {field: (total, n, bool(clock and n and majority_missing(db, quote(table), field, clock, where)))
+            for field, n in zip(fields, gaps)}
 
 
-def assess(db, schema, decision, question, *, sources=None):
+def assess(db, schema, decision, question, *, sources=None, majority=False):
     tables, scope, groups, terms = plan(schema, decision, question)
     require(terms, "no declared terms")
     # Keep physical tables separate even when two sources use the same name.
@@ -166,7 +208,7 @@ def assess(db, schema, decision, question, *, sources=None):
             for conn, fields in relations[table]:
                 targets = sorted(f for owner, f in g["covers"] if owner == table and f in fields)
                 if targets and all(name in fields for _, name, _, _ in g["terms"]):
-                    g["counts"][conn, table] = count_gaps(conn, table, targets, g)
+                    g["counts"][conn, table] = count_gaps(conn, table, targets, g, period_column(fields) if majority else None)
             for owner, field in g["covers"]:
                 if owner == table:
                     require(any(t == table and field in counts for (_, t), counts in g["counts"].items()),
@@ -196,14 +238,16 @@ def assess(db, schema, decision, question, *, sources=None):
                 counts = [g["counts"][conn, table][field] for g in conditions
                           if field in g["counts"].get((conn, table), {})]
                 if not counts or field in scope:
-                    counts.append(count_gaps(conn, table, [field])[field])
-                for total, gaps in counts:
-                    if not total or gaps == total:
+                    counts.append(count_gaps(conn, table, [field], clock=period_column(fields) if majority else None)[field])
+                for total, gaps, period_gap in counts:
+                    if majority and total and (2 * gaps > total or period_gap):
+                        failures.add("field_majority_missing")
+                    elif not total or gaps == total:
                         failures.add("field_unpopulated")
                     elif gaps * 10 >= total:
                         failures.add("field_incomplete")
         failure = next((f for f in ("table_absent", "field_absent", "table_unpopulated",
-                                    "field_unpopulated", "join_integrity", "field_incomplete") if f in failures), None)
+                                    "field_majority_missing", "field_unpopulated", "join_integrity", "field_incomplete") if f in failures), None)
         level = "yes" if not failure else "partly" if failure == "field_incomplete" else "no"
         rows.append(dict(term=term, feasible=level, failure_type=failure))
         if conditions:
@@ -211,14 +255,8 @@ def assess(db, schema, decision, question, *, sources=None):
     return rows
 
 
-def compute(root, created):
-    lock_path = latest(root / "stage2", "lock.json")
-    lock = read(lock_path)
-    require(type(created) is int and lock["locked_at_epoch_ns"] <= created, "invalid feasibility time")
-    extra = {}
-    unassigned = []
-    if lineage.enabled(root):
-        extra["lineage"], unassigned = lineage.verify_postlock(root, with_unassigned=True)
+def assess_snapshot(root):
+    """Use the same frozen inputs and population rules for practice and locked runs."""
     snapshot = root / "input/data.sqlite"
     digest = read(root / "run_start.json")["inputs"]["data.sqlite"]
     require(sha256_file(snapshot) == digest, "snapshot changed")
@@ -236,19 +274,31 @@ def compute(root, created):
             with ExitStack() as stack:
                 sources = [(stack.enter_context(closing(lineage.readonly(root / item["path"]))),
                             schema["sources"][name]) for name, item in snapshots.items()]
-                rows = assess(None, schema, decision, question, sources=sources)
+                rows = assess(None, schema, decision, question, sources=sources, majority=v31(root))
         finally:
             lineage.verify_snapshots(root, snapshots)
     else:
         with closing(lineage.readonly(snapshot)) as db:
-            rows = assess(db, schema, decision, question)
+            rows = assess(db, schema, decision, question, majority=v31(root))
     require(sha256_file(snapshot) == digest, "snapshot changed")
+    return rows, digest
+
+
+def compute(root, created):
+    lock_path = latest(root / "stage2", "lock.json")
+    lock = read(lock_path)
+    require(type(created) is int and lock["locked_at_epoch_ns"] <= created, "invalid feasibility time")
+    extra = {}
+    unassigned = []
+    if lineage.enabled(root):
+        extra["lineage"], unassigned = lineage.verify_postlock(root, with_unassigned=True)
+    rows, digest = assess_snapshot(root)
     rounds = versions(root / "logs/stakeholder/stage2.md")
     accepted = set()
     locks = versions(root / "stage2/lock.json")
-    if len(locks) > 1 and lock["by"] in ("stakeholder", SIM_LOCK):
-        old = read(locks[-2])
-        if str(rounds[-1].relative_to(root)) not in {a["path"] for a in old["artifacts"]}:
+    if rounds and lock["by"] in ("stakeholder", SIM_LOCK):
+        prior = read(locks[-2])["artifacts"] if len(locks) > 1 else []
+        if str(rounds[-1].relative_to(root)) not in {a["path"] for a in prior}:
             accepted = set(rounds[-1].read_text().splitlines())
     report = extra.get("lineage", {})
     reopen = []

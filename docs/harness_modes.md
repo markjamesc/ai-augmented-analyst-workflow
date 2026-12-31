@@ -1,5 +1,15 @@
 # Optional modes in the slim harness
 
+## v3.1 framing
+
+Stage 1 states the business rule only. Keep model labels and internal settings out of that decision. Use `python3 -m gates.harness mode-check "$run"` on the Stage 1 draft before lock. It checks business language without needing a log. Add `--spec draft.json` with the proposed `stage3/modes.json` fields before the Stage 1 lock. Model settings need a stakeholder citation on file. For an experiment, valuation or decomposition the draft lists every action in `decision_rule.branches`, and the check refuses it unless the decision has the matching line, such as `Win: expand`, `Fallback: hold` or `Root cause mobile: repair`. A missing line cannot be added after the lock without relocking Stage 1. After Stage 2 lock run the command without `--spec` to check the complete mode design.
+
+For A or B, put `model_decision` directly in `stage3/modes.json` when neither earlier stage has a mode record. Cite an exact stakeholder or choice line. Match `minimum_kind` in the decision and `ml_design.metrics`. The default is `absolute`. With `relative`, multiply the minimum by the absolute baseline score. A zero baseline cannot qualify. Meeting the minimum is enough only with positive improvement beyond tolerance. Exact ties fail. Set `metrics.require_every_group_improvement` to true to require positive gains in each test group. Missing group readings or undefined scores fail that condition. Set `uncertainty.require_lower_bound_gt_zero` to true for a strictly positive interval lower bound. The existing `required_for_lift` setting also requires that bound to meet the minimum. In A, `score_comparison` defaults to `ge` (>=). Use `gt` (>) to send a tied unit to the below action. Use the agreed fallback if evidence cannot establish lift.
+
+Put `require_every_group_improvement` or `require_lower_bound_gt_zero` in `model_decision` too when the Stakeholder agreed to it. `mode-check` and Gate 3 then refuse an `ml_design` that drops or changes the condition.
+
+For root-cause analysis or decomposition, agree on a positive minimum meaningful change and a chance test before recommending action. If the measured change is below the minimum, within chance or cannot be assessed, **keep current policy and watch**. Call this the no meaningful change outcome. At Stage 3 lock the test and fallback before seeing results. The supported test uses a two-sided 95% normal interval with independent open buckets. Estimate each period's variance by deleting one bucket at a time and sum the two variances. Fewer than two usable buckets or an undefined leave-one-out rate forces fallback. Check the independence assumption before choosing this method. Both the total change and the leading contribution must reach the locked contribution threshold.
+
 Ordinary runs omit mode files. Use this contract for model A or B, root cause, experiment, tradeoffs, or tradeoffs with one model or experiment. Decomposition runs alone. Never combine a model and experiment. The harness supports two builders. Its project counterparts have separate file layouts and additional implementations.
 
 ## Common procedure
@@ -13,10 +23,10 @@ harness stakeholder "$run" 1 --file "$prep/round.md"
 harness feasibility "$run"
 ```
 
-1. Before the corresponding gate, write `stage1/mode_records.json` or `stage2/mode_records.json`. Use an object containing any of `model_decision`, `tradeoff_figures` and `experiment_agreement` below. Stage 2 replaces a whole block of the same name and requires a Stakeholder round. Each `statement` is a complete, verbatim `[STAKEHOLDER] ...` or `Choice A: ...` line from that stage's latest round. Check that it affirms the actual terms. The harness checks the citation and numbers. The reviewer must check meaning, units and consent.
-2. Source each threshold, model minimum, cutoff, figure and guardrail limit in the brief or on a whole `PARAM NAME value` line in the current Stage 1 decision or round. Use the threshold ID, figure ID or guardrail ID as NAME. Named values take precedence. Use ungrouped decimal numbers, with 0.05 for five percent. Keep design prose free of observed statistics. Before the first lock list each experiment or tradeoff branch on its own line in `stage1/stage1_decision.md`, for example `Mode win: expand`, `Mode loss: hold` and `Mode fallback: hold`. Omit loss for a standalone valuation.
+1. For an early agreement record, before the corresponding gate write `stage1/mode_records.json` or `stage2/mode_records.json`. Use an object containing any of `model_decision`, `tradeoff_figures` and `experiment_agreement` below. Stage 2 replaces a whole block of the same name and requires a Stakeholder round. Each `statement` is a complete, verbatim `[STAKEHOLDER] ...` or `Choice A: ...` line from that stage's latest round. Check that it affirms the actual terms. The harness checks the citation and numbers. The reviewer must check meaning, units and consent.
+2. Source each threshold, model minimum, cutoff, figure and guardrail limit in the brief or on a whole `PARAM NAME value` line in the current Stage 1 decision or round. Use the threshold ID, figure ID or guardrail ID as NAME. Named values take precedence. Use ungrouped decimal numbers, with 0.05 for five percent. Keep design prose free of observed statistics. Before the first lock list each experiment or tradeoff branch on its own line in `stage1/stage1_decision.md`, for example `Win: expand`, `Loss: hold` and `Fallback: hold`. Omit loss for a standalone valuation. Run `harness mode-check "$run" --spec draft.json` to check these lines while they can still change.
 3. Write `stage3/modes.json` and the named plans below. To decline a recorded experiment or valuation include `"experiment":{"mode":"none","reason":"Allocation refused"}` or the equivalent `tradeoffs` object and seek review with mode `none`. When declining all such modes use `{"active_modes":["normal"],"ml_mode":"None","status":"ready","why":"Measured decision","rejected":"Allocation refused","experiment":{"mode":"none","reason":"Allocation refused"}}`. Resolve a changed model commitment in framing. Omit unused blocks when there are no records.
-4. Use the Stage 3–5 commands in the conversion example. Run `harness mode-check "$run"` before review. This checks the mode design, scans the early-stage catalog and prose for possible live statistics, and probes the specified sources. It does not replace Gate 3. Scan all plan text, including exclusion rules and notes. Use the same numeric tokens as the brief or parameters in prose, including units such as `12 months`. Put plan numbers in numeric fields. Use ISO dates and short identifiers. Keep the ordinary fixtures, adversarial declaration, design, identity, review and lock steps. Controlling modes use `{"schema_version":1,"status":"not_assessable","reason":"The mode evaluates its own decision limits."}` in `stage3/plausible_ranges.json`. Standalone B uses the ordinary measured rule. Only work with fixtures until the design locks. The last lock before either live result or recorded execution must bind the current declaration, records and plans. Use numbered successors, re-review and relock. Changed plans force fallback for controlling modes. An unchanged relock preserves timing.
+4. Use the Stage 3–5 commands in the conversion example. Run `harness mode-check "$run"` before review. This checks the mode design, scans the early-stage catalog and prose for possible live statistics, and probes the specified sources. It does not replace Gate 3. Scan all plan text, including exclusion rules and notes. Use the same numeric tokens as the brief or parameters in prose, including units such as `12 months`. Put plan numbers in numeric fields. Use ISO dates and short identifiers. Keep the ordinary fixtures, adversarial declaration, design, identity, review and lock steps. All modes need declared movement ranges for every decision input. Encode the same action rule in the ranges file. Run sensitivity once the fixtures, adversarial declaration and ranges are saved, because it reads all three. Only work with fixtures until the design locks. The last lock before either live result or recorded execution must bind the current declaration, records and plans. Use numbered successors, re-review and relock. Changed plans force fallback for controlling modes. An unchanged relock preserves timing.
 5. In `stage3/stage3_design.md` name every script, SQL file and helper by exact run-relative path. The Stage 3 review starts with `VERDICT: PASS`, lists each current subject hash and includes one single-line `MODE_REVIEW` JSON object. For a combination merge the review keys into that line. Include the mode records and earlier decision in the packet. The reviewer must accept each choice. Use prose without new numbers.
 6. Use distinct entry scripts with different hashes. Track A must open reviewed SQL on both invocations for active modes. Save independent `stage4/track_a_result.json` and `stage4/track_b_result.json`. Keep the standard traced Track B capture. Both runners use the live and fixture environment variables shown below. The live object has `mode_outputs` mapping each declared output name to nonempty flat JSON rows sorted by all declared keys, with consistent columns and no duplicate key. Fixtures in `stage3/fixtures.json` are an array of `{"id":"...","inputs":[...],"expected":{"rows":[...]}}`. Each runner receives only the input packet and returns `{"fixture-id":{"rows":[...]}}` for these cases. Use absolute tolerances on named numeric fields only, with the continuous experiment exception below. Keys and descriptive tables compare exactly. Ordinary outputs outside the mode namespace keep ordinary harness rules.
 7. For models, experiments and tradeoffs capture an additional blind execution review after both builds, before Stage 4 identity. Give the reviewer the locked plan, both source sets, metrics, checks and decisive rows. Require `VERDICT: PASS`, the SHA-256 of every current Stage 4 subject including `runners.json`, and a single `MODE_REVIEW` line as below. Use a separate session and model from the builder. Stage 4 identity names Track A as builder. The extra execution review supplements the required independent Track B capture. The capture stays under `logs/track_b_mode_review.*` and binds at Stage 4. Use template 1's restricted reviewer settings.
@@ -27,7 +37,7 @@ harness tool-run "$run" --name track_b_mode_review --tool claude --prompt "$prep
   --tools "" --restricted --strict-mcp-config --output-format text
 ```
 
-8. Read the latest passing `gates/stage4_gate.json` (or numbered successor). Use `stage4.modes.action` for both `decision_action` in `stage5/stage5_submission.json` and the single `Operational Action: ...` line in `stage5/stage5_conclusion.md`. Quote that line as the sole recommendation and use `stage4.modes.state` as its applied branch. Cite findings by unique ID. Include all required disclosures, limitations and ordinary holds. Run the usual fragility, holds, critique, signoff and lock steps. Check the brief against the verified state. Copy each line in `stage4.modes.prior_reviews` verbatim into the conclusion. This surfaces earlier unstable definitions and unsuccessful or qualified execution reviews even after a successful retry. Explain what changed. Include the earlier captures for critique. The critique must check all prose. Outside decomposition the harness warns on unlisted causal wording. Inside noncausal claim quotes it rejects terms such as “because”, “driver”, “due to” and “caused”. Keep the locked action line exact. Put required reviewer and engine disclosures on separate lines outside claims.
+8. Read the latest passing `gates/stage4_gate.json` (or numbered successor). Use `stage4.modes.action` for both `decision_action` in `stage5/stage5_submission.json` and the single `Operational Action: ...` line in `stage5/stage5_conclusion.md`. Quote that line as the sole recommendation and use `stage4.modes.state` as its applied branch. Cite findings by unique ID. Include all required disclosures, limitations and ordinary holds. Run the usual fragility, holds, critique, signoff and lock steps. When the mode falls back, the locked ranges describe the measured rule only and may select another action. Follow the mode. The SQL and R sweeps must still agree unless the fallback reason is `builds_straddle_bar`. See the [replay contract](hardened_harness.md#independent-stage-5-replay). Check the brief against the verified state. Copy each line in `stage4.modes.prior_reviews` verbatim into the conclusion. This surfaces earlier unstable definitions and unsuccessful or qualified execution reviews even after a successful retry. Explain what changed. Include the earlier captures for critique. The critique must check all prose. Outside decomposition the harness warns on unlisted causal wording. Inside noncausal claim quotes it rejects terms such as “because”, “driver”, “due to” and “caused”. Keep the locked action line exact. Put required reviewer and engine disclosures on separate lines outside claims.
 
 Keep all recorded plans. Before the first Stage 3 lock and before results, withdraw a mistaken draft with a numbered successor such as `stage3/root_cause_plan_v2.json` containing `{"retracted":true,"reason":"Insufficient coverage"}`. Update the selection, explain any unused commitments, and include the withdrawal in the independent review and first lock. This does not release a Stakeholder model commitment or permit dropping a locked plan. Reframe withdrawn commitments with the Stakeholder.
 
@@ -44,8 +54,13 @@ Ask which change matters, what explanations would change the response, what to d
 ```text
 Root cause mobile: repair
 Root cause paid: hold
-Root cause unexplained: hold
+Chance test: interval excludes zero
+Minimum meaningful change: contribution threshold
+Root cause unexplained: keep current policy and watch
+SIDE_METRIC none
 ```
+
+The chance test and the minimum meaningful change must both pass before any branch other than `unexplained` can apply. Here the minimum is the 0.02 contribution threshold. Name each side metric on its own line in both framing files, or write `SIDE_METRIC none`.
 
 Confirm the question in `stage2/stage2_question.md`. Here we ask which changes in device conversion or channel mix explain the decline. Run feasibility after the second lock. Stay blind to observed effects.
 
@@ -64,7 +79,7 @@ The Designer writes the following two JSON files. The first binds the decision a
   "rejected": "No randomized comparison.",
   "root_cause": {"mode": "decompose", "rule": "contribution"},
   "decision_thresholds": [{"id": "BAR", "value": 0.02}],
-  "decision_rule": {"branches": {"mobile": "repair", "paid": "hold", "unexplained": "hold"}, "fallback": "hold"},
+  "decision_rule": {"branches": {"mobile": "repair", "paid": "hold", "unexplained": "keep current policy and watch"}, "fallback": "keep current policy and watch"},
   "allowed_claim_types": ["finding", "recommendation"],
   "judgment_rules": [{"id": "contribution", "claim_types": ["finding"], "applies_when": [{"output": "root_cause_coverage"}, {"output": "root_cause_result"}]}],
   "fixtures": [{"id": "F-RC-D", "applies_when_fails": true, "keys": ["period", "bucket"], "tolerance": {"fields": [], "absolute_tolerance": 1e-09}}, {"id": "F-RC-R", "applies_when_fails": false, "keys": ["dimension", "value"], "tolerance": {"fields": ["mix_effect", "rate_effect", "contribution"], "absolute_tolerance": 1e-09}}],
@@ -81,6 +96,8 @@ The Designer writes the following two JSON files. The first binds the decision a
   "dimensions": [{"id": "device", "definition": "Recorded session device"}, {"id": "channel", "definition": "Recorded session channel"}],
   "explanations": [{"id": "E1", "statement": "Mobile checkout friction", "branch": "mobile", "predicts": [{"dimension": "device", "value": "mobile", "component": "rate"}]}, {"id": "E2", "statement": "Paid traffic mix", "branch": "paid", "predicts": [{"dimension": "channel", "value": "paid", "component": "mix"}]}, {"id": "E3", "statement": "Competitor promotion", "untestable_reason": "No market observations"}],
   "method": "midpoint_mix_rate",
+  "chance_test": "bucket_jackknife_95",
+  "minimum_meaningful_change": 0.02,
   "min_contribution": {"threshold": "BAR", "value": 0.02},
   "data_checks": {"min_records": 1, "max_unknown_share": 0.05, "max_volume_shift": 0.2, "on_volume_shift": "fallback"},
   "causal_claim": {"supported": false, "reason": "Observational sessions"}
@@ -91,7 +108,33 @@ For event-count totals lock `"on_volume_shift":"report"` before viewing results.
 
 A total uses open buckets as denominators. A ratio uses known exposure. For monthly windows use first-of-month dates and `grain: "month"`. An unavailable check uses `{"not_available":"Explain why"}`. Optional `closed` holds `weekdays` (ISO integers for daily plans), `dates` and a written `reason`. Add `"source":"sessions.device"` to a dimension to check predicted labels before review. Only absent predictions are printed. The check never lists observed groups or counts. Labels such as `18-24` or `Zone 3` may look like live statistics. Define digit-safe labels such as `age_18_24` or `zone_3` in advance. Use identical recoding in both builds and fixtures. The source probe compares literal stored values, so omit an optional source for a derived label.
 
-Use `{"schema_version":1,"status":"not_assessable","reason":"The decomposition checks an alternate baseline."}` in `stage3/plausible_ranges.json`. A separate action rule would conflict with the decomposition. Keep ordinary adversarial fixtures and checks. Name all entry points and SQL in `stage3/stage3_design.md`. Include `stage3/stage3_fixtures.py` and these worked cases in `stage3/fixtures.json`. Record the following fixture scopes in `stage3/stage3_design.md` for both builders. The blind builder sees the inputs and design, never the expected rows.
+Mirror the decision in `stage3/plausible_ranges.json`, using normalized action identifiers such as `keep_current_policy_and_watch`. Every rule input needs a movement range. This rule reads the two predicted cells and gives the larger drop priority. Rows are sorted, so `device,mobile` is row 4 and `channel,paid` is row 2. Source the signed threshold too, for example with `-0.02` in the brief.
+
+**stage3/plausible_ranges.json**
+
+```json
+{
+  "schema_version": 1, "status": "declared", "rule_id": "largest_drop",
+  "rule": {
+    "inputs": {
+      "mobile_rate": {"unit": "number", "pointer": "/mode_outputs/root_cause_result/4/rate_effect"},
+      "paid_mix": {"unit": "number", "pointer": "/mode_outputs/root_cause_result/2/mix_effect"}
+    },
+    "branches": [
+      {"action": "repair", "when": [{"input": "mobile_rate", "operator": "<=", "threshold": -0.02}, {"input": "mobile_rate", "operator": "<=", "compare_to": "paid_mix"}]},
+      {"action": "hold", "when": [{"input": "paid_mix", "operator": "<=", "threshold": -0.02}]}
+    ],
+    "otherwise": "keep_current_policy_and_watch"
+  },
+  "ranges": [
+    {"id": "mobile_rate", "kind": "input", "unit": "number", "lower_change": -0.01, "upper_change": 0.02, "step": 0.005, "constraints": [], "basis": "Late session corrections", "source_ref": "Session dictionary"},
+    {"id": "paid_mix", "kind": "input", "unit": "number", "lower_change": -0.01, "upper_change": 0.02, "step": 0.005, "constraints": [], "basis": "Channel relabelling", "source_ref": "Session dictionary"}
+  ],
+  "combination_policy": "one_at_a_time"
+}
+```
+
+Write `stage3/adversarial.json` as described in [adversarial coverage](hardened_harness.md#adversarial-coverage-and-synthetic-sensitivity), and keep ordinary adversarial fixtures and checks. Name all entry points and SQL in `stage3/stage3_design.md`. Include `stage3/stage3_fixtures.py` and these worked cases in `stage3/fixtures.json`. Record the following fixture scopes in `stage3/stage3_design.md` for both builders. The blind builder sees the inputs and design, never the expected rows.
 
 * `F-RC-R` uses baseline and comparison with the supplied sessions only. Return the overall and device decomposition. Omit channel and coverage.
 * `F-RC-D` covers only the first two days of the check window, including the empty second day. Return coverage only, with no dimensions.
@@ -108,7 +151,9 @@ Use the shell function from the orchestration templates.
 
 ```sh
 harness mode-check "$run"
-# Capture the Stage 3 review and copy stdout as in template 1.
+# Sensitivity reads the ranges, fixtures and adversarial declaration, so save all three first.
+harness sensitivity "$run"
+# Capture the Stage 3 review, including sensitivity.json, and copy stdout as in template 1.
 harness identity "$run" --stage 3 --builder-tool "$tool" --builder-model "$model"
 harness gate "$run" 3
 harness lock "$run" 3 --by parent --approval Approved
@@ -137,7 +182,7 @@ In fixture mode use only the supplied `inputs` in `HARNESS_FIXTURES`. Write an o
 
 * Coverage uses the fixture fields in lexical `period,bucket` order. Include every calendar bucket, even closed or missing days. Count all records and unknown outcomes separately.
 * Results use the fixture fields in lexical `dimension,value` order. Include `all,all` and each locked dimension, with missing labels named `(missing)`. Mark additional dimensions `exploratory`. For each period compute cell share of the overall denominator and cell rate. For an absent cell carry over the other period's rate. Mix equals the share change times the difference between midpoint cell and midpoint overall rates. Rate effect equals midpoint share times rate change. Contribution is their sum. Use zero effects if an overall denominator is zero.
-* The gate recomputes both builds and compares decisions. Use JSON numbers, integer record counts and stable rounding. Absolute tolerances apply only to named fields in the corresponding table or fixture, capped at the smaller of 0.000001 and the bar divided by 1000. Use zero relative tolerance. Disagreement about attribution within tolerance gives `attribution_disagreement` and fallback.
+* The gate recomputes both builds and compares decisions. Use JSON numbers, integer record counts and stable rounding. Absolute tolerances apply only to named fields in the corresponding table or fixture, capped at the smaller of 0.000001 and the bar divided by 1000. Use zero relative tolerance. Disagreement about attribution within tolerance gives `attribution_disagreement` and fallback. The Stage 5 sweeps must still agree, so round both builds alike.
 
 The independent Track B capture (`harness tool-run`, name `track_b_codex`, with tracing as in the templates) must include its usual verdict and one line like this. Use false if definitions changed.
 
@@ -155,11 +200,12 @@ harness holds "$run"
 
 ### Stage 5
 
-Read `stage4.modes` in the latest `gates/stage4_gate.json`. In this example conversion falls from 0.10 to 0.07. Mobile rate contributes −0.03. Include that state, the relevant rows and any flags in the critique packet. Use this `stage5/stage5_submission.json` alongside the normal submission fields.
+Read `stage4.modes` in the latest `gates/stage4_gate.json`. In this example conversion falls from 0.10 to 0.07 on every open day, so the change clears both the chance test and the minimum meaningful change. Mobile rate contributes −0.03. Include that state, the relevant rows and any flags in the critique packet. Use this `stage5/stage5_submission.json` alongside the normal submission fields.
 
 ```json
 {
   "decision_action": "repair",
+  "no_holds_reason": "The repair ships once and needs no watch condition.",
   "mode_claims": [{"id": "rate", "type": "finding", "quote": "The mobile rate was a likely contributor.", "result_rows": [{"dimension": "device", "value": "mobile"}], "evidence": ["root_cause_result"]}, {"id": "action", "type": "recommendation", "quote": "Operational Action: repair", "trace": {"applied_branch": "mobile", "action": "repair", "findings": ["rate"]}}]
 }
 ```
@@ -173,11 +219,16 @@ Explanation E1: supported
 Explanation E2: weakened
 Explanation E3: undetermined
 These are not proven causes.
+The repair ships once and needs no watch condition.
 ```
+
+Give either an active hold in `stage5/holds.json` or a `no_holds_reason` that the conclusion repeats verbatim. Report each named side metric beside the result. Save both [independent sweeps](hardened_harness.md#independent-stage-5-replay) and list all Stage 5 subjects in the critique.
 
 Every claim quote must occur verbatim. Cite result rows by key and evidence by output name. Report all verified contributors and label exploratory rows. Include exactly one operational action and each explanation verdict. A decomposition alone never proves cause. Causal support is refused here. Put every attribution inside a finding. The line-by-line check also scans headings and bullets outside quotes. “Likely contributors” as an unquoted heading and ordinary “due to” language can fail. The error identifies the match. Use neutral headings such as “Findings”. The critique must check wording, unlisted claims and whether the cited rows actually support each sentence.
 
-With incomplete windows the result can instead be `unexplained`. Use `hold` in the action, trace and submission, trace the recommendation to a coverage finding citing **both** `root_cause_coverage` and `root_cause_result` with `"result_rows":[{"dimension":"all","value":"all"}]`, replace all three verdicts with `undetermined`, and include `Result: unexplained` on its own line. Explain every emitted reason and flag with its exact code, including `missing_data`. Do not recommend the rejected branch.
+With incomplete windows the result can instead be `unexplained`. Use `keep current policy and watch` in the action, trace and submission, trace the recommendation to a coverage finding citing **both** `root_cause_coverage` and `root_cause_result` with `"result_rows":[{"dimension":"all","value":"all"}]`, replace all three verdicts with `undetermined`, and include `Result: unexplained` on its own line. Explain every emitted reason and flag with its exact code, including `missing_data`. Do not recommend the rejected branch.
+
+The same average drop with large day-to-day swings gives `within_chance`. The measured rule still selects `repair`, and `fragility.json` reports its nearest flips with `mode_fallback` beside them. The decision is `keep current policy and watch`. State `within_chance` and `Result: unexplained`, and keep a watch condition or explain why none is needed. `WithinChance` in the test file above runs this case through Gate 5.
 
 ```sh
 harness exec-brief "$run" --stage 5
@@ -394,7 +445,7 @@ Expand when the share of units with `gain=1` exceeds 0.25. Otherwise hold. The r
 
 Start with the A design. Set both mode values to B and use `"engines":{"track_b":"qr"}`. Remove `model_only`, `model_class`, `fallback_when_no_lift` and the inner `fixtures` from `ml_design`. Add `"builder":"rb"` and `"decision_output":{"path":"stage4/track_a_result.json","reconciliation_output":"gain"}` there. Remove the scores output and probe fixture everywhere. Use the same reviews with design mode B. Only B stages and reads the helper and supplies model evidence. A uses a model-free SQL entry, such as `SELECT avg(gain) FROM units` via `stage4/track_a.py`. Use `["python3","stage4/track_a.py"]` for its command. Round the SQL average in Python with `round(value, 8)`. B independently uses `round(mean(units$gain), 8)`. Both builds must match gain exactly. Replace the gain fixture with `{"id":"gain","inputs":[{"gain":0},{"gain":0},{"gain":1}],"expected":{"rows":[{"segment":"all","estimate":0.33333333}]}}`.
 
-Use the following `stage3/plausible_ranges.json` and run `harness sensitivity "$run"` before review. Include the resulting `stage3/sensitivity.json` among the hashed subjects.
+Use the following `stage3/plausible_ranges.json`. Once it, the fixtures and `stage3/adversarial.json` are saved, run `harness sensitivity "$run"` before review. Include the resulting `stage3/sensitivity.json` among the hashed subjects.
 
 ```json
 {"schema_version":1,"status":"declared","rule_id":"gain","combination_policy":"one_at_a_time",
@@ -728,7 +779,7 @@ Use the verified sensitivity for each figure, with `no flip in range` or `not as
 
 ## Combinations
 
-Merge the record blocks, active mode names, fixtures, outputs, rules, thresholds, plan files and both sets of review keys. Use the valuation branch and action from the gate for the single recommendation. Include both sets of disclosures. The ordinary ranges file is `not_assessable`. Report the valuation's single-figure sensitivity and avoid joint robustness claims.
+Merge the record blocks, active mode names, fixtures, outputs, rules, thresholds, plan files and both sets of review keys. Use the valuation branch and action from the gate for the single recommendation. Include both sets of disclosures. Declare ranges for every input to the controlling rule. Report the valuation's single-figure sensitivity and avoid joint robustness claims.
 
 * **A plus tradeoffs.** The example values measured gain as above. A failed fit gives hold even when measured gain clears the bar. To value a forecast instead use an effect such as `{"output":"scores","row":{"customer_id":"current"},"estimate":".pred"}` with compatible units and a locked single-key score table. Retain the model's agreed fallback in the valuation rule. On a veto every unit receives that fallback.
 * **B plus tradeoffs.** Use the same measured gain example. Only the measured `decision_output.reconciliation_output` may supply effects. Even an uncertain diagnostic leaves the valuation unchanged. A score source is refused.

@@ -1,5 +1,9 @@
 # How the workflow evolved
 
+## Retiring drafts
+
+Before the first lock of a stage, move an obsolete draft with `python3 -m gates.harness supersede "$run" --stage 2 --file lineage_v2.json --reason "Missing terms"`. Use the corresponding stage number and bare filename for other drafts. Save the successor first, here `lineage_v3.json`. The command refuses to archive the newest draft while an older one remains, because the older one would come back into force. The command saves the original filename, SHA-256, timestamp and reason in `stage2/history/index.json`. The latest active file wins. Stage 2 also marks the lineage revision and its predecessors retired. Run the same command to move a revision that `lineage --supersede` already marked. Broken drafts lose their structural check but remain subject to leak scans. Archived files follow the scan rules of their active family. An archived PARAM keeps its value only when the brief or a recorded round states it, and never authorizes current text. Never put readings in a reason. For locked artifacts follow the re-entry procedure.
+
 Over roughly 112 days from September through December 2026, the central question changed.
 Instead of asking how many reviewers agreed, the analyst asked which records and checks could show that a conclusion was wrong.
 

@@ -177,7 +177,7 @@ if isinstance(data, dict):
                 raise ValueError("Repair the submitted actions before critique")
             spec, = [s for s in modes.declaration(root)["reconciliation"]["outputs"] if s["name"] == "scores"]
             key, = spec["keys"]
-            cutoff = modes.governing(root)["model_decision"]["value"]
+            cutoff = modes.governing(root, modes.declaration(root))["model_decision"]["value"]
             scores = [{str(r[key]): r[".pred"] for r in result["mode_outputs"]["scores"]}
                       for result in (data, tracks.live(root / "stage4", "track_b"))]
             ordered = sorted(units, key=lambda r: min(abs(t[r["unit"]] - cutoff) for t in scores))
@@ -206,7 +206,7 @@ json.dump(out, sys.stdout, indent=2)
 EOF
 ```
 
-3. Before sending, confirm the extract is faithful: every top-level key of `track_a_result.json` appears in the extract, each long list reports its true row count, and its `flagged_rows` is not empty when the conclusion names flagged rows. If the design flags rows without boolean fields, include those rows by the field the reviewed design names, and say which field was used. Embed the extract, locked decision, rule, ranges and current Stage 5 subjects in the prompt. Include the exact values for both tracks at the decisive boundary. For A, use only the extract's `submission_for_critique` for the submission body. Keep the SHA-256 of the complete original submission as the subject hash. The unit digest covers the ordered list in compact sorted-key JSON with ASCII escaping. The packet includes counts by action and the ten closest units across both tracks. Add any other units named in the conclusion. Never paste the full operating list or raw model evidence. The gate checks every submitted action.
+3. Before sending, confirm the extract is faithful: every top-level key of `track_a_result.json` appears in the extract, each long list reports its true row count, and its `flagged_rows` is not empty when the conclusion names flagged rows. If the design flags rows without boolean fields, include those rows by the field the reviewed design names, and say which field was used. Embed the extract, locked decision, rule, ranges and current Stage 5 subjects in the prompt. For v3.1 the subjects include both sensitivity sweeps with their scripts and any holds declaration. Gate 5 fails when the critique omits the hash of any of them. Include the exact values for both tracks at the decisive boundary. For A, use only the extract's `submission_for_critique` for the submission body. Keep the SHA-256 of the complete original submission as the subject hash. The unit digest covers the ordered list in compact sorted-key JSON with ASCII escaping. The packet includes counts by action and the ten closest units across both tracks. Add any other units named in the conclusion. Never paste the full operating list or raw model evidence. The gate checks every submitted action.
 
 ### Prompt contract
 
@@ -215,21 +215,29 @@ You are the independent Stage 5 critique reviewer. Critically review stage5_conc
 
 STRICT OUTPUT FORMAT REQUIREMENT:
 - Line 1 MUST be literally VERDICT: PASS (no blocking defects) or VERDICT: FAIL (any blocking defect). No markdown bolding, no preamble, no heading before Line 1.
-- Echo the exact subject hashes below, including post_hoc_ranges.json when present.
+- Echo the exact subject hashes below. Name the latest version of each file. Include holds_declaration.json and post_hoc_ranges.json when present.
 stage5_conclusion.md: <sha256 of stage5_conclusion.md>
 stage5_submission.json: <sha256 of stage5_submission.json>
 fragility.json: <sha256 of fragility.json>
 holds.json: <sha256 of holds.json>
+fragility_track_a.json: <sha256 of fragility_track_a.json>
+fragility_track_a.sql: <sha256 of fragility_track_a.sql>
+fragility_track_b.json: <sha256 of fragility_track_b.json>
+fragility_track_b.R: <sha256 of fragility_track_b.R>
+holds_declaration.json: <sha256 if present, otherwise omit this line>
 post_hoc_ranges.json: <sha256 if present, otherwise omit this line>
 - Then give blocking defects, non-blocking observations and a scope note. If any required evidence is missing from this packet, say so and do not treat the unverified claim as checked.
 
-Independently recompute the decisive boundary or check the tested range. For each reported pair, check both moves together, including dependent ratios and priority holds. For a flip, recompute both `each_alone` actions and check any infeasible move. Check directional range shares, grid resolution, ties and whether the wording limits the finding to tested points. Check denominator consistency, withdrawn ranges, post hoc disclosure, certainty claims and each hold against its source. Keep the locked action unchanged.
+Independently recompute the decisive boundary or check the tested range. For each reported pair, check both moves together, including dependent ratios and priority holds. For a flip, recompute both `each_alone` actions and check any infeasible move. Check directional range shares, grid resolution, ties and whether the wording limits the finding to tested points. Check denominator consistency, withdrawn ranges, post hoc disclosure, certainty claims and each hold against its source. Check that both sweeps compute their answers and agree. They may differ only when fragility.json has track_disagreement, and the conclusion must then state tracks_disagree and what each track found. When fragility.json has mode_fallback, the verified mode set the action and the ranges describe the measured rule only. Keep the locked action unchanged.
 
 === LOCKED STAGE 3 RULE AND RANGES ===
 <design and plausible_ranges.json, including any original pre-execution declaration>
 
 === SUBJECTS FOR LIMITS AND RESTRICTIONS ===
-<fragility.json, holds.json and any post_hoc_ranges.json>
+<fragility.json, holds.json and any holds_declaration.json or post_hoc_ranges.json>
+
+=== SUBJECTS: INDEPENDENT SENSITIVITY SWEEPS ===
+<fragility_track_a.json, fragility_track_a.sql, fragility_track_b.json and fragility_track_b.R>
 
 === LOCKED STAGE 1 DECISION ===
 <locked Stage 1 decision>

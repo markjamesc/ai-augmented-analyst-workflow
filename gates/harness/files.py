@@ -44,6 +44,13 @@ def timing(root, event):
         log.write(f"{event} {stamp(now)} ({now // 10**9})\n")
 
 
+def v31(root):
+    path = root / "run_start.json"
+    value = read(path).get("workflow_version", "") if path.exists() else ""
+    match = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)", str(value))
+    return bool(match and tuple(map(int, match.groups())) >= (3, 1, 0))
+
+
 def workflow():
     def git(*args):
         return subprocess.check_output(["git", *args], cwd=REPO, text=True).strip()
@@ -65,7 +72,7 @@ def runner_files():
     paths = list(Path(__file__).parent.glob("*.py"))
     paths.extend(REPO / "gates" / name for name in (
         "stage_gates.py", "design_inputs.py", "root_cause.py", "experiment.py", "tradeoffs.py", "ml_branch.py", "r/ml_usage_log.R",
-        "version.py", "review_identity.py", "feasibility.py", "lineage.py", "provenance.py",
+        "version.py", "dryrun.py", "review_identity.py", "feasibility.py", "lineage.py", "provenance.py",
         "adversarial.py", "adversarial_oracle.py", "sensitivity.py",
         "fragility.py", "holds.py", "legacy_holds.py", "commitments.py", "project_provenance.py", "producer_trace.py", "attempt.py",
         "common.py", "version_check.py", "stage1_advisor.py", "lock_mode.py", "stakeholder.py"))
@@ -92,6 +99,8 @@ def numbered(path, n):
 
 def next_path(path):
     prior = versions(path)
+    if re.fullmatch(r"stage[1-5]", path.parent.name):
+        prior = sorted(prior + versions(path.parent / "history" / path.name), key=version)
     return numbered(path, version(prior[-1]) + 1 if prior else 1)
 
 
@@ -109,12 +118,14 @@ def newest(paths):
     return p
 
 
-def files(directory):
+def files(directory, *, history=False):
     for p in sorted(directory.rglob("*")):
         # Ignore Python bytecode caches, judged relative to the scanned directory.
         if "__pycache__" in p.relative_to(directory).parts[:-1] or p.suffix in (".pyc", ".pyo"):
             continue
         require(not p.is_symlink(), f"symlink in run: {p}")
+        if not history and re.fullmatch(r"stage[1-5]", directory.name) and p.is_relative_to(directory / "history"):
+            continue
         if p.is_file():
             yield p
 

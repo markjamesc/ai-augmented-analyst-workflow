@@ -1,5 +1,13 @@
 # V3 multi-source lineage
 
+## v3.1 checks
+
+Before the first lock of a stage, move an obsolete draft with `python3 -m gates.harness supersede "$run" --stage 2 --file lineage_v2.json --reason "Missing terms"`. Use the corresponding stage number and bare filename for other drafts. Save the successor first, here `lineage_v3.json`. The command refuses to archive the newest draft while an older one remains, because the older one would come back into force. The command saves the original filename, SHA-256, timestamp and reason in `stage2/history/index.json`. The latest active file wins. Stage 2 also marks the lineage revision and its predecessors retired. Run the same command to move a revision that `lineage --supersede` already marked. Broken drafts lose their structural check but remain subject to leak scans. Archived files follow the scan rules of their active family. An archived PARAM keeps its value only when the brief or a recorded round states it, and never authorizes current text. Never put readings in a reason. For locked artifacts follow the re-entry procedure.
+
+After the Stage 2 lock run feasibility before design. More than 50% missing readings overall or in any eligible analysis period triggers `field_majority_missing`. Exactly 50% still faces ordinary completeness checks. Switch the source or drop that part and relock. An acceptance cannot waive this defect. The period test needs a column named for its grain, such as `month`, `quarter`, `season`, `year`, `bucket` or `period`, or a lineage `time_basis`. It runs only when that column averages at least two rows per value, and it ignores rows without a period. Dates and timestamps record when a reading was taken, so they never count as periods unless declared. Without a period column only the overall test applies.
+
+When lineage names multiple sources, include a line in the Stage 5 conclusion beginning `Second source changed the answer`, `Second source confirmed it` or `Second source added nothing`. Explain which evidence made the difference.
+
 Use lineage to show how a decision term maps to frozen fields and which joins and conversions give it meaning. Keep the declarations separate from the evidence that the data support them.
 
 ## Compatibility and opt-in
@@ -57,7 +65,7 @@ If supplied, `snapshot_path` and `sha256` match the frozen SQLite file, `format`
 - `join_keys` is nonempty. Use a mapping of left to right column names, a single pair object with keys `from` and `to` or `left` and `right`, or a list of same-name strings, two-element arrays or pair objects. Each column must exist on its side.
 - `effective_time` accepts `{}`, `null` or `""` for no override. An object may name a shared `field` on both sides or side-specific `from_field` and `to_field` columns. Side-specific fields take precedence. The only date keys are `start`, `end`, `valid_from`, `valid_to`, `window_start`, `window_end` and `as_of`, each a canonical `YYYY-MM-DD` string. The first four constrain mapping validity. Window dates and the as-of date contribute to the assessed time span. These checks do not filter the join.
 
-**Versioning.** Keep the original and append complete siblings `stage2/lineage_v2.json`, `stage2/lineage_v3.json` and so on without gaps or symlinks. The filename carries the revision. There is no root version or prior-version field. Every revision undergoes structural checks, and the latest supplies the graph. Preserve previous files, catalogs and locks at their recorded hashes.
+**Versioning.** Keep the original and append complete siblings `stage2/lineage_v2.json`, `stage2/lineage_v3.json` and so on without gaps or symlinks. The filename carries the revision. There is no root version or prior-version field. Every active revision undergoes structural checks, and the latest supplies the graph. The supersede command preserves retired drafts for disclosure scans. Preserve previous files, catalogs and locks at their recorded hashes.
 
 ## Worked examples
 

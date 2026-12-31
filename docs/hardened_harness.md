@@ -14,7 +14,9 @@ harness() { PYTHONDONTWRITEBYTECODE=1 python3 -B -m gates.harness "$@"; }
 run="$PWD/run-c01"
 harness init "$run" --case-id c01 --brief /path/brief.md --db /path/data.sqlite
 harness timing "$run" framing_started
-# Save the decision and one round (offer, executive reply and latest four-line recap).
+# Draft the business rule with SIDE_METRIC lines.
+harness mode-check "$run"
+# Save one round (offer, executive reply and latest four-line recap).
 harness stakeholder "$run" 1 --file /path/round.md
 harness identity "$run" --stage 1 --builder-tool "$tool" --builder-model "$model"
 harness gate "$run" 1 --attempt c01-s1-001
@@ -33,7 +35,7 @@ harness sensitivity "$run"  # required for declared ranges
 harness lock "$run" 3 --by parent
 harness lock "$run" 4 --by parent
 harness fragility "$run"
-# Write the conclusion and submission, then complete the draft holds.
+# Prepare both independent sweeps, conclusion, submission and holds.
 harness holds "$run"
 # Capture the existing blind critique over all current subjects.
 harness identity "$run" --stage 5 --builder-tool "$tool" --builder-model "$model"
@@ -44,7 +46,7 @@ harness lock "$run" 5 --by stakeholder --approval "I lock this finish package."
 harness status "$run"
 ```
 
-Init requires an empty or new directory and a passing `python3 -m gates.version_check`. It records the report, branch, commit, clock and input hashes in `run_start.json`. It byte-copies `input/brief.md` and `input/data.sqlite` read-only. It creates `stage1/` through `stage5/`, `gates/attempts/`, `logs/reviews/`, `logs/stakeholder/` and an append-only-by-convention `timings.log` with local timestamps and epoch seconds. Verify, status, exec-brief and signoff-brief are read-only. Sensitivity writes only its versioned report. Other commands log an event. The gate checks that the two initial timing events survive. Supply a consistent, closed snapshot. Sidecars, symlinks and leftover .tmp files fail the gate.
+Init requires an empty or new directory and a passing `python3 -m gates.version_check`. It records the report, branch, commit, clock and input hashes in `run_start.json`. It byte-copies `input/brief.md` and `input/data.sqlite` read-only. It creates `stage1/` through `stage5/`, `gates/attempts/`, `logs/reviews/`, `logs/stakeholder/` and an append-only-by-convention `timings.log` with local timestamps and epoch seconds. Verify, status, exec-brief and signoff-brief are read-only. A practice `dry-run` writes its verdict outside the run and logs each call. Sensitivity writes only its versioned report. Other commands log an event. The gate checks that the two initial timing events survive. Supply a consistent, closed snapshot. Sidecars, symlinks and leftover .tmp files fail the gate.
 
 **Real runs are the default.** Use the Stakeholder's exact unconditional words for each approval. The Analyst reply file contains `signed off`. The sign-off binds the current Stage 5 PASS. A new PASS needs a new sign-off.
 
@@ -186,7 +188,7 @@ Run each example at its stage before gating. The command after -- runs with the 
 
 Copy the captured stdout to `stage3/stage3_claude_review.md` or `stage5/stage5_claude_critique.md`, substituting codex for claude when appropriate. The gate compares bytes after removing at most one final LF from each file. It checks the latest capture and document for each participating tool. At least one tool is required and every latest review must pass. The first nonblank line must be `VERDICT: PASS`. Waivers and parent rulings fail. “No waivers” and “without waiver” are allowed.
 
-Include the full SHA-256 of each current subject. Both capture start and document mtime must follow every subject mtime and precede gate start. Stage 3 covers the latest version of every file under stage3/ except reviews and locks, including stage3_design.md, fixtures.json (or stage3_fixtures_expected.json), stage3_fixtures.py, plausible_ranges.json, adversarial.json, sensitivity.json when present and any SQL. Re-review repairs. Stage 5 covers stage5_conclusion.md, fragility.json, holds.json, post_hoc_ranges.json when present, and the submission object stage5_submission.json (also stage5_answer.json, submission.json or cNN.json). Submit those exact bytes.
+Include the full SHA-256 of each current subject. Both capture start and document mtime must follow every subject mtime and precede gate start. Stage 3 covers the latest version of every file under stage3/ except reviews and locks, including stage3_design.md, fixtures.json (or stage3_fixtures_expected.json), stage3_fixtures.py, plausible_ranges.json, adversarial.json, sensitivity.json when present and any SQL. Re-review repairs. Stage 5 covers stage5_conclusion.md, fragility.json, holds.json, fragility_track_a.json, fragility_track_a.sql, fragility_track_b.json, fragility_track_b.R, holds_declaration.json and post_hoc_ranges.json when present, and the submission object stage5_submission.json (also stage5_answer.json, submission.json or cNN.json). Submit those exact bytes.
 
 ## Stage 4 runner contract
 
@@ -231,17 +233,13 @@ Read-only files, timestamps and local digests provide consistency checks. Anyone
 
 ## Fragility and structured holds
 
-Before the existing Stage 3 review, the Designer writes `stage3/plausible_ranges.json`. Copy the declaration from the [small flip](../gates/tests/data/v3/fragility/small_flip.json) or [no flip](../gates/tests/data/v3/fragility/no_flip.json) example and adapt it to the locked rule. Keep synthetic results outside the declaration. If no quantitative assessment applies, give the reason explicitly.
-
-```json
-{"schema_version": 1, "status": "not_assessable", "reason": "No quantitative range applies to this decision."}
-```
+Before the existing Stage 3 review, the Designer writes `stage3/plausible_ranges.json`. Copy the declaration from the [small flip](../gates/tests/data/v3/fragility/small_flip.json) or [no flip](../gates/tests/data/v3/fragility/no_flip.json) example and adapt it to the locked rule. Keep synthetic results outside the declaration. For v3.1 every mode requires status `declared` and a plausible movement range for each rule input, including assumptions. Missing ranges and `not_assessable` fail Stage 3. Run sensitivity before review.
 
 Use lowercase identifiers with underscores and digits after the first letter. Ordered branches take the first match, so place priority holds first. All comparisons within a branch must hold. Repeat branches for alternatives. Each input uses a JSON Pointer into the saved result or a locked assumption in `locked_value`. Cite numeric parameters in the brief or Stage 1 PARAM records. Include an `action_pointer` and boundary fixtures where possible. The gate flags an unexercised rule for review. Free text remains subject to the blind scan.
 
 Use `one_at_a_time` with up to 50 ranges. Give the basis, source, lower and upper changes spanning zero, measurement step and constraints on the resulting value as operator/value pairs. Each endpoint must be a multiple of the step. Use at most 20,000 positions including zero. Percent changes use percentage points. Other units are proportion, number, ratio, count and category. Counts require integral steps. A rate can declare `ratio_of` with numerator and denominator count ids. Changing a count recomputes dependent rates. A direct rate correction leaves counts fixed. For a category supply `kind` of `category` and `alternatives` in place of the grid. Equality and inequality distinguish booleans from numbers. Document any dependencies that the rule cannot represent as limits.
 
-After Stage 4 lock, the Gate Runner runs `harness fragility "$run"`. The report binds both results and the lock, uses the saved Track A baseline and skips infeasible changes. A flip is the nearest tested step per variable. Equal distances favor the negative step and record the tie. Categories have no distance ordering. A no-flip result covers only the approved grid. Missing inputs, infeasible values, rounding that changes the action or disagreement between tracks can make the assessment unavailable. Review the recorded reason. Resolve contradictory denominators or actions at their source.
+After Stage 4 lock, the Gate Runner runs `harness fragility "$run"`. The report binds both results and the lock, uses the saved Track A baseline and skips infeasible changes. A flip is the nearest tested step per variable. Equal distances favor the negative step and record the tie. Categories have no distance ordering. A no-flip result covers only the approved grid. Missing inputs, infeasible values, rounding that changes the action or disagreement between tracks can make the assessment unavailable. Rounding keeps the action on the saved values as the baseline, and Gate 5 enforces it. Review the recorded reason. Resolve contradictory denominators or actions at their source.
 
 Use `decision_action` in the submission for the actual action if `decision` contains prose. Present hypothetical actions only in the limits. An optional `stage5/post_hoc_ranges.json` has schema_version 1 and ranges for additional ids of the locked rule. Rerun fragility and say “post hoc” in the conclusion. The report compares rule and ranges to the last lock before the earliest live result or Stage 4 gate attempt. Changed or removed ranges appear in `withdrawn`. Post hoc results do not contribute to the overall finding.
 
@@ -263,7 +261,7 @@ These mean above the peer rate, at least 2 percentage points above it, and above
 
 The report adds `comparisons` for these rules. Each row gives both values, the exact `gap` between the input and its limit, `action_at_limit` for a tie and `action_past_limit` just beyond it. Other inputs stay fixed. A null action means the unit cannot take that value. For counts, `action_past_limit` uses the next whole number beyond the limit, and a limit between whole numbers has no tie, so `action_at_limit` is null. The gap is arithmetic on the saved Track A result. It says nothing about likelihood. If the rule changes after execution, its rows are post hoc and the earlier comparisons appear in `withdrawn_comparisons`. Disclose both in the conclusion.
 
-Declare ranges on either input or both to test sourced changes, and pair them to test joint changes. If no range has a defensible size, set `ranges` to an empty list. This is allowed only with a comparison. The report then shows the current gap, `overall` is `not_assessable` and no robustness claim is supported. The sensitivity sweep covers both sides of a comparison and tracks margins and ratios as thresholds for relock. The monitor tests one saved metric against a fixed number. It refuses a hold whose number is the margin or ratio of a comparison on that metric. Save the gap as its own result field to monitor it, or review that hold manually.
+Declare ranges on both inputs. Pair them to test joint changes. The sensitivity sweep covers both sides of a comparison and tracks margins and ratios as thresholds for relock. The monitor tests one saved metric against a fixed number. It refuses a hold whose number is the margin or ratio of a comparison on that metric. Save the gap as its own result field to monitor it, or review that hold manually.
 
 ### Optional joint changes
 
@@ -341,6 +339,7 @@ Run `harness holds "$run"` before critique to surface warnings. After sign-off a
 | ADV_MISSING, ADV_INVALID, ADV_UNKNOWN_FIXTURE | Supply coverage, correct the latest declaration or reword flagged prose in a numbered successor. |
 | ADV_SEED_MISMATCH, ADV_ORACLE_MISMATCH | Regenerate the selected inputs and check the independent answers. Use hand-worked cases for other designs. |
 | FRAG_RULE_FIXTURE_MISMATCH | Check the priority branch, evidence pointer and worked answer. |
+| FRAG_DISAGREEMENT_UNDISCLOSED | State `tracks_disagree` and what each track found in a new conclusion version. |
 | SENS_MISSING, SENS_STALE | Run sensitivity again before review. |
 | SENS_UNEXPECTED_TRANSITION | Inspect the saved transition, correct the rule or justified order, then rerun. |
 | SENS_THRESHOLD_RELOCK | Version the Stage 1 decision and obtain a new Stakeholder lock. Repeat downstream stages. |
@@ -393,3 +392,38 @@ Use a separate `--ledger PATH` for simulations. For a written owner decision or 
 See [monitoring](monitoring.md) for one registered hold, the local review outbox and the independent missed-run check.
 
 See [optional harness modes](harness_modes.md) for model verification, experiment intake, root cause, tradeoffs and supported combinations.
+
+
+## Independent Stage 5 replay
+
+Keep `stage5/holds.json` even when empty. Register an active watch condition or put a plain sentence of at least four words in `no_holds_reason` in the submission or `stage5/holds_declaration.json`. Repeat that sentence verbatim in `stage5_conclusion.md`, for example “The trial has ended permanently.” Preserve all existing restrictions.
+
+Each builder recomputes sensitivity from their own Stage 4 measurements. Save `stage5/fragility_track_a.sql` and `stage5/fragility_track_b.R` with corresponding `fragility_track_a.json` and `fragility_track_b.json`. Include all four files and any holds declaration in the critique and identity. The regular `fragility.json` remains required.
+
+Each JSON record has `track` (A or B), `language` (SQL or R), `source` and `script` (each an object with run-relative `path` and `sha256`), `inputs` (input name to baseline value, exact numeric values as decimal strings) and `results`. The SQL query receives JSON strings bound as `:inputs` and `:design` and returns one JSON cell. The isolated R script reads `inputs.json` and `design.json` and prints one JSON object. Design is the locked ranges declaration. Only the results object goes to stdout or the SQL cell.
+
+For the [small flip fixture](../gates/tests/data/v3/fragility/small_flip.json), the results object is `{"baseline_action":"expand","nearest_change_actions":["hold_steady"],"nearest_changes":[{"change":"-0.2","value":"79.9"}]}`. Use range order followed by pair order. Copy the shape of `nearest_flip` for each change. Use null for both entries when no flip exists. Compute the values independently. Gate 5 replays both scripts, compares each result to the locked grid and requires agreement on the baseline, its reason and every nearest-change action. A mode fallback does not lift this requirement, apart from [one exception](#mode-fallback-and-the-sweeps). Reviewers check for hard-coded answers.
+
+When the evidence cannot support a movement test, both sweeps record that finding. Use null for every nearest change and add `reason`. Both tracks must reach the same reason.
+
+| Reason | `inputs` passed to the script | `baseline_action` |
+|---|---|---|
+| `input_missing` | An empty object, because a saved field is absent. | null |
+| `baseline_infeasible` | The saved values, including the null or impossible one. | null |
+| `rounding_changes_baseline` | The saved values, where an exact ratio selects another action. | The action on the saved values |
+
+```json
+{"baseline_action":null,"nearest_change_actions":[null],"nearest_changes":[null],"reason":"input_missing"}
+```
+
+Rounding leaves a baseline in place. With a bar of 80%, a saved 80% from 7,996 of 10,000 selects `expand`, though the exact 79.96% would not. `fragility.json`, both sweeps and Gate 5 all keep `expand`, the action Stage 4 saved, and give the reason.
+
+```json
+{"baseline_action":"expand","nearest_change_actions":[null],"nearest_changes":[null],"reason":"rounding_changes_baseline"}
+```
+
+### Mode fallback and the sweeps
+
+A controlling mode can fall back to its own safe action, for example `within_chance`, `no_lift` or `builds_straddle_bar`. The Stage 4 gate's `stage4.modes.action` is then the decision. `fragility.json` records `mode_fallback`, and the ranges describe the measured rule only. Gate 5 skips the comparison with the rule's baseline and its decision trace. It still replays both sweeps, requires them to agree and requires `decision_action` to match the mode. Write “measured rule” in any robustness claim. Mode B never controls the action, so its ordinary rule still applies.
+
+The one exception is `builds_straddle_bar`. There the builds sit on opposite sides of the bar within the reviewed tolerance, so honest sweeps can select different actions. Both tracks still need a baseline. `fragility.json` records each track's finding under `track_disagreement`. State `tracks_disagree` in the conclusion with what each track found, and make no robustness claim. A straddle in the model or trial beneath a valuation counts too. Under every other reason, including `within_chance` and `attribution_disagreement`, resolve a difference at its source and repeat Stage 4.
