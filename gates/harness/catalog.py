@@ -298,7 +298,7 @@ def validate(root, stage=2, approval=None):
             if declaration:
                 allowed.update(quantities(declaration[2]))
 
-    hint = (". Record the owner's corrected value on a whole PARAM <name> <value> line "
+    hint = (". Record the Stakeholder's corrected value on a whole PARAM <name> <value> line "
             "in the latest Stage 1 round or decision before locking" if stage == 1 else "")
     artifacts = ([(root / f"stage{stage}/lock.json", approval)] if approval is not None
                  else prose(root, stage, expected))

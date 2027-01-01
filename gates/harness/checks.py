@@ -7,7 +7,7 @@ from pathlib import Path
 from gates import lineage, root_cause, commitments, sensitivity, fragility, holds, lock_mode, review_identity, stage1_advisor
 from gates.common import sha256_file
 from . import catalog, modes
-from .files import base, capture_files, files, latest, next_path, read, require, save, stamp, versions, v31
+from .files import base, capture_files, files, latest, next_path, read, require, same_moment, save, versions, v31
 from .tracks import expected, run_tracks
 
 
@@ -43,7 +43,7 @@ def review(root, stage, label, subjects, gate_time):
         meta = latest(logs, f"{name}.json")
         data, stdout = capture_files(meta, (name.split("_")[1],))
         start = data["start_epoch_ns"]
-        require(type(start) is int and 0 < start < gate_time and data["start"] == stamp(start)
+        require(type(start) is int and 0 < start < gate_time and same_moment(data["start"], start)
                 and path.stat().st_mtime_ns < gate_time, "review must precede gate")
         require(path.read_bytes().removesuffix(b"\n") == stdout.read_bytes().removesuffix(b"\n"),
                 f"{path.name} differs from captured stdout")
@@ -291,18 +291,46 @@ def _schema_tables(catalog_dict):
     tables = {}
     for obj in catalog_dict.get("objects", []):
         if obj.get("type", "table") in ("table", "view") and not obj.get("unreadable"):
-            tables[obj["name"].lower()] = {col["name"].lower() for col in obj.get("columns", [])}
+            tables[lineage.identifier(obj["name"])] = {lineage.identifier(col["name"]) for col in obj.get("columns", [])}
     extra = catalog_dict.get("tables", {})
     if isinstance(extra, list):
         extra = {item["name"]: item for item in extra}
     for name, columns in extra.items():
         if isinstance(columns, dict):
             columns = columns.get("columns", [])
-        tables[name.lower()] = {str(col["name"] if isinstance(col, dict) else col).lower() for col in columns}
+        tables[lineage.identifier(name)] = {lineage.identifier(str(col["name"] if isinstance(col, dict) else col)) for col in columns}
     for source in catalog_dict.get("sources", {}).values():
         for name, fields in _schema_tables(source).items():
             tables.setdefault(name, set()).update(fields)
     return tables
+
+
+def split_name(name, tables):
+    """Split a written `table.field` into (table, field). The table is "" for a bare field.
+
+    Names such as Sepal.Length hold dots themselves, so the catalog decides where a table ends."""
+    for i, char in enumerate(name):
+        if char == "." and name[i+1:] in tables.get(name[:i], ()):
+            return name[:i], name[i+1:]
+    if any(name in fields for fields in tables.values()):
+        return "", name
+    owner, _, field = name.rpartition(".")
+    return owner, field
+
+
+def in_catalog(name, is_table, tables):
+    owner, field = split_name(name, tables)
+    if is_table and (not owner or name in tables):
+        return name in tables
+    return field in tables.get(owner, ()) if owner else any(field in fields for fields in tables.values())
+
+
+def declared_names(stage1_decision_text, tables):
+    """Read the Stage 1 declarations. A note after a catalog name, as in "delay (minutes)", is not part of the name."""
+    for name, is_table in declarations(stage1_decision_text):
+        plain = re.sub(r"[ `*]*\([^()]*\)$", "", name)
+        noted = not in_catalog(name, is_table, tables) and in_catalog(plain, is_table, tables)
+        yield plain if noted else name, is_table
 
 
 def declarations(stage1_decision_text):
@@ -325,7 +353,7 @@ def declarations(stage1_decision_text):
                     continue
                 items.extend(re.split(r",|\band\b", bullet[1]))
         for item in items:
-            name = item.strip(" .`*").lower()
+            name = lineage.identifier(item.strip(" .`*"))
             if not name:
                 continue
             yield name, kind.startswith("table")
@@ -335,17 +363,13 @@ def _declared_schema_checks(stage1_decision_text, tables):
     """Return (checked_count, has_missing) for Stage 1 schema references."""
     fields = set().union(*tables.values()) if tables else set()
     checked = 0
-    for name, is_table in declarations(stage1_decision_text):
+    for name, is_table in declared_names(stage1_decision_text, tables):
         checked += 1
-        if "." in name:
-            table, field = name.split(".", 1)
-            if field not in tables.get(table, set()):
-                return checked, True
-        elif name not in (tables if is_table else fields):
+        if not in_catalog(name, is_table, tables):
             return checked, True
     if checked == 0:
         for ident in re.findall(r"`([A-Za-z_][\w.]*)`", stage1_decision_text):
-            low = ident.lower()
+            low = lineage.identifier(ident)
             if low in tables or low in fields:
                 checked += 1
     return checked, False
@@ -409,13 +433,23 @@ def field_populations(question):
     return result
 
 
-def mentions(text, names):
+def mentions(text, tables):
     """Find each field name in text. Yield the table written before it or None, the name, and the match.
 
-    A name before a dot is a table, even when a column shares it."""
+    A name before a dot is a table, even when a column shares it. A source ID can add a hyphen to a table name.
+    Two columns can differ only in the case of an accented letter. Without an exact match, the other spelling counts."""
+    names = set().union(*tables.values())
+    owners = "|".join([re.escape(t) for t in sorted(tables, key=len, reverse=True) if not re.fullmatch(r"\w+", t)] + [r"\w+"])
     for name in names:
-        for match in re.finditer(rf"(?:(?<!\w)(\w+)\.)?(?<!\w){re.escape(name)}(?!\.?\w)", text, re.I):
-            yield match[1] and match[1].lower(), name, match
+        # Preserve the actual SQL identifier. Accept omitted padding only if no exact spelling takes precedence.
+        spelling = name.strip() if name.strip() and name.strip() not in names else name
+        for match in re.finditer(rf"(?:(?<!\w)({owners})\.)?(?<!\w){re.escape(spelling)}(?!\.?\w)", text, re.I):
+            whole = lineage.identifier(match[0])
+            written = whole[len(match[1]) + 1:] if match[1] else whole
+            if match[1] and whole in names:  # Sepal.Length names one column, not the length of a table.
+                continue
+            if written == name or written not in names:
+                yield match[1] and lineage.identifier(match[1]), name, match
 
 
 # An ordinary word such as "remarks" can equal a column name. Names like delay_min or ArrDelay cannot be prose.
@@ -427,8 +461,6 @@ def missingness_scope(question, tables, declared, covered, selectors):
 
     A name written with its table means that table alone. A bare name means every table that has the field,
     unless the question or Stage 1 names its table or a condition line already covers it."""
-    names = set().union(*tables.values())
-
     def homes(fields):
         return {(table, field) for table in tables for field in fields if field in tables[table]}
 
@@ -440,7 +472,7 @@ def missingness_scope(question, tables, declared, covered, selectors):
         holds it for the tables of its line."""
         spans = [m.span() for m in re.finditer("`[^`]+`", text)]
         found = [(owner, field, match, any(start < match.start() < end for start, end in spans))
-                 for owner, field, match in mentions(text, names)]
+                 for owner, field, match in mentions(text, tables)]
 
         def alone(match):
             return (listed and re.search(r"(?:^|[\n,;:]|\band)\s*$", text[:match.start()], re.I)
@@ -470,10 +502,10 @@ def missingness_scope(question, tables, declared, covered, selectors):
 
     first, first_bare = set(), set()
     for name, is_table in declared.items():
-        if not is_table:  # A Stage 1 item can carry a note, as in "delay (minutes)".
+        if not is_table:
             pairs, bare = named(name)
             first |= pairs
-            first_bare |= bare if "." not in name else set()
+            first_bare |= bare if not split_name(name, tables)[0] else set()
 
     def fields(pairs):
         return {field for _, field in pairs}

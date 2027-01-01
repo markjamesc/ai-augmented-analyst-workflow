@@ -56,13 +56,12 @@ rc2 review M6: what is checked is what is done, not what is declared.
 """
 from __future__ import annotations
 
-import csv
 import io
 import os
 import re
 
 from gates import sql_preflight as SP
-from gates.common import PLACEHOLDER_RE, load_json_strict, safe_rel, sha256_file, text
+from gates.common import PLACEHOLDER_RE, csv_records, load_json_strict, safe_rel, sha256_file, text
 
 CONTRACT = "artifacts/stage3/check_contract.json"
 SCOPES = ("snapshot", "fixtures", "both")
@@ -82,9 +81,10 @@ def _csv_text(t):
     """rc11: (header, rows) of CSV text written by a traced producer run, or None."""
     if t is None:
         return None
-    rd = csv.DictReader(io.StringIO(t))
-    rows = list(rd)
-    return list(rd.fieldnames or []), rows
+    try:
+        return csv_records(io.StringIO(t.removeprefix("\ufeff"), newline=""))
+    except ValueError:
+        return None
 
 
 def _csv(root, ref):
@@ -93,10 +93,11 @@ def _csv(root, ref):
     full = safe_rel(root, p) if text(p) else None
     if full is None or not os.path.isfile(full):
         return None
-    with open(full, encoding="utf-8", newline="") as fh:
-        rd = csv.DictReader(io.StringIO(fh.read()))
-        rows = list(rd)
-        return list(rd.fieldnames or []), rows
+    try:
+        with open(full, encoding="utf-8-sig", newline="") as fh:
+            return csv_records(fh)
+    except (ValueError, OSError):
+        return None
 
 
 def _num(v):

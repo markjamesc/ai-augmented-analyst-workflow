@@ -51,16 +51,22 @@ writeLines('[{"id":"edge","answer":1}]', file.path(args[4], "b.json"))
 
 
 class SyntheticRun:
-    def setUp(self):
+    def workspace(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.home = Path(tmp.name)
+        reviewers = []
         for tool in ("claude", "codex"):
+            reviewers.append(tool)
             shim = self.home / tool
             shim.write_text('#!/bin/sh\nif [ "$#" -eq 0 ]; then cat; else printf "%s\\n" "$1"; fi\n')
             shim.chmod(0o755)
+        self.design_tool, self.track_tool = reviewers
         self.root = self.home / "case"
         self.note = self.home / "brief"
+
+    def setUp(self):
+        self.workspace()
         self.note.write_text("Require 95% in June 2026.")
         db = self.home / "db"
         with contextlib.closing(sqlite3.connect(db)) as c:
@@ -152,10 +158,11 @@ class SyntheticRun:
                 self.put("stage3/adversarial.json", sensitivity.DEFAULT),
                 self.put("stage3/plausible_ranges.json", fragility.DEFAULT)]
 
-    def review(self, subjects, n=1, verdict="PASS", stage=3, tool="claude", capture=True):
+    def review(self, subjects, n=1, verdict="PASS", stage=3, tool=None, capture=True, detail=""):
+        tool = tool or self.design_tool
         label = "review" if stage == 3 else "critique"
         suffix = "" if n == 1 else f"_v{n}"
-        body = f"VERDICT: {verdict}\n" + "\n".join(map(sha256_file, subjects))
+        body = f"VERDICT: {verdict}\n" + detail + "\n".join(map(sha256_file, subjects))
         time.sleep(.005)
         if capture:
             self.cli("review", "--stage", stage, "--tool", tool, "--prompt", self.note,
@@ -173,6 +180,13 @@ class SyntheticRun:
         self.put("stage4/track_b.R", r)
         for t in "ab":
             self.put(f"stage4/track_{t}_result.json", {"answer": 1})
+        self.capture_track_review("VERDICT: PASS\nsynthetic review")
+        if manifest:
+            self.put("stage4/runners.json", {
+                "track_a": {"cmd": ["python3", "stage4/run_track_a.py"], "results": "a.json"},
+                "track_b": {"cmd": ["Rscript", "stage4/track_b.R"], "results": "b.json"}})
+
+    def capture_track_review(self, body):
         # Some test containers deny ptrace. Exercise the same argv and real CLI
         # shim there, substituting only the tracer in this temporary test PATH.
         probe = subprocess.run(["strace", "true"], capture_output=True)
@@ -182,11 +196,7 @@ class SyntheticRun:
             tracer.chmod(0o755)
         with patch.dict(os.environ, PATH=str(self.home) + os.pathsep + os.environ["PATH"]):
             self.cli("tool-run", "--name", "track_b_codex", "--prompt", self.note, "--model", "fake",
-                     "--effort", "high", "--strace", "--", self.home / "codex", "VERDICT: PASS\nsynthetic Codex CLI")
-        if manifest:
-            self.put("stage4/runners.json", {
-                "track_a": {"cmd": ["python3", "stage4/run_track_a.py"], "results": "a.json"},
-                "track_b": {"cmd": ["Rscript", "stage4/track_b.R"], "results": "b.json"}})
+                     "--effort", "high", "--strace", "--", self.home / self.track_tool, body)
 
     @contextlib.contextmanager
     def fork_run(self):

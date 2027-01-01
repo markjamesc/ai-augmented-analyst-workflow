@@ -158,6 +158,20 @@ class SameRecordEdges(Assessed):
         report = self.assess(self.run_root(), self.nodes, [(a, b, join, card, text)], keys)
         return "LINEAGE_UNIT_MISMATCH" in report["edges"][0]["defects"]
 
+    def test_repeated_joins_scan_once_per_assessment(self):
+        edges = [("delay", "late", ["id"], "1:1", "Read both"),
+                 ("late", "delay", {"id": "id"}, "1:1", "Read both"),
+                 ("late", "delay", ["day"], "1:1", "Same day"),
+                 ("late", "delay", ["day"], "n:n", "Same day")]
+        with patch.object(lineage, "_join", wraps=lineage._join) as scan:
+            for run in (1, 2):
+                report = self.assess(self.run_root(), self.nodes, edges)
+                defects = [e["defects"] for e in report["edges"]]
+                self.assertEqual(defects[:2], [[], []])
+                self.assertIn("LINEAGE_M2M_JOIN", defects[2])
+                self.assertNotIn("LINEAGE_M2M_JOIN", defects[3])
+                self.assertEqual(scan.call_count, 3 * run)
+
     def test_same_record_needs_no_conversion(self):
         for join in (["id"], {"id": "id"}, [["id", "id"]], [{"from": "id", "to": "id"}]):
             self.assertFalse(self.mismatch("delay", "late", join), join)

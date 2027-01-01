@@ -2,6 +2,14 @@
 
 All notable changes to this design draft are recorded here. Dates are America/Chicago.
 
+## v3.1.2 (2027-01-01)
+
+1. Stages 1 and 2 take their locks from the Stakeholder round. Use a separate live Stakeholder or the simulated lock in simulation. The Parent handles repairs and locks Stages 3 and 4. Request the owner's `signed off` only after Gate 5 passes.
+2. Init refuses SQLite snapshots with pending WAL data, including databases reached through links. Input errors name stray files. Source imports handle long quoted CSV fields. Evidence readers reject malformed rows and duplicate headers while allowing a leading unnamed row index.
+3. Feasibility recognizes dotted columns, hyphenated source names, accented names and notes beside required fields. It checks padded column names in questions and checks the actual keys when an export lacks a unique index. Lineage counts coverage once per key group and checks repeated joins once per assessment.
+4. Stage 4 reads UTF-8 in R while keeping C sort order. Trace checks recognize anonymous temporary files and sandbox shutdown. Numeric comparisons preserve large integer differences and report mismatches for finite versus infinite values. Captures and locks remain valid across time zones.
+5. Plumbing now includes stress cases, owner contact checks and a five-stage repair rehearsal. The full suite also rehearses a wait decision and an ordinary CSV decision. A rehearsal announces when the host cannot run the real Stage 4 sandbox. Replay continues to accept v3.1.1 evidence.
+
 ## v3.1.1 (2026-12-31)
 
 1. Post-lock lineage now checks each field on the same rows as feasibility. Fields blank outside an `Across rows where` population, such as a cancellation code on flights that flew, no longer trigger `field_majority_missing`, `LINEAGE_MISSINGNESS`, `LINEAGE_UNPOPULATED` or `LINEAGE_DRIFT`. A field also named for all rows, or on no such line, is still checked over the whole table. Missingness and drift follow the populations in every run, as feasibility does. The majority test still applies only from v3.1.0.

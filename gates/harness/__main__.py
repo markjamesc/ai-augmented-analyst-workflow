@@ -27,6 +27,8 @@ def init(root, args):
     report = workflow()
     require(report["version_check"] == "PASS", report["version_output"])
     require(not root.exists() or not any(root.iterdir()), "init needs an empty directory")
+    if args.db:
+        lineage.check_closed(args.db)
     for name in ["input", "gates/attempts", "logs/reviews", "logs/stakeholder",
                  *(f"stage{i}" for i in range(1, 6))]:
         (root / name).mkdir(parents=True)
@@ -325,7 +327,11 @@ def main(argv=None):
     a = parser().parse_args(argv[:split])
     if a.action == "plumbing":
         import unittest
-        suite = unittest.defaultTestLoader.loadTestsFromName("gates.tests.test_v31_plumbing")
+        suite = unittest.defaultTestLoader.loadTestsFromNames([
+            "gates.tests.test_v31_plumbing", "gates.tests.test_v312_stress",
+            "gates.tests.test_v312_procedure", "gates.tests.test_v312_review",
+            "gates.tests.test_v312_rehearsal.Rehearsal.test_repair",
+        ])
         return int(not unittest.TextTestRunner().run(suite).wasSuccessful())
     try:
         if a.action == "replay":  # Never lock or log in the original run. Sealed paths are refused before resolving.

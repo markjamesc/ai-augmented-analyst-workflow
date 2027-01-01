@@ -26,6 +26,8 @@ SPELLINGS = {"=": "==", "<>": "!="}
 def selects(value, op, literal):
     """Test one stored value. Missing or unreadable values never select a row."""
     if isinstance(literal, Decimal) and isinstance(value, float):
+        if literal == literal.to_integral_value():
+            return OPS[op](value, literal)
         return OPS[op](value, float(literal))  # A REAL column holds 0.1 as the nearest double, so round alike.
     if isinstance(literal, Decimal) and isinstance(value, int):
         return OPS[op](value, literal)
@@ -45,7 +47,6 @@ def selects(value, op, literal):
 def eligible_rows(schema, question):
     """Read `Across rows where field = value: fields` lines against the catalog."""
     tables = checks._schema_tables(schema)
-    names = set().union(*tables.values())
     found = []
     for denominator, body in checks.field_populations(question):
         prefix = checks.ROWS_WHERE.match(denominator)
@@ -61,13 +62,12 @@ def eligible_rows(schema, question):
             literal = raw[1:-1].strip() if raw[0] in "'\"" else Decimal(raw)
             op = SPELLINGS.get(op, op)
             valid(isinstance(literal, Decimal) or literal and op in ("==", "!="), "order comparisons need a number")
-            owner, _, name = field.lower().rpartition(".")
-            terms.append((owner, name, op, literal))
+            terms.append((*checks.split_name(lineage.identifier(field), tables), op, literal))
         used = {name for _, name, _, _ in terms}
         owners = [t for t in tables if used <= tables[t] and all(o in ("", t) for o, _, _, _ in terms)]
         # Keep the table with each field, because two tables can share a field name.
         fields, covers = set(), set()
-        for named, name, _ in checks.mentions(body, names):
+        for named, name, _ in checks.mentions(body, tables):
             homes = {(t, name) for t in owners if name in tables[t] and named in (None, t)}
             valid(homes, "every field must share a table with the condition fields")
             fields.add(name)
@@ -83,7 +83,7 @@ def plan(schema, decision, question):
     """Decide which (table, field) pairs are scored over all rows and which within eligible rows."""
     tables = checks._schema_tables(schema)
     names = set().union(*tables.values())
-    declared = dict(checks.declarations(decision))
+    declared = dict(checks.declared_names(decision, tables))
     groups = eligible_rows(schema, question)
     covered = set().union(*(g["covers"] for g in groups))
     selectors = set().union(*(g["selectors"] for g in groups))
@@ -102,11 +102,11 @@ def plan(schema, decision, question):
     checked = scope | covered
     terms = {}
     for name, is_table in declared.items():
-        owner, _, field = name.rpartition(".")
+        owner, field = checks.split_name(name, tables)
         absent = field not in (tables.get(owner, ()) if owner else names)
         if is_table or absent or any(f == field and owner in ("", t) for t, f in checked):
             terms[name] = is_table
-    qualified = {name.rpartition(".")[2] for name in declared if "." in name}
+    qualified = {field for owner, field in (checks.split_name(name, tables) for name in declared) if owner}
     for table, field in sorted(checked):
         if field not in qualified:
             terms.setdefault(field, False)
@@ -128,7 +128,7 @@ def check_views(schema, text):
     """Refuse a question that uses a view SQLite cannot read. Without a use, such a view is harmless."""
     known = checks._schema_tables(schema)
     broken = {obj["name"] for item in (schema, *schema.get("sources", {}).values()) for obj in item.get("objects", [])
-              if obj.get("unreadable") and obj["name"].lower() not in known}
+              if obj.get("unreadable") and lineage.identifier(obj["name"]) not in known}
     used = sorted(name for name in broken if re.search(rf"`{re.escape(name)}`|(?<!\w){re.escape(name)}\.\w", text, re.I))
     require(not used, "FEASIBILITY_VIEW_UNREADABLE " + ", ".join(used))
 
@@ -147,7 +147,7 @@ def check_populations(root):
         require(not unsourced, f"FEASIBILITY_CONDITION_UNSOURCED {', '.join(unsourced)} in {group['text']!r}. "
                 "Use a number from the brief or a Stage 1 PARAM")
     # A row is picked by its condition fields, so they are filled whether or not its readings arrived.
-    vouching = {(n["table"].lower(), n["reported_with"].lower()) for n in (lineage.current(root) or {}).get("nodes", [])
+    vouching = {(lineage.identifier(n["table"]), lineage.identifier(n["reported_with"])) for n in (lineage.current(root) or {}).get("nodes", [])
                 if "reported_with" in n}
     chosen = sorted({field for g in groups for table, field in g["selectors"] & vouching})
     require(not chosen, "FEASIBILITY_CONDITION_INVALID lineage reported_with needs a reading, not a condition field: "
@@ -160,7 +160,7 @@ PERIODS = ("analysis_period", "period", "bucket", "year_month", "month", "quarte
 def period_column(columns):
     """Name a column that holds analysis periods. Dates and timestamps say when a reading was taken,
     so they count as periods only when declared."""
-    names = {c.lower(): c for c in sorted(columns)}
+    names = {lineage.identifier(c): c for c in sorted(columns)}
     return next((names[c] for c in PERIODS if c in names),
                 next((names[c] for c in names if c.endswith("_period")), None))
 
@@ -183,8 +183,8 @@ def repeats(db, table_sql, clock, where=""):
 
 def analysis_periods(db, table_sql, columns, declared=(), where=""):
     """Name the columns whose periods are tested. A declared clock comes first, but only when its values repeat."""
-    known = {c.lower() for c in columns}
-    found = [c for c in declared if c and c.lower() in known and repeats(db, table_sql, c, where)]
+    known = {lineage.identifier(c) for c in columns}
+    found = [c for c in declared if c and lineage.identifier(c) in known and repeats(db, table_sql, c, where)]
     return found or [c for c in (period_column(columns),) if c]
 
 
@@ -238,6 +238,50 @@ def count_gaps(db, table, fields, group=None, clocks=None, reported_with=None):
             for field, gaps, blanks in zip(fields, found[::2], found[1::2])}
 
 
+def orphaned(db, tables):
+    """Name the tables whose rows break a declared foreign key.
+
+    SQLite stops with an error when the parent key has no unique index, which many exports lose. The values still
+    settle it. Every key must be unique in the parent, and every reference must be found there."""
+    def broken(table):
+        keys = {}
+        for number, _, parent, child, target, *_ in db.execute(f"PRAGMA foreign_key_list({quote(table)})"):
+            keys.setdefault((number, parent), []).append((child, target))
+        for (_, parent), pairs in keys.items():
+            info = list(db.execute(f"PRAGMA table_xinfo({quote(parent)})"))
+            columns = {lineage.identifier(row[1]) for row in info}
+            # A different key on the same table may still reference a valid implicit primary key.
+            if all(target is None for _, target in pairs):
+                primary = [row[1] for row in sorted(info, key=lambda row: row[5]) if row[5]]
+                if len(primary) == len(pairs):
+                    pairs = [(child, key) for (child, _), key in zip(pairs, primary)]
+            used = " AND ".join(f"c.{quote(child)} IS NOT NULL" for child, _ in pairs)
+            references = f"SELECT 1 FROM {quote(table)} AS c WHERE {used}"
+            if all(target and lineage.identifier(target) in columns for _, target in pairs):
+                theirs = ", ".join(quote(target) for _, target in pairs)
+                held = " AND ".join(f"{quote(target)} IS NOT NULL" for _, target in pairs)
+                found = f"SELECT {theirs} FROM {quote(parent)} WHERE {held}"
+                if db.execute(f"{found} GROUP BY {theirs} HAVING count(*) > 1 LIMIT 1").fetchone():
+                    return True
+                # SQLite applies the parent's collation and affinity. Unary plus removes the child's affinity.
+                match = " AND ".join(f"p.{quote(target)} = +c.{quote(child)}" for child, target in pairs)
+                references = (f"SELECT 1 FROM {quote(table)} AS c LEFT JOIN {quote(parent)} AS p ON {match} "
+                              f"WHERE {used} AND p.{quote(pairs[0][1])} IS NULL")
+            if db.execute(references + " LIMIT 1").fetchone():
+                return True
+        return False
+
+    for table in tables:
+        try:
+            failed = db.execute(f"PRAGMA foreign_key_check({quote(table)})").fetchone()
+        except sqlite3.OperationalError as exc:
+            if "foreign key mismatch" not in str(exc):
+                raise
+            failed = broken(table)
+        if failed:
+            yield table
+
+
 def assess(db, schema, decision, question, *, sources=None, majority=False, graph=None):
     """Score each term. Sources are (connection, catalog, source ID). The graph supplies declared periods and blanks."""
     tables, scope, groups, terms = plan(schema, decision, question)
@@ -246,7 +290,7 @@ def assess(db, schema, decision, question, *, sources=None, majority=False, grap
     relations = {}
     broken = set()
     for conn, metadata, *source in sources or [(db, schema)]:
-        broken.update((conn, row[0].lower()) for row in conn.execute("PRAGMA foreign_key_check"))
+        broken.update((conn, table) for table in orphaned(conn, checks._schema_tables(metadata)))
         clocks, reported_with = lineage.field_rules(graph, *source)
         for table, fields in checks._schema_tables(metadata).items():
             relations.setdefault(table, []).append((conn, fields, clocks(table), reported_with))
@@ -272,7 +316,7 @@ def assess(db, schema, decision, question, *, sources=None, majority=False, grap
     checked = scope.union(*(g["covers"] for g in groups))
     rows = []
     for term, is_table in sorted(terms.items()):
-        owner, _, field = term.rpartition(".")
+        owner, field = checks.split_name(term, tables)
         targets = [term] if is_table else [owner] if owner else sorted(t for t, f in checked if f == field)
         failures, companions = set(), set()
         conditions = [g for g in groups if not is_table and any((t, field) in g["covers"] for t in targets)]

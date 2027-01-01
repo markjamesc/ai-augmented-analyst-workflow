@@ -5,6 +5,7 @@ An unrun gate is not PASS. A gate never PASSes on missing input.
 """
 from __future__ import annotations
 
+import csv
 import datetime
 import hashlib
 import json
@@ -21,6 +22,24 @@ HEX64 = re.compile(r"^[0-9a-f]{64}$")
 
 class ToolError(Exception):
     """The gate could not be run (missing executor, unreadable environment). Not an analysis verdict."""
+
+
+def csv_records(stream):
+    """Read a rectangular CSV without letting DictReader overwrite duplicate columns.
+
+    One blank name is allowed, because R's write.csv and pandas leave the row number unnamed."""
+    reader = csv.DictReader(stream, strict=True)
+    try:
+        header = reader.fieldnames
+        if (not header or len(set(header)) != len(header)
+                or any(not name.strip() for name in (header[1:] if header[0] == "" and len(header) > 1 else header))):
+            raise ValueError("Missing or duplicate CSV column")
+        rows = list(reader)
+    except csv.Error as exc:
+        raise ValueError(f"Invalid CSV at line {reader.line_num}: {exc}") from exc
+    if any(None in row or None in row.values() for row in rows):
+        raise ValueError("CSV row width differs from header")
+    return header, rows
 
 
 def now_utc():

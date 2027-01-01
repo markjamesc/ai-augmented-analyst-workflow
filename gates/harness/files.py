@@ -36,6 +36,15 @@ def stamp(ns):
     return datetime.fromtimestamp(ns // 10**9).astimezone().isoformat()
 
 
+def same_moment(label, ns):
+    """Compare a recorded local time with its clock value. A later check may run in another time zone."""
+    try:
+        moment = datetime.fromisoformat(label)
+    except (TypeError, ValueError):
+        return False
+    return moment.tzinfo is not None and moment.timestamp() == ns // 10**9
+
+
 def timing(root, event):
     require(not re.search(r"[\r\n]", event), "invalid timing event")
     require(not (root / "timings.log").is_symlink(), "invalid timing log")

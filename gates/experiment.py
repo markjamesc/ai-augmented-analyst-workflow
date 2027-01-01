@@ -8,7 +8,7 @@ import sqlite3
 from statistics import NormalDist
 
 from gates import fragility, handoff, project_provenance as PP, sql_select_only, stakeholder as SH, techlock
-from gates.common import gate_record_read, ref_current, safe_rel, sha256_file, text
+from gates.common import csv_records, gate_record_read, ref_current, safe_rel, sha256_file, text
 
 SUMMARY = "experiment_summary"
 RESULT = "experiment_result"
@@ -196,8 +196,11 @@ def bar(p, values):
 def read_rows(g, ref):
     require(ref_current(g.root, ref) and g.use(ref["path"]) == ref, "Stale experiment CSV")
     with open(safe_rel(g.root, ref["path"]), encoding="utf-8-sig", newline="") as stream:
-        rows = list(csv.DictReader(stream, strict=True))
-    require(rows and all(None not in r and None not in r.values() for r in rows), "Malformed experiment CSV")
+        try:
+            _, rows = csv_records(stream)
+        except ValueError as exc:
+            raise ValueError(f"Malformed experiment CSV: {exc}") from exc
+    require(rows, "Malformed experiment CSV")
     return rows
 
 

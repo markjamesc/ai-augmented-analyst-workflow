@@ -24,7 +24,7 @@ Gate 1 scans the latest Stakeholder logs for both stages. If it flags the previo
 
 ## Stage 2 handoff
 
-Before lock, share definitions, declared keys, value-free transformations and structural lineage only. Remove defaults and examples that contain data. If the schema confirms the framing without a material surprise, the Parent can record a short confirmation and lock the first round. Once a Stage 2 log exists, every new round requires the Stakeholder.
+Before lock, share definitions, declared keys, value-free transformations and structural lineage only. Remove defaults and examples that contain data. Use a short Stakeholder confirmation when the schema matches. Each new round requires a fresh Stakeholder lock.
 
 After lock, run project G2F or `python3 -m gates.harness feasibility "$run"`. The slim check uses the frozen snapshot digest and schema for freshness and drift, table and field population for coverage, declared SQLite foreign keys for join integrity and a missingness check for referenced fields. It cannot infer a source refresh deadline or an undeclared join. Review those separately against the locked definitions.
 

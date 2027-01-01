@@ -2,7 +2,7 @@
 
 Stage 1 can use an [optional commitment ledger](docs/hardened_harness.md#optional-commitment-ledger). The Designer receives a filtered view of past commitments and active holds. Only the Stakeholder can confirm a proposed value. The owner retains the full request index.
 
-**v3.1.1** builds on **v3.1.0**, **v3.0.0** and **v2.0.0**. Run `python3 -m gates.version_check` and `python3 -m gates.harness plumbing` to exercise the procedure locally with synthetic cases. The quick suite needs only Python and Git. Before a release, also [replay an old real run](docs/multi_source_lineage.md#release-replay). See the [release notes](CHANGELOG.md) and [stage checklist](docs/stages.md#v310-slim-run-checklist).
+**v3.1.2** builds on **v3.1.1**, **v3.1.0**, **v3.0.0** and **v2.0.0**. Run `python3 -m gates.version_check` and `python3 -m gates.harness plumbing` to exercise the procedure locally with synthetic cases. Plumbing needs Python, Git and Rscript with DBI, RSQLite, dplyr, tidyr, purrr, janitor and jsonlite. For a release check on Linux, set `GATES_REQUIRE_SANDBOX=1` and use a host that allows bubblewrap and strace. Before a release, also [replay an old real run](docs/multi_source_lineage.md#release-replay). See the [release notes](CHANGELOG.md) and [stage checklist](docs/stages.md#v310-slim-run-checklist).
 
 New runs require movement ranges for every decision input, separate SQL and R sensitivity checks, and an active watch condition or a disclosed reason for none. The [slim harness](docs/hardened_harness.md) records builder and reviewer identities. Stage 2 shares only structural information before lock and checks feasibility afterward. Stage 4 isolates each track with read-only inputs and records execution provenance separately from parity.
 
@@ -94,7 +94,7 @@ See the [role instructions](docs/roles/) for access and review duties.
 2. **Framing.** Agree on one question and define its terms using documented fields.
 3. **Design.** Set thresholds and test examples where a single record could change the decision.
 4. **Execution.** Compare independent SQL and R results on the same frozen inputs. Resolve discrepancies before sealing results.
-5. **Conclusion.** Trace each claim to evidence, apply the agreed rule and ask the owner to approve the recommendation.
+5. **Conclusion.** Trace each claim to evidence, apply the agreed rule and request the owner’s `signed off` only after Gate 5 passes.
 
 ## How to verify
 

@@ -55,6 +55,9 @@ Gate runs (G0 included), captures, promotes, seals and closes are done by the Ga
 - Never attach a template JSON (`*.example.json`) or any JSON with placeholder references as an input. Attach the adapted, real file or a prose summary (G0).
 
 ## Live Stakeholder chat (Stages 1 and 2)
+
+For a live run, use a Stakeholder other than the owner. If none is available, stop before intake. Only contact the owner for `signed off` after Gate 5 passes.
+
 The Stakeholder opens the request in plain words and gets no packet. In simulation the bot starts with the public brief and the persona the parent writes from it. Follow the [Stage 1 advisor procedure](stage1_advisor.md). Record the proposal, response and confirmations in `logs/stakeholder/stage1.md` in one round. The Gate Runner records the chat with the capture tool, never by hand:
 
 ```text
@@ -66,7 +69,7 @@ python3 -m gates.receipt check <root> --stage 1         # receipt card: bytes an
 ```
 
 - The text file holds the message exactly as it appears in the chat (copied from the chat record, not retyped). The tool writes `captures/stage<N>_chat/<id>.txt` once, read-only, computes its sha256 and regenerates `SHA256SUMS`.
-- Capture the Stakeholder's and the owner's messages the stage relies on (the parent's own questions may be captured too, speaker `lead`).
+- Capture the Stakeholder's messages the stage relies on (the parent's own questions may be captured too, speaker `lead`).
 - Register only statements you will cite. A statement's quote must be in its capture. Kinds: `brief_fact` (with the brief line), `preference`, `clarification`, `twist`, `rule_change`. Cite the brief or a Stakeholder statement for each Stage 1 number.
 - Bind the Stakeholder’s captured lock words to the checked hash of the final decision document (Stage 1) or framing (Stage 2). With `simulation_mode` on, the Stakeholder bot issues `SIMULATED_STAKEHOLDER_LOCK` at Stages 1, 2 and 5. With it off, only a real human Stakeholder lock passes.
 - A rehearsal uses `--run-kind rehearsal` and `--label "REHEARSAL MOCK"` on every capture.

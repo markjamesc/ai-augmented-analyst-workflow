@@ -3,7 +3,7 @@
 A role or stage may stop on a missing input or mapping (what a field value means, which entity is which, a code list,
 a unit) only after the item has been checked against the public files (schema, brief, public bundle) and found not
 derivable. A derivable item is recorded with its derivation and the work continues. Only a truly non-derivable item
-stops, and it is escalated to the owner.
+stops and returns to the Parent for reframing.
 
 A reply that stops on such an item says so with one line per item:  `MISSING INPUT: <item>`
 
@@ -13,7 +13,7 @@ Input: artifacts/derivability.json
               "search_terms": ["..."],              words for the item, searched in every public source (case-insensitive)
               "derivable": true | false,
               "derivation": "...", "derived_from": ["<public source path>"],          when derivable
-              "resolution": "continued" | "escalated_to_owner",
+              "resolution": "continued" | "returned_to_parent",
               "not_derivable_reason": "...", "escalated_at": "<ISO timestamp>",       when not derivable
               "term_hits_reviewed": [{"path", "why_not_derivable"}]}]}                  every public file that mentions a term
 
@@ -23,7 +23,7 @@ Checks:
   none needed for the verdict, no missing inputs, etc.). Reports like "none of the files define X" still count;
 - public sources are listed, current, and none is private or an answer key;
 - a derivable item records its derivation, cites public sources it was derived from, and continues;
-- a non-derivable item is escalated to the owner with a reason and timestamp, and explains, file by file, why each
+- a non-derivable item returns to the Parent with a reason and timestamp, and explains, file by file, why each
   public source that mentions one of its search terms still does not settle it. Otherwise it is treated as derivable:
   re-check the file, record the derivation and continue.
 """
@@ -120,9 +120,11 @@ def derivability_checks(g, root, raised=None, forbidden_prefixes=("private/",), 
             g.add(f"{lab} work continues", i.get("resolution") == "continued",
                   "a derivable item never stops a stage: resolution must be `continued`")
         elif i.get("derivable") is False:
-            g.add(f"{lab} escalated to the owner", i.get("resolution") == "escalated_to_owner" and _t(i.get("not_derivable_reason"))
+            # Retain earlier records without requiring new owner contact.
+            routed = i.get("resolution") in ("returned_to_parent", "escalated_to_owner")
+            g.add(f"{lab} stop recorded", routed and _t(i.get("not_derivable_reason"))
                   and isinstance(i.get("escalated_at"), str) and TIMESTAMP_RE.match(i["escalated_at"]) is not None,
-                  "a non-derivable item stops only with resolution `escalated_to_owner`, a reason and escalated_at")
+                  "a non-derivable item stops only with resolution `returned_to_parent`, a reason and escalated_at")
             rv = i.get("term_hits_reviewed") if isinstance(i.get("term_hits_reviewed"), list) else []
             explained = {r.get("path") for r in rv if isinstance(r, dict) and _t(r.get("why_not_derivable"))}
             open_hits = [p for p in hits if p not in explained]

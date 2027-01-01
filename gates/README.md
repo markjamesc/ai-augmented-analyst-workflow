@@ -172,7 +172,7 @@ re-checks every lower record directly.
 
 The R-equivalent checks inside G1, G2, G3 and G4d require the R receipts and operations ledgers with their existing
 field names (for example `ai2_independent_reconstruction`, `ai3_independent_red_team`) and the R Stage 4 evidence layout.
-Grok runs must produce those files, or the owner must approve a Grok-specific mapping. Weakening them is not allowed.
+Use the required files or a previously approved mapping. Stop if neither is available. Weakening them is not allowed.
 
 ## Case02 changes (0.3.0)
 

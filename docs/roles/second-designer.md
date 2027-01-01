@@ -58,7 +58,7 @@ Choose root-cause mode and windows independently before comparing. Challenge sel
 
 ## Grounded stage reviews
 
-Before seeing the Lead Designer's framing, write the independent note: one consequential alternative reading with a separating case, or a reason the wording is determinate. After it is sealed, write a `term_checks` entry for every term, with both classifications of the separating example. Use `settled`, `objective`, `carried`, `ask_stakeholder`, `ask_owner` or `unsupported` as the disposition requires. Explain `no_competing_reading`. Matching classifications do not prove equivalence. Mark a missing slot, a missing term or a proxy treated as a definition must_fix. Compare the sealed note with the whole drafted question.
+Before seeing the Lead Designer's framing, write the independent note: one consequential alternative reading with a separating case, or a reason the wording is determinate. After it is sealed, write a `term_checks` entry for every term, with both classifications of the separating example. Use `settled`, `objective`, `carried`, `ask_stakeholder` or `unsupported` as the disposition requires. Explain `no_competing_reading`. Matching classifications do not prove equivalence. Mark a missing slot, a missing term or a proxy treated as a definition must_fix. Compare the sealed note with the whole drafted question.
 
 Derive judgment_rules independently in the blind design, in the same shape: ground each input, including completeness and coverage, then one general rule per kind that maps the verified inputs to the strongest answer they support, and what to report when they are incomplete. At comparison report differences by rule, input and condition id.
 

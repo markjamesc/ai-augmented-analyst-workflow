@@ -5,6 +5,7 @@ import re
 import shutil
 import sqlite3
 import tempfile
+from fractions import Fraction
 from pathlib import Path
 
 from gates import lock_mode, provenance as prov
@@ -50,7 +51,14 @@ def compare(left, right, tolerances, location, field=None):
         if isinstance(limit, tuple):
             absolute, relative = limit
             limit = max(absolute, relative * max(abs(left), abs(right)))
-        require(abs(left - right) <= limit, f"{location}: numeric mismatch")
+        if not limit or math.inf in (abs(left), abs(right)):  # No tolerance reaches from a number to infinity.
+            equal = left == right
+        elif type(left) != type(right) and max(abs(left), abs(right)) >= 2**53:
+            # A double cannot represent every integer here, even before subtraction.
+            equal = abs(Fraction(left) - Fraction(right)) <= limit
+        else:
+            equal = abs(left - right) <= limit
+        require(equal, f"{location}: numeric mismatch")
     else:
         require(type(left) == type(right) and left == right, f"{location}: mismatch")
 

@@ -43,7 +43,7 @@ def record_attempt(root, defect_id, author, passed, note=""):
     if d is None:
         raise ValueError(f"unknown defect {defect_id}")
     if d["status"] == "ESCALATED":
-        raise RepairCapExceeded(f"{defect_id}: repair cap {CAP} reached; escalate to the owner")
+        raise RepairCapExceeded(f"{defect_id}: repair cap {CAP} reached; return to the Parent")
     if d["status"] == "RESOLVED":
         raise ValueError(f"{defect_id} already resolved")
     d["attempts"].append({"n": len(d["attempts"]) + 1, "author": author, "passed": bool(passed), "note": note, "at_utc": now_utc()})
@@ -77,6 +77,6 @@ def cap_checks(gate, gates_scope=None):
     if esc or miscounted:
         gate.extra["escalate"] = sorted(set(esc + miscounted))
     gate.add("Repair cap not exceeded", not esc and not miscounted,
-             f"ESCALATE to owner (3 failed repairs): {sorted(set(esc + miscounted))}" if esc or miscounted else f"cap {CAP}")
+             f"ESCALATE to Parent (3 failed repairs): {sorted(set(esc + miscounted))}" if esc or miscounted else f"cap {CAP}")
     opened = [k for k, v in rows if k not in bad and v["status"] == "OPEN"]
     gate.add("No open defects", not opened, f"open: {opened}" if opened else "none open")

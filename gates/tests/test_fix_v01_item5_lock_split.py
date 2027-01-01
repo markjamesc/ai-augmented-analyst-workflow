@@ -283,7 +283,7 @@ class FeasibilityRuling(unittest.TestCase):
         rec = run_gate("G2F", self.project(confirmed="no", feas="no"), record=False)
         self.assertIn("Owner decision on partly/no", failed(rec))
         det = [c["detail"] for c in rec["checks"] if c["check"] == "Owner decision on partly/no"][0]
-        self.assertIn("outside the owner's stated conditions, escalate to the owner", det)
+        self.assertIn("outside the owner's stated conditions, reframe or stop", det)
         self.assertIn("confirmed no", det)
 
     def test_outside_term_not_named_escalates(self):

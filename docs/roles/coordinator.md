@@ -8,7 +8,7 @@
 - For every gate a stage needs, ask the Gate Runner to run it with a fresh attempt id: `python3 -m gates.run <GATE> <root> --attempt=<id>`.
 - Advance only when `python3 -m gates.attempt <GATE> <root> <id>` exits 0 for that same attempt id. A FAIL or TOOL_ERROR on a retry is the current result; never fall back to an earlier PASS, and never advance on an attempt you did not request.
 - Treat a stage as closed only after the Gate Runner's `python3 -m gates.close <closing gate> <root>` exits 0.
-- Count repair rounds per defect; after 3 on the same defect, stop and hand the escalation to the parent for the owner.
+- Count repair rounds per defect; after 3 on the same defect, stop and return the defect to the Parent for re-entry.
 - Never move to Stage 4 on a snapshot other than the one the current G3S PASS checked; ask for a fresh G3S on the new snapshot instead.
 - Record each request and decision (gate, attempt id, outcome, advance or not) in the run ledger.
 

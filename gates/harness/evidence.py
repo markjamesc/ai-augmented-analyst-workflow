@@ -11,7 +11,7 @@ from gates.version import WORKFLOW_VERSION, SCHEMA_VERSIONS
 from . import catalog
 from .checks import execution_checks, catalog_root, stage2_skip, stage_checks
 from .files import (base, complexity_mode, files, latest, next_path, numbered, read, ref, require, runner_files,
-                    save, stamp, version, versions, workflow)
+                    same_moment, save, stamp, version, versions, workflow)
 
 
 def receipt(root, stage):
@@ -336,14 +336,14 @@ def validate_locks(root, stages=range(1, 6), recorded=None):
                     and lock["receipt"] == dict(**ref(root, target), attempt_id=aid)
                     and lock["artifacts"] == rec["inputs"]
                     and type(ns) is int and rec["checked_at_epoch_ns"] <= ns <= time.time_ns()
-                    and lock["locked_at"] == stamp(ns)
+                    and same_moment(lock["locked_at"], ns)
                     and path.stat().st_mtime_ns >= target.stat().st_mtime_ns, message)
 
 
 def integrity(root):
     start = frozen(root / "run_start.json")
     require(start.get("runner_files") == runner_files(), f"run start runner mismatch, use recorded workflow_commit {start.get('workflow_commit')}")
-    require(start.get("workflow_version") in (WORKFLOW_VERSION, "v3.1.0", "v3.0.0") and start.get("schema_versions") == SCHEMA_VERSIONS,
+    require(start.get("workflow_version") in (WORKFLOW_VERSION, "v3.1.1", "v3.1.0", "v3.0.0") and start.get("schema_versions") == SCHEMA_VERSIONS,
             "incompatible run evidence version")
     complexity_mode(start.get("complexity_mode", "standard"))
     validate_locks(root)
@@ -365,7 +365,10 @@ def integrity(root):
             expected.update(lineage.verify_snapshots(root, lineage.approved_snapshots(root, start)))
         except ValueError as exc:
             raise ValueError(f"PROV_SNAPSHOT_MISMATCH: {exc}") from exc
-    require(set(files(root / "input")) == expected, "undeclared input file")
+    strays = sorted(str(p.relative_to(root)) for p in set(files(root / "input")) ^ expected)
+    sidecar = any(name.endswith(("-wal", "-shm")) for name in strays)
+    require(not strays, "undeclared input file: " + ", ".join(strays) + (
+        ". A reader left SQLite sidecars. Close it, remove them and open the snapshot with immutable=1" if sidecar else ""))
     for name in ("brief.md", "data.sqlite"):
         p = root / "input" / name
         require(p.stat().st_mode & 0o777 == 0o444 and start["inputs"][name] == sha256_file(p),

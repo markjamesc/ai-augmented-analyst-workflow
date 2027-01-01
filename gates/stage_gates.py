@@ -559,7 +559,7 @@ def g2f(root):
         g.add("Owner's conditional 2F ruling captured at the Stage 2 lock", valid or decided or not needs_owner,
               rdet if valid else (rdet + ("; not used: every partly/no limit escalated and the owner's captured decision governs"
                                           if decided else "; not used: no partly/no answer" if not needs_owner else
-                                          "; the ruling is not used: escalate every partly/no limit to the owner")))
+                                          "; the ruling is not used: reframe or stop without an applicable recorded decision")))
     okd = False
     if od is not None:
         okd, detd = FR.owner_decision_checks(root, od)
@@ -582,8 +582,8 @@ def g2f(root):
         else:
             g.add("Owner decision on partly/no", okd and isinstance(od, dict) and od.get("decision") in ("proceed", "stop"),
                   "owner_decision {decision: proceed|stop, approval_text, approval_timestamp, capture} captured in the owner's "
-                  "words required when any answer is partly or no"
-                  + (f"; outside the owner's stated conditions, escalate to the owner: {esc}" if esc else ""))
+                  "words required for an exception. Without an existing decision, reframe or stop"
+                  + (f"; outside the owner's stated conditions, reframe or stop: {esc}" if esc else ""))
     review_checks(g, "artifacts/stage2f/reviews/risk_reviewer_feasibility.json", "risk_reviewer", [FEASIBILITY], "Risk Reviewer feasibility")
     return g.result()
 

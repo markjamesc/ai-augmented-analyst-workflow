@@ -19,8 +19,9 @@ LINKED = ("/usr/bin/which",)
 
 
 def environment(prefix=None):
+    """Sort by code point, as SQLite does, and still read accented text. LC_ALL=C makes R refuse UTF-8 names."""
     return dict(PATH=(str(prefix / "bin") + ":" if prefix else "") + SYSTEM_PATH,
-                LANG="C", LC_ALL="C", TZ="UTC", HOME="/tmp", TMPDIR="/tmp", PWD="/work")
+                LANG="C", LC_CTYPE="C.UTF-8", TZ="UTC", HOME="/tmp", TMPDIR="/tmp", PWD="/work")
 
 
 def tool(name):

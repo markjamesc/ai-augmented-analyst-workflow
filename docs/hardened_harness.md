@@ -1,5 +1,7 @@
 # Hardened harness for the slimmed workflow
 
+Contact the owner only after Gate 5 passes, for `signed off`. Take business questions to the Stakeholder. The Parent locks Stages 3 and 4. In simulation, use a simulated reply for the final sign-off.
+
 Use this adapter for the five-stage case layout. It keeps the roles, grounding judgments and single review rounds in [stages.md](stages.md). It checks evidence and file contracts. The heavy project gates under `artifacts/` have a separate contract.
 
 For joins within a database or across frozen inputs, see [Multi-source lineage](multi_source_lineage.md) for setup, Stage 2 checks and Stage 4 replay.
@@ -12,6 +14,7 @@ Use the [Stage 1 advisor procedure](stage1_advisor.md) to draft the brief before
 export PATH="/path/to/R/bin:$PATH"
 harness() { PYTHONDONTWRITEBYTECODE=1 python3 -B -m gates.harness "$@"; }
 run="$PWD/run-c01"
+python3 -B -m gates.version_check
 harness init "$run" --case-id c01 --brief /path/brief.md --db /path/data.sqlite
 harness timing "$run" framing_started
 # Draft the business rule with SIDE_METRIC lines.
@@ -23,16 +26,25 @@ harness gate "$run" 1 --attempt c01-s1-001
 harness verify "$run" 1 --attempt c01-s1-001
 harness lock "$run" 1 --by stakeholder --approval "I lock the agreed decision and question."
 harness catalog "$run"
-# Add stage2/stage2_question.md and capture the Stage 2 round.
+# Add stage2/stage2_question.md and any required lineage.
+# For joined sources run harness lineage "$run" before the round.
 harness stakeholder "$run" 2 --file /path/round2.md
 harness identity "$run" --stage 2 --builder-tool "$tool" --builder-model "$model"
 harness gate "$run" 2
 harness lock "$run" 2 --by stakeholder --approval "I lock this framing."
+# For joined sources run harness lineage "$run" --post-lock here.
 harness feasibility "$run"
+# On REOPEN follow the re-entry guide and repeat the affected locks before design.
 # Prepare the design, fixtures, adversarial coverage and ranges before review.
 harness sensitivity "$run"  # required for declared ranges
-# After each respective gate passes, the Parent runs the corresponding lock.
+# For a declared mode run harness mode-check "$run" now.
+# Capture the independent design review with the review template.
+harness identity "$run" --stage 3 --builder-tool "$tool" --builder-model "$model"
+harness gate "$run" 3
 harness lock "$run" 3 --by parent
+# Deliver both tracks, their live outputs, runners.json and the traced Track B capture.
+harness identity "$run" --stage 4 --builder-tool "$tool" --builder-model "$model"
+harness gate "$run" 4
 harness lock "$run" 4 --by parent
 harness fragility "$run"
 # Prepare both independent sweeps, conclusion, submission and holds.
@@ -46,9 +58,13 @@ harness lock "$run" 5 --by stakeholder --approval "I lock this finish package."
 harness status "$run"
 ```
 
-Init requires an empty or new directory and a passing `python3 -m gates.version_check`. It records the report, branch, commit, clock and input hashes in `run_start.json`. It byte-copies `input/brief.md` and `input/data.sqlite` read-only. It creates `stage1/` through `stage5/`, `gates/attempts/`, `logs/reviews/`, `logs/stakeholder/` and an append-only-by-convention `timings.log` with local timestamps and epoch seconds. Verify, status, exec-brief and signoff-brief are read-only. A practice `dry-run` writes its verdict outside the run and logs each call. Sensitivity writes only its versioned report. Other commands log an event. The gate checks that the two initial timing events survive. Supply a consistent, closed snapshot. Sidecars, symlinks and leftover .tmp files fail the gate.
+Init requires an empty or new directory and a passing `python3 -m gates.version_check`. It records the report, branch, commit, clock and input hashes in `run_start.json`. It byte-copies `input/brief.md` and `input/data.sqlite` read-only. It creates `stage1/` through `stage5/`, `gates/attempts/`, `logs/reviews/`, `logs/stakeholder/` and an append-only-by-convention `timings.log` with local timestamps and epoch seconds. Verify, status, exec-brief and signoff-brief are read-only. A practice `dry-run` writes its verdict outside the run and logs each call. Sensitivity writes only its versioned report. Other commands log an event. The gate checks that the two initial timing events survive. Supply a consistent, closed snapshot. Init refuses a SQLite file with rows still in its `-wal` file. A snapshot left in WAL mode is accepted, but a plain read-only open leaves `-shm` and `-wal` files in `input/`. Run `PRAGMA journal_mode=DELETE` on the source first, or open the snapshot with `immutable=1`. Sidecars, symlinks and leftover .tmp files fail the gate.
 
-**Real runs are the default.** Use the Stakeholder's exact unconditional words for each approval. The Analyst reply file contains `signed off`. The sign-off binds the current Stage 5 PASS. A new PASS needs a new sign-off.
+**Real runs are the default.**
+
+For a live run, use a Stakeholder other than the owner. If none is available, stop before intake. Only contact the owner for `signed off` after Gate 5 passes.
+
+Use the Stakeholder's exact unconditional words for each approval. The Analyst reply file contains `signed off`. The sign-off binds the current Stage 5 PASS. A new PASS needs a new sign-off.
 
 For the final Stage 1 and Stage 2 prompts in [the channel where locks are approved](orchestration_templates.md#confirmations-in-the-approval-channel), send the summary and explanations in earlier messages. Check the agreed decision or question against the current artifact yourself. The harness checks the exchange and locks the file on disk without comparing the two texts. The prompt may span multiple sentences or lines. Start the immediate reply on a new line and pass the whole exchange as one `--approval` argument. In real and simulation modes, either prompt accepts “Yes”, “Yes, I confirm it.”, “I confirm”, “Confirmed”, “Yes, confirmed”, “That's right”, “Yes. I confirm.”, “Yes. I confirm it.”, “Yep, confirmed”, “Yep”, “Correct” or “Approved”. A question, condition, negation or ambiguous reply requires a fresh confirmation.
 
@@ -95,7 +111,7 @@ The action ban applies to frame points and the recap frame. It never applies to 
 
 ## Evidence and repairs
 
-Repeat gate, verify and lock for each stage. Stop on any nonzero exit. Gate returns 0 for PASS, 1 for FAIL, 2 for TOOL_ERROR or a refused invocation. Verify optionally checks the requested attempt ID. Verify, lock, downstream gates and status rerun the workflow check and validate the evidence chain. They replay each required stage’s latest PASS against its recorded paths, hashes and mtimes, including the Stage 4 executions. Changed inputs, failed checks or exceptions prevent advancement. Superseded attempts retain structural, digest and chain checks without replay. Replay writes no receipts, locks or timing events. The Parent locks 3 and 4 after checks pass (`--by parent`). With `simulation_mode` on, the Stakeholder bot issues `SIMULATED_STAKEHOLDER_LOCK` at Stages 1, 2 and 5. With it off, only a real human can give Stakeholder approval. A documented Stage 2 schema skip uses the Parent lock described below in either mode. Obtain Analyst sign-off before sending Stage 5 to the Stakeholder. Never infer a lock from general feedback. After locking Stage 5 run `harness status "$run"` for missing housekeeping and chain errors.
+Repeat gate, verify and lock for each stage. Stop on any nonzero exit. Gate returns 0 for PASS, 1 for FAIL, 2 for TOOL_ERROR or a refused invocation. Verify optionally checks the requested attempt ID. Verify, lock, downstream gates and status rerun the workflow check and validate the evidence chain. They replay each required stage’s latest PASS against its recorded paths, hashes and mtimes, including the Stage 4 executions. Changed inputs, failed checks or exceptions prevent advancement. Superseded attempts retain structural, digest and chain checks without replay. Replay writes no receipts, locks or timing events. The Parent locks 3 and 4 after checks pass (`--by parent`). With `simulation_mode` on, the Stakeholder bot issues `SIMULATED_STAKEHOLDER_LOCK` at Stages 1, 2 and 5. With it off, only a real human can give Stakeholder approval. An earlier run may hold a Stage 2 schema skip with a Parent lock. New runs use the Stakeholder lock. Obtain Analyst sign-off before sending Stage 5 to the Stakeholder. Never infer a lock from general feedback. After locking Stage 5 run `harness status "$run"` for missing housekeeping and chain errors.
 
 Each gate reruns the workflow check and writes a 0444 `gates/stageN_gate.json` with case, stage, version, attempt id, emitter, runner digests, workflow identity, version report, local and nanosecond times, checks, verdict and input paths, hashes and mtimes. The 0444 `gates/attempts/ID.json` binds the result, time and receipt digest. Subsequent receipts use `_v2`, `_v3`, etc. and reference the previous receipt by path and hash. IDs are unique across stages. The latest attempt controls advancement, including failed retries. Each `stageN/lock.json` records the locker, kind, approval, time, artifacts and receipt reference. The matching read-only `gates/stageN_lock.json` registers the lock path and digest. Prior stages need verified current passes and subsequent locks.
 
@@ -105,19 +121,7 @@ If gate 1 flags a missing parameter declaration, keep the original prose. Cite t
 
 ## Executive and Analyst views
 
-Use `harness exec-brief "$run" --stage 1` for the current recap. Keep citations and parameter declarations in the audit files. At Stage 2, use the exchange above for a material surprise. Put `Surprise:`, `Impact:` and `Handling:` on separate lines in the log for `--stage 2`, then capture the reply. If the schema confirms the agreed scope, replace that exchange and lock with these commands.
-
-```sh
-harness stage2-skip "$run" --reason "The required fields and decision unit match the agreed scope."
-harness identity "$run" --stage 2 --builder-tool "$tool" --builder-model "$model"
-harness gate "$run" 2
-harness lock "$run" 2 --by parent
-harness feasibility "$run"
-# Prepare the design, fixtures, adversarial coverage and ranges before review.
-harness sensitivity "$run"  # required for declared ranges
-```
-
-The skip writes `STAGE2_CHECK: no_surprise_skip` and a schema confirmation to the versioned Stage 2 log. This is a technical lock with no approval. Declare dependencies as `Required tables: orders` and `Required fields: orders.price, customer_id` in Stage 1. A missing dependency or structural surprise in Stage 2 notes requires the Stakeholder path. Review field meaning manually.
+Use `harness exec-brief "$run" --stage 1` for the current recap. Keep citations and parameter declarations in the audit files. At Stage 2, use the exchange above for a material surprise. Put `Surprise:`, `Impact:` and `Handling:` on separate lines in the log for `--stage 2`, then capture the reply. When the schema matches, keep the recap short and obtain the Stage 2 Stakeholder lock as above. Earlier records may contain `STAGE2_CHECK: no_surprise_skip` and a technical lock. Declare dependencies as `Required tables: orders` and `Required fields: orders.price, customer_id` in Stage 1. A missing dependency or structural surprise in Stage 2 notes requires the Stakeholder path. Review field meaning manually.
 
 After gate 5, show the Analyst `harness signoff-brief "$run"`. It covers gates, locks, the live hash of every approved input, retries, parity, trace warnings and critique notes before the decision. It summarizes recorded evidence and cannot prove independence. Capture `signed off` with the signoff command before sharing `harness exec-brief "$run" --stage 5`. Keep the full conclusion as the audit appendix. The gate checks Stage 1 Holds or Operational Holds bullets and `HOLD:` lines against the conclusion and submission, and requires a limits disclosure for substantive conclusions or explicit holds or causal design. Check the meaning of each restatement during critique.
 
@@ -150,7 +154,7 @@ Some fields are filled in only for some rows, such as an arrival delay on comple
 - Across rows where `Cancelled` = 1: `CancellationCode`
 ```
 
-A condition joins `field operator value` terms with `and`. Use `=`, `!=`, `<`, `<=`, `>` or `>=` with a number, or `=` and `!=` with a quoted code such as `'B'`. The harness reads it as data and never runs it as SQL. Functions, `or` and comparisons between fields are refused. Use separate lines for alternatives. Numbers other than zero and one must come from the brief or a Stage 1 PARAM, including numbers in quotes. A field cannot select its own rows. Each condition field needs its own check over all rows, or on another of these lines whose conditions are repeated, as `ArrDelay` is above. Condition fields and checked fields must share a table. Write `table.field` when tables share a field name. That form checks the field in that table alone. A bare name on an `Across all rows` line means every table and view that has the field, unless Stage 1 names its table. On a condition line, also inside the condition, it means the tables that have both the condition fields and a checked field. In prose it adds a check only when nothing else in the question or Stage 1 settles its table. A bare Stage 1 field stays checked in every table until the question names its table. Coverage is tracked for each table separately, so a Stage 1 field in one table never stands in for the same name in another. The check adds any condition field that lacks its own. Blank or unreadable condition values select no row. A decimal such as 0.1 matches the same value in a REAL or a TEXT column. Take codes from the data dictionary, never from observed data.
+A condition joins `field operator value` terms with `and`. Use `=`, `!=`, `<`, `<=`, `>` or `>=` with a number, or `=` and `!=` with a quoted code such as `'B'`. The harness reads it as data and never runs it as SQL. Functions, `or` and comparisons between fields are refused. Use separate lines for alternatives. Numbers other than zero and one must come from the brief or a Stage 1 PARAM, including numbers in quotes. A field cannot select its own rows. Each condition field needs its own check over all rows, or on another of these lines whose conditions are repeated, as `ArrDelay` is above. Condition fields and checked fields must share a table. Write `table.field` when tables share a field name. That form checks the field in that table alone. A dot inside a column name such as `Sepal.Length`, or a hyphen in a source ID, needs no change. A bare name on an `Across all rows` line means every table and view that has the field, unless Stage 1 names its table. On a condition line, also inside the condition, it means the tables that have both the condition fields and a checked field. In prose it adds a check only when nothing else in the question or Stage 1 settles its table. A bare Stage 1 field stays checked in every table until the question names its table. Coverage is tracked for each table separately, so a Stage 1 field in one table never stands in for the same name in another. The check adds any condition field that lacks its own. Blank or unreadable condition values select no row. A decimal such as 0.1 matches the same value in a REAL or a TEXT column. Take codes from the data dictionary, never from observed data.
 
 Gate 2 checks these lines against the schema alone and reads no rows. After the lock, the same one-in-ten missingness limit applies within the declared rows. An empty set of rows returns `field_unpopulated`. Output still contains only the term and reason code. Existing `Across all rows:` and `Across eligible rows:` lines keep their meaning. The second form leaves its fields unscored, so prefer a condition.
 
@@ -211,7 +215,7 @@ A fixture file can be `{"fixtures":[{"id":"boundary","inputs":[1],"expected":{"a
 
 Use `Config -> Load -> Derive -> Group` for independent scripts. Keep settings in a thin configuration, load typed inputs, derive record-level fields and aggregate at the locked grain. Choose `--complexity-mode complex` at init for larger or multi-module pipelines. The default `standard` allows 120 seconds per fixture or live invocation, including replays. Each must exit zero. Complex mode allows 300 seconds. Init stores `complexity_mode` in `run_start.json`. The environment variable `HARNESS_COMPLEXITY_MODE` overrides the selection and accepts only `standard` or `complex`. Gate receipts and status show the effective mode.
 
-Set `HARNESS_TRACK_TIMEOUT` in the harness environment to change the limit per invocation (for example, `export HARNESS_TRACK_TIMEOUT=300`). It overrides either mode. Invalid settings fail the gate with `HARNESS_TRACK_TIMEOUT must be a positive finite number of seconds up to 86400`. The harness strips both settings from runner environments.
+Set `HARNESS_TRACK_TIMEOUT` in the harness environment to change the limit per invocation (for example, `export HARNESS_TRACK_TIMEOUT=300`). It overrides either mode. Invalid settings fail the gate with `HARNESS_TRACK_TIMEOUT must be a positive finite number of seconds up to 86400`. The harness strips both settings from runner environments. Stage 4 runs with `LANG=C` and `LC_CTYPE=C.UTF-8`. Accented names and values work, and sorting follows code points as in SQLite. Use the same settings when preparing the saved live results, because base R sorts differently in other locales.
 
 Fixture mode runs with `--fixtures ABS_JSON --fixture-out ABS_DIR` appended and HARNESS_FIXTURES and HARNESS_FIXTURE_OUT pointing to those same locations. Write the declared JSON basename into that empty directory. Return `{"boundary":{"answer":1}}` or `[{"id":"boundary","answer":1}]`. Select fixture mode before live-only checks. The gate compares each track with expected results and compares the tracks.
 

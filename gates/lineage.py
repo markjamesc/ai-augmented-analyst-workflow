@@ -21,6 +21,14 @@ ID = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*")
 SNAPSHOTS = "v3/snapshots/1"
 
 
+def identifier(name):
+    """SQLite folds ASCII letters only. Unicode lowercasing can silently select a different column."""
+    return name.translate(_ASCII_LOWER)
+
+
+_ASCII_LOWER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
+
+
 def quote(name):
     return '"' + name.replace('"', '""') + '"'
 
@@ -44,6 +52,16 @@ def _csv_rows(rows, width):
 
 
 def _import_csv(path, target, name):
+    """Allow long quoted notes up to the file size and SQLite's default string limit."""
+    old = csv.field_size_limit()
+    try:
+        csv.field_size_limit(max(old, min(path.stat().st_size, 1_000_000_000)))
+        _load_csv(path, target, name)
+    finally:
+        csv.field_size_limit(old)
+
+
+def _load_csv(path, target, name):
     with path.open(encoding="utf-8-sig", newline="") as stream, closing(sqlite3.connect(target)) as db:
         rows = csv.reader(stream, strict=True)
         header = next(rows, [])
@@ -53,6 +71,12 @@ def _import_csv(path, target, name):
         with db:
             db.executemany(f"INSERT INTO {quote(name)} VALUES ({','.join('?' for _ in header)})",
                            _csv_rows(rows, len(header)))
+
+
+def check_closed(source):
+    """Refuse a SQLite file whose newest rows still sit in its WAL. A copy of the file alone would lose them."""
+    wal = Path(str(Path(source).resolve()) + "-wal")
+    require(not wal.exists() or not wal.stat().st_size, "checkpoint SQLite WAL before freezing")
 
 
 def freeze_sources(root, specs):
@@ -73,8 +97,7 @@ def freeze_sources(root, specs):
             item.update(format="csv", csv=ref(root, original))
             _import_csv(original, db, name)
         else:
-            wal = Path(str(source) + "-wal")
-            require(not wal.exists() or not wal.stat().st_size, "checkpoint SQLite WAL before freezing")
+            check_closed(source)
             shutil.copyfile(source, db)
         db.chmod(0o444)
         with closing(readonly(db)) as conn:
@@ -507,9 +530,9 @@ def field_rules(data, source=None):
     nodes = [n for n in data["nodes"] if source in (None, n["source_id"])]
 
     def periods(table):
-        bound = {n["source_id"] for n in nodes if n["table"].lower() == table}
+        bound = {n["source_id"] for n in nodes if identifier(n["table"]) == table}
         return sorted({clock for name, clock in clocks.items() if not bound or name in bound})
-    return periods, {(n["table"].lower(), n["field"].lower()): n["reported_with"].lower()
+    return periods, {(identifier(n["table"]), identifier(n["field"])): identifier(n["reported_with"])
                      for n in nodes if "reported_with" in n}
 
 
@@ -605,32 +628,39 @@ def _join(db, left, right, edge):
     def grouped(table, side):
         keys = ", ".join(f"{quote(pair[side])} AS {alias}" for alias, pair in zip(aliases, pairs))
         positions = ", ".join(str(i + 1) for i in range(len(pairs)))
-        return f"SELECT {keys}, count(*) AS freq FROM {table} GROUP BY {positions}"
+        return f"SELECT {keys}, count(*) AS freq, row_number() OVER () AS gid FROM {table} GROUP BY {positions}"
 
     keys = ", ".join(aliases)
     # Missing keys lower coverage but cannot match or establish cardinality.
     present = " AND ".join(f"NOT {missing_sql(key)}" for key in aliases)
-    sql = f"""WITH a AS ({grouped(left, 0)}), b AS ({grouped(right, 1)})
+    # SQLite affinity can match several distinct TEXT groups ('1', '01') to one INTEGER.
+    # Count matches per original group, and credit each group's coverage only once.
+    sql = f"""WITH a AS ({grouped(left, 0)}), b AS ({grouped(right, 1)}),
+              hits AS (SELECT a.gid AS ai, b.gid AS bi,
+                        sum(a.freq) OVER (PARTITION BY b.gid) AS na,
+                        sum(b.freq) OVER (PARTITION BY a.gid) AS nb
+                       FROM a JOIN b USING ({keys}) WHERE {present})
               SELECT (SELECT count(*) FROM a), (SELECT count(*) FROM b),
                      (SELECT max(freq) FROM a WHERE {present}), (SELECT max(freq) FROM b WHERE {present}),
-                     count(*), max(a.freq > 1 AND b.freq > 1),
-                     sum(a.freq) * 1.0 / (SELECT sum(freq) FROM a),
-                     sum(b.freq) * 1.0 / (SELECT sum(freq) FROM b)
-              FROM a JOIN b USING ({keys}) WHERE {present}"""
-    a, b, amax, bmax, matches, fanout, left_share, right_share = db.execute(sql).fetchone()
+                     max(na), max(nb), max(na > 1 AND nb > 1),
+                     count(DISTINCT ai), count(DISTINCT bi),
+                     (SELECT sum(freq) FROM a WHERE gid IN (SELECT ai FROM hits)) * 1.0 / (SELECT sum(freq) FROM a),
+                     (SELECT sum(freq) FROM b WHERE gid IN (SELECT bi FROM hits)) * 1.0 / (SELECT sum(freq) FROM b)
+              FROM hits"""
+    a, b, am, bm, na, nb, fanout, ma, mb, left_share, right_share = db.execute(sql).fetchone()
+    amax, bmax = max(am or 0, na or 0), max(bm or 0, nb or 0)
     card = edge["cardinality"].lower()
     defects = []
     if fanout and card in ("1:1", "1:n", "n:1"):
         defects.append("LINEAGE_M2M_JOIN")
-    elif (card.startswith("1:") and (amax or 0) > 1) or (card.endswith(":1") and (bmax or 0) > 1):
+    elif (card.startswith("1:") and amax > 1) or (card.endswith(":1") and bmax > 1):
         defects.append("LINEAGE_CARDINALITY")
     # A dimension may legitimately contain unused keys. Score the referencing side.
-    total = a if card == "n:1" else b if card == "1:n" else max(a, b)
-    shares = [matches / total if total else 0]
+    shares = []
     if card != "1:n":
-        shares.append(left_share or 0)
+        shares.extend([ma / a if a else 0, left_share or 0])
     if card != "n:1":
-        shares.append(right_share or 0)
+        shares.extend([mb / b if b else 0, right_share or 0])
     coverage = min(shares)
     if coverage < .5:
         defects.append("LINEAGE_KEY_MISMATCH")
@@ -659,7 +689,7 @@ def _populations(root, schema):
     _, scope, groups, _ = feasibility.plan(schema, checks.stage1_content(root / "stage1"), question)
 
     def covering(table, field, columns):
-        table, field, columns = table.lower(), field.lower(), {c.lower() for c in columns}
+        table, field, columns = identifier(table), identifier(field), {identifier(c) for c in columns}
         found = [g for g in groups if (table, field) in g["covers"]
                  and all(name in columns for _, name, _, _ in g["terms"])]
         # The rule in feasibility.assess. A field also named outside its population keeps the check on all rows.
@@ -822,7 +852,7 @@ def _assess(root, data, snapshots, schema, with_unassigned=False):
     from gates.feasibility import analysis_periods, eligible_where, majority_missing
     sources = {s["source_id"]: s for s in data["sources"]}
     nodes = {n["node_id"]: n for n in data["nodes"]}
-    issues, edges, spans = {}, [], {}
+    issues, edges, spans, joins = {}, [], {}, {}
     populations = _populations(root, schema)
 
     def path(node):
@@ -892,7 +922,11 @@ def _assess(root, data, snapshots, schema, with_unassigned=False):
                 db.execute("ATTACH DATABASE ? AS other", (path(right).as_uri() + "?mode=ro&immutable=1",))
                 namespace = "other"
             tables = ["main." + quote(left["table"]), namespace + "." + quote(right["table"])]
-            defects = _join(db, *tables, edge)
+            # Many field pairs describe one physical join. Reuse only its key checks on these frozen inputs.
+            key = (path(left), path(right), *tables, tuple(map(tuple, _pairs(edge["join_keys"]))), edge["cardinality"])
+            if key not in joins:
+                joins[key] = _join(db, *tables, edge)
+            defects = joins[key].copy()  # Units, populations and dates belong to this edge alone.
             lookup = {"1:n": 0, "n:1": 1}.get(edge["cardinality"].lower())
             if lookup is not None and used[lookup] and window.keys() & {"valid_from", "valid_to", "start", "end"}:
                 # A lookup table may keep older or newer rows than the mapping covers, as long as nothing uses them.

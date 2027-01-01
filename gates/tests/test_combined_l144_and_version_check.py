@@ -154,7 +154,7 @@ class VersionCheck(RepositoryTest):
     def test_v3_identity(self):
         path = "gates/version.py"
         original = (self.root / path).read_text()
-        for marker in ("v3.1.1", "stage_gate", "execution_provenance"):
+        for marker in ("v3.1.2", "stage_gate", "execution_provenance"):
             with self.subTest(marker=marker):
                 self.write(path, original.replace(marker, "wrong"))
                 self.assert_failure("V3")

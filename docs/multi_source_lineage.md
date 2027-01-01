@@ -194,7 +194,7 @@ Each term inherits problems throughout its connected component. Clean results ar
 
 **Re-lock when meaning changes.** Changing a term, proxy, reachable node, source declaration, bound column metadata or connecting edge can trigger `LINEAGE_MEANING_CHANGED`. The standalone check compares against the prior lock, so a changed candidate can fail that check until re-lock. Submit the revision through gate 2 for structural validation and a new PASS. Preserve history and capture a fresh round before gating. Obtain a new Stage 2 Stakeholder lock, rerun feasibility and renew affected downstream evidence. A Parent schema skip cannot approve a meaning change.
 
-**Project layout.** Project G2 binds the latest lineage through the framing object's `lineage` reference (`path` and `sha256`). G2F requires current G2 evidence. A partial ruling needs a captured owner decision to proceed or valid conditions covering all affected partial terms with no unassigned defects. A measured condition must name each defect code in its limit. A negative lineage ruling blocks G2F. Keep the project gate and owner-decision process separate from slim feasibility records.
+**Project layout.** Project G2 binds the latest lineage through the framing object's `lineage` reference (`path` and `sha256`). G2F requires current G2 evidence. A partial ruling needs an existing captured decision to proceed or valid conditions covering all affected partial terms with no unassigned defects. A measured condition must name each defect code in its limit. A negative lineage ruling blocks G2F. If the record is insufficient, reframe and relock. Keep project evidence separate from slim feasibility records.
 
 ## Release replay
 

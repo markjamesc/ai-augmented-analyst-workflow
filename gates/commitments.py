@@ -20,7 +20,10 @@ DOMAIN = re.compile(r"[a-z][a-z0-9_]*")
 IDENT = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
 BASE = set("schema_version event recorded_at commitment_id source_ref source_date provenance_status".split())
 FIELDS = set("case_id domain scope kind value unit operator expiry supersedes hold_id".split())
-PRIVATE = "Condition recorded at Stage 5. Ask the owner."
+# The Designer reads this at Stage 1, when the owner must not be asked. The Parent holds the full index.
+PRIVATE = "Condition recorded at Stage 5. Ask the Parent."
+# The ledger keeps its first wording, so that a repeated append still matches. The view never shows it.
+RECORDED = "Condition recorded at Stage 5. Ask the owner."
 
 
 def unique(pairs):
@@ -103,7 +106,7 @@ def project(rows, domain, as_of):
         item = {k: row[k] for k in ("commitment_id", "scope", "source_date", "expiry", "provenance_status")}
         item.update(source=row["case_id"], review="no review date" if not expiry else "overdue" if overdue else "current")
         if row["kind"] == "hold":
-            if row["source_ref"]["path"].startswith("stage5/"):
+            if row["source_ref"]["path"].startswith("stage5/") or row["scope"] == RECORDED:
                 item["scope"] = PRIVATE
             if not row["domain"]:
                 item["domain"] = "unclassified"
@@ -182,7 +185,7 @@ def freeze(root, domain, ledger, new):
 
 def from_hold(row, domain, registration):
     ref = row["source_ref"]
-    scope = ref["quote"] if ref["path"].startswith(("stage1/", "stage2/", "stage3/")) else PRIVATE
+    scope = ref["quote"] if ref["path"].startswith(("stage1/", "stage2/", "stage3/")) else RECORDED
     key = row["case_id"] + "/" + row["hold_id"]
     if row["status"] == "superseded":
         return dict(event="superseded", commitment_id=key, source_ref=registration["holds_ref"])

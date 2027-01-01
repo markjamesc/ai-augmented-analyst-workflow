@@ -364,7 +364,7 @@ def read_csv(full):
 def parse_csv(data):
     """parse_csv(bytes) -> (rows, header, error); the bytes are the ones already hashed (RV-14: one read per file)."""
     try:
-        lines = list(csv.reader(io.StringIO(data.decode("utf-8-sig"), newline="")))
+        lines = list(csv.reader(io.StringIO(data.decode("utf-8-sig"), newline=""), strict=True))
     except (UnicodeDecodeError, csv.Error) as e:
         return None, None, f"unreadable: {e}"
     if not lines:

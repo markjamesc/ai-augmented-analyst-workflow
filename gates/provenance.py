@@ -16,7 +16,8 @@ CODES = {"PROV_" + name for name in (
     "SNAPSHOT_MISMATCH", "UNAUTHORIZED_READ", "NO_SNAPSHOT_OPEN", "SOURCE_MISMATCH",
     "OUTPUT_MISMATCH", "TRACE_INCOMPLETE", "LOCK_MISMATCH")}
 SYSTEM = ("/usr", "/lib", "/lib64", "/etc", "/sys", "/dev", "/proc", "/run")
-CALL = re.compile(r'(\w+)\((.*)\)\s+=\s+(-?\d+|\?)(?:<(.+)>)?(?: .*)?$')
+# strace adds (deleted) to a file that has no name left, such as an anonymous temporary file.
+CALL = re.compile(r'(\w+)\((.*)\)\s+=\s+(-?\d+|\?)(?:<(.+)>(?:\(deleted\))?)?(?: .*)?$')
 STRING = re.compile(r'"(?:[^"\\]|\\.)*"')
 FORK = {"fork", "vfork", "clone", "clone3"}
 
@@ -25,13 +26,23 @@ def under(path, roots):
     return any(path == p or path.startswith(p + "/") for p in roots)
 
 
+def sandbox_closed(lines):
+    """True when a process that ran no program was killed between system calls."""
+    return (len(lines) > 2 and re.search(r"\s\?\?\?\( <unfinished \.\.\.>$", lines[-2])
+            and lines[-1].endswith(" +++ killed by SIGKILL +++") and not any("execve" in line for line in lines))
+
+
 def parse_traces(parts, executable):
     """Decode -ff -ttt -y output, keeping process boundaries and failed opens."""
     events = []
     complete = bool(parts)
     forks = 0
+    closed = []
     for pid, data in parts.items():
         lines = data.splitlines()
+        if sandbox_closed(lines):
+            closed.append(lines[0].split()[0])
+            del lines[-2]
         if not data.endswith("\n") or not lines or not re.search(
                 r'\+\+\+ (?:exited with \d+|killed by \w+(?: \(core dumped\))?) \+\+\+$', lines[-1]):
             complete = False
@@ -53,10 +64,12 @@ def parse_traces(parts, executable):
             events.append((ts[1] if ts else "", pid, call, args, ok, resolved))
     events.sort(key=lambda row: row[0])
     active = False
+    began = ""
     opens = 0
     accesses = []
-    for _, pid, call, args, ok, resolved in events:
+    for ts, pid, call, args, ok, resolved in events:
         if call in ("execve", "execveat") and ok and f'"{executable}"' in args.split(", [")[0]:
+            began = began or ts
             active = True
         if not active:
             continue
@@ -92,6 +105,8 @@ def parse_traces(parts, executable):
             accesses.append((pid, path, "write"))
         if "O_WRONLY" not in flags and "O_PATH" not in flags and call != "creat":
             accesses.append((pid, path, "read" if ok else "blocked"))
+    # Only the sandbox's own first process starts before the track. bwrap kills it once the track has ended.
+    complete = complete and all(re.fullmatch(r"\d+\.\d+", first) and first < began for first in closed)
     return dict(complete=bool(complete and active and opens and len(parts) >= forks + 1),
                 executed=active, processes=len(parts), accesses=accesses)
 
@@ -315,6 +330,13 @@ def keys(obj, names):
             check(isinstance(value, str) and value and "\0" not in value)
 
 
+def check_environment(env):
+    threads = " OMP_NUM_THREADS OPENBLAS_NUM_THREADS MKL_NUM_THREADS" if "OMP_NUM_THREADS" in env else ""
+    locale = "LC_ALL" if "LC_ALL" in env else "LC_CTYPE"  # Runs before v3.1.2 recorded LC_ALL.
+    keys(env, f"PATH LANG {locale} TZ HOME TMPDIR PWD" + threads)
+    check(all(env[k] == "1" for k in threads.split()) and all(isinstance(v, str) for v in env.values()))
+
+
 def validate(m, snapshot_expected=None, version=None):
     """Check a manifest. Only the replay of an old run passes the version that run recorded."""
     version = version or WORKFLOW_VERSION
@@ -345,13 +367,9 @@ def validate(m, snapshot_expected=None, version=None):
     check(isinstance(m["runtime"]["dependencies"], list))
     for dependency in m["runtime"]["dependencies"]:
         keys(dependency, "path sha256")
-    env = m["runtime"]["environment"]
-    threads = " OMP_NUM_THREADS OPENBLAS_NUM_THREADS MKL_NUM_THREADS" if "OMP_NUM_THREADS" in env else ""
-    keys(env, "PATH LANG LC_ALL TZ HOME TMPDIR PWD" + threads)
-    check(all(env[k] == "1" for k in threads.split()))
+    check_environment(m["runtime"]["environment"])
     for values in (m["command"], m["runtime"]["mounts"]):
         check(isinstance(values, list) and values and all(isinstance(s, str) and s for s in values))
-    check(all(isinstance(s, str) for s in m["runtime"]["environment"].values()))
     origin = "origin" in m["snapshot"]
     if origin:
         check(re.fullmatch(r"outcomes/v[1-9]\d*/outcomes\.sqlite", m["snapshot"]["origin"]))

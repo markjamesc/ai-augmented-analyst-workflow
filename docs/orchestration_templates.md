@@ -12,7 +12,10 @@ Set up once per shell, from the workflow checkout:
 
 ```sh
 # Ensure Rscript (with tidyverse, DBI, RSQLite) is on PATH
-harness() { LC_ALL=C PYTHONDONTWRITEBYTECODE=1 python3 -B -m gates.harness "$@"; }
+# These locale settings match the Stage 4 sandbox, so accented text and sorting behave alike in both.
+unset LC_ALL
+export LANG=C LC_CTYPE=C.UTF-8
+harness() { PYTHONDONTWRITEBYTECODE=1 python3 -B -m gates.harness "$@"; }
 run="/path/to/run"          # the run root
 prep="/path/to/prep"        # prompt files live OUTSIDE the run root
 ```
@@ -37,12 +40,12 @@ Replace the mobile example with one line per agreed explanation and list materia
 
 ## Confirmations in the approval channel
 
-These prompts apply only to the harness. In the project layout, use the existing recap confirmation. In the owner's approval channel, send the summary, explanations and alternatives in earlier messages. Replace the ellipsis with the agreed wording. Send only the applicable final prompt.
+These prompts apply only to the harness. In the project layout, use the existing recap confirmation. In the Stakeholder round, send the summary, explanations and alternatives in earlier messages. Replace the ellipsis with the agreed wording. Send only the applicable final prompt.
 
 - Stage 1 — "Here's the decision: ... Do you confirm it?"
 - Stage 2 — "Here's the question: ... Do you confirm it?"
 
-Capture the prompt and immediate reply together as described in the [harness instructions](hardened_harness.md). If the owner changes anything, update the record and ask again.
+Capture the prompt and immediate reply together as described in the [harness instructions](hardened_harness.md). If the Stakeholder changes anything, update the record and ask again.
 
 After Stage 5 passes, post the Analyst sign-off request in the owner's approval channel. Accept the owner's exact reply `signed off` there and record it against that PASS before requesting the separate Stakeholder lock.
 
@@ -273,7 +276,7 @@ For V3, have the independent implementer begin the final response with `VERDICT:
 Always launch Codex through `gates.harness tool-run` from the very first attempt. Never run Codex directly and redirect it into ad-hoc `.stdout` or `.stderr` files inside `run/logs/`: capture files are write-once, a stray sibling makes the harness refuse the capture name ("incomplete transcript already exists"), and a capture missing its prompt, model or effort fails the Track B provenance check at gate 4.
 
 ```sh
-LC_ALL=C PYTHONDONTWRITEBYTECODE=1 python3 -B -m gates.harness tool-run \
+PYTHONDONTWRITEBYTECODE=1 python3 -B -m gates.harness tool-run \
   --name track_b_codex --tool codex --model <model> --effort <effort> --strace \
   --prompt <prompt_file> <run_root> \
   -- codex exec -s workspace-write --skip-git-repo-check -C <run_root>/stage4 -
