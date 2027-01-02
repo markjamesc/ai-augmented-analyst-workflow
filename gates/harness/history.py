@@ -73,9 +73,46 @@ def archive(root, stage, filename, reason):
     if base(path) == root / lineage.FAMILY and version(path) > lineage.superseded(root):
         lineage.supersede(root, filename, reason)
     if entries:
-        save(folder / f"index_v{len(entries)}.json", index.read_bytes())
+        backup = folder / f"index_v{len(entries)}.json"
+        if backup.exists():
+            require(not backup.is_symlink() and backup.read_bytes() == index.read_bytes(), "changed history backup")
+        else:
+            save(backup, index.read_bytes())
     entries.append(dict(filename=filename, sha256=sha256_file(path), timestamp=stamp(time.time_ns()), reason=reason))
     pending = save(folder / ".index.tmp", entries)
     path.rename(target)
     pending.replace(index)
     return target
+
+
+def resume_archive(directory):
+    folder = directory / "history"
+    pending = folder / ".index.tmp"
+    require(not folder.is_symlink(), "symlink history")
+    if not pending.exists():
+        return
+    require(not pending.is_symlink() and pending.stat().st_mode & 0o7777 == 0o444, "invalid pending archive")
+    index = folder / "index.json"
+    old = read(index) if index.exists() else []
+    entries = read(pending)
+    require(isinstance(entries, list) and entries and entries[:-1] == old and not versions(directory / "lock.json"), "invalid pending index")
+    last = entries[-1]
+    name = last["filename"]
+    require(set(last) == {"filename", "sha256", "timestamp", "reason"}
+            and Path(name).name == name and name != pending.name and not name.endswith((".pyc", ".pyo"))
+            and base(Path(name)).name not in ("lock.json", "index.json", Path(lineage.SUPERSEDED).name)
+            and datetime.fromisoformat(last["timestamp"]).tzinfo and last["reason"].strip(), "invalid pending archive")
+    if directory.name in ("stage1", "stage2", "stage3"):
+        from .catalog import check_statistics
+        check_statistics(last["reason"], set(), "", "", "supersession reason", workflow=True)
+    if old:
+        require(read(folder / f"index_v{len(old)}.json") == old, "changed history backup")
+    source, target = directory / name, folder / name
+    path = source if source.exists() else target
+    require(not path.is_symlink() and sha256_file(path) == last["sha256"], "changed pending draft")
+    if path == source:
+        require(not target.exists(), "archive conflict")
+        check_successor(directory, source)
+        source.rename(target)
+    pending.replace(index)
+    list(archived(directory))

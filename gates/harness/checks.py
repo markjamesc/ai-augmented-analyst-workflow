@@ -41,7 +41,7 @@ def review(root, stage, label, subjects, gate_time):
         require(name in (f"stage{stage}_claude", f"stage{stage}_codex"), "unknown reviewer")
         path = latest(directory, f"{name}_{label}.md")
         meta = latest(logs, f"{name}.json")
-        data, stdout = capture_files(meta, (name.split("_")[1],))
+        data, stdout = capture_files(meta, (name.split("_")[1], review_identity.ROLES[stage]))
         start = data["start_epoch_ns"]
         require(type(start) is int and 0 < start < gate_time and same_moment(data["start"], start)
                 and path.stat().st_mtime_ns < gate_time, "review must precede gate")

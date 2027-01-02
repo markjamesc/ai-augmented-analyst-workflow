@@ -343,7 +343,7 @@ def validate_locks(root, stages=range(1, 6), recorded=None):
 def integrity(root):
     start = frozen(root / "run_start.json")
     require(start.get("runner_files") == runner_files(), f"run start runner mismatch, use recorded workflow_commit {start.get('workflow_commit')}")
-    require(start.get("workflow_version") in (WORKFLOW_VERSION, "v3.1.1", "v3.1.0", "v3.0.0") and start.get("schema_versions") == SCHEMA_VERSIONS,
+    require(start.get("workflow_version") in (WORKFLOW_VERSION, "v3.1.2", "v3.1.1", "v3.1.0", "v3.0.0") and start.get("schema_versions") == SCHEMA_VERSIONS,
             "incompatible run evidence version")
     complexity_mode(start.get("complexity_mode", "standard"))
     validate_locks(root)
@@ -410,16 +410,23 @@ def lock(root, stage, by, approval):
     if stage == 5 and signoff_path(root, gate).is_file():
         item["signoff"] = ref(root, signoff_path(root, gate))
     locker(root, stage, item, rec)
-    path = save(next_path(first), item)
-    save(numbered(root / f"gates/stage{stage}_lock.json", version(path)), dict(mode=label, **ref(root, path)))
+    path = next_path(first)
+    publish(root, path, item, "lock")
     return path
 
 
 def gate(root, stage, aid=None):
     if aid is None:
         aid = new_attempt_id(f"stage{stage}")
+    # A transient scratch file must never become an immutable receipt input.
+    for n in range(1, stage + 1):
+        require(not any(p.name.endswith(".tmp") for p in (root / f"stage{n}").rglob("*")),
+                "temporary stage file: follow the recovery procedure before gating")
     record = attempt(root, aid)
     require(not attempt_id_problem(root, aid) and not record.exists(), "attempt id already used")
+    if stage == 4:
+        require(not (root / "gates/provenance" / aid).exists(), "execution id already used")
+        execution = journal(root, kind="execution", aid=aid)
     first = receipt(root, stage)
     path = next_path(first)
     started = time.time_ns()
@@ -484,6 +491,87 @@ def gate(root, stage, aid=None):
     check("unchanged during gate", lambda: require(inputs(root, stage) == rec["inputs"], "inputs changed"))
     now = time.time_ns()
     rec.update(checked_at=stamp(now), checked_at_epoch_ns=now)
-    save(path, rec)
-    save(record, outcome(root, path, rec))
+    publish(root, path, rec, "gate")
+    if stage == 4:
+        execution.unlink()
     return rec
+
+
+def pending(root):
+    return list((root / "gates").glob(".pending-*"))
+
+
+def journal(root, **item):
+    import json
+    from gates.common import sha256_bytes
+    raw = json.dumps(item, allow_nan=False).encode()
+    return save(root / "gates" / (".pending-" + sha256_bytes(raw)), raw)
+
+
+def publish(root, path, item, kind):
+    marker = journal(root, kind=kind, name=path.name, item=item)
+    finish_pair(root, marker)
+
+
+def finish_pair(root, marker):
+    import json
+    entry = frozen(marker)
+    item = entry["item"]
+    stage = item["stage"]
+    require(type(stage) is int and 1 <= stage <= 5, "invalid pending stage")
+    is_gate = entry["kind"] == "gate"
+    first = receipt(root, stage) if is_gate else root / f"stage{stage}/lock.json"
+    path = first.parent / entry["name"]
+    require(path == numbered(first, version(path)) and
+            path == (versions(first)[-1] if path.exists() else next_path(first)), "unexpected pending path")
+    if not path.exists():
+        save(path, item)
+    require(frozen(path) == item and path.read_bytes() == (json.dumps(item, indent=2) + "\n").encode(),
+            "changed pending evidence")
+    if is_gate:
+        sibling = attempt(root, item["attempt_id"])
+        expected = outcome(root, path, item)
+    else:
+        sibling = numbered(root / f"gates/stage{stage}_lock.json", version(path))
+        expected = dict(mode=item["mode"], **ref(root, path))
+    if not sibling.exists():
+        save(sibling, expected)
+    require(frozen(sibling) == expected, "changed pending registration")
+    if not is_gate:
+        validate_locks(root, [stage])
+    marker.unlink()
+
+
+def resume(root):
+    from .history import resume_archive
+    markers = pending(root)
+    for marker in markers:
+        require(not marker.is_symlink() and marker.name == ".pending-" + sha256_file(marker),
+                "damaged recovery journal")
+    for marker in markers:
+        entry = frozen(marker)
+        if entry["kind"] in ("gate", "lock"):
+            finish_pair(root, marker)
+        elif entry["kind"] == "capture":
+            from .__main__ import resume_capture
+            resume_capture(root, entry)
+            marker.unlink()
+        else:
+            require(entry["kind"] == "execution", "unknown pending operation")
+    for marker in pending(root):
+        aid = frozen(marker)["aid"]
+        record = attempt(root, aid)
+        bundle = root / "gates/provenance" / aid
+        if record.exists():
+            rec = structural(root, root / frozen(record)["receipt_path"])
+            require(rec["attempt_id"] == aid and rec["stage"] == 4, "wrong execution")
+            execution_history(root, rec)
+        elif bundle.exists():
+            require(not bundle.is_symlink() and not any(
+                frozen(p)["attempt_id"] == aid for p in versions(receipt(root, 4))), "bound execution")
+            bundle.rename(root / "gates" / ("interrupted-" + aid))
+        marker.unlink()
+    for stage in range(1, 6):
+        resume_archive(root / f"stage{stage}")
+    integrity(root)
+    history(root)

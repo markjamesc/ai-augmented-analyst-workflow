@@ -97,3 +97,12 @@ Recompute each number in the trace condition, including trial cost against the c
 Check the assembled question for a missing slot (window, unit, or what a blank record means) and for a causal claim inferred from a plain comparison. Confirm whether each source defines the term or only stands in for it.
 
 For tradeoffs verify independent builds, forecast aggregation, reference costs and interval direction. Include outputs.json in review and record verdict and reason in tradeoff_review. Check the recommendation, Stakeholder disclosure, break-even and sensitivity against G4c.
+
+## Fallback review in the slim harness
+
+If the outside reviewer does not finish, the Gate Runner may send you its frozen packet with `gates.harness review --stage 5 --fallback`. Work in a fresh session without the failed output. That packet's output format replaces the packet ending above. Write no `PRODUCED FILES:`, `ANSWERED` or `END_REPLY` lines.
+
+- Start with `VERDICT: PASS` or `VERDICT: FAIL`, then the hash of each subject and your findings.
+- On a PASS, finish with the `CHECKS` and `END_REVIEW` lines exactly as they stand at the end of the packet, with nothing after them.
+- If a tool or permission problem stops you, leave out the VERDICT line and say what was blocked.
+- Recompute the decisive boundary from the figures in the packet.

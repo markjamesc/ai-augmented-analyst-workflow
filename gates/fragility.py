@@ -887,6 +887,31 @@ def disagreement(a, b):
     return None if identical(a, b) else dict(track_a=a, track_b=b)
 
 
+def sweep_precision(results):
+    """Discard only fractional padding from numeric grid coordinates, never category labels."""
+    if not isinstance(results, dict) or not isinstance(results.get("nearest_changes"), list):
+        return results
+
+    def unpad(value):
+        if isinstance(value, str) and re.fullmatch(r"-?[0-9]+\.[0-9]+", value):
+            return value.rstrip("0").rstrip(".")
+        return value
+
+    flips = []
+    for item in results["nearest_changes"]:
+        if isinstance(item, dict):
+            item = item.copy()
+            # Category flips have a null change, even for numeric-looking labels.
+            if isinstance(item.get("change"), str) and "value" in item:
+                for key in ("change", "value"):
+                    item[key] = unpad(item[key])
+            for key in ("changes", "values"):
+                if isinstance(item.get(key), dict):
+                    item[key] = {name: unpad(v) for name, v in item[key].items()}
+        flips.append(item)
+    return dict(results, nearest_changes=flips)
+
+
 def check_independence(root, rerun=True):
     """Compare both saved sweeps with the locked rule. Only the replay of an old run may skip rerunning the scripts."""
     from gates.harness import modes
@@ -899,10 +924,13 @@ def check_independence(root, rerun=True):
         script = latest(directory, stem + "." + ext)
         source = newest(live_paths(root / "stage4", "track_" + track))
         inputs, expected = sweep_results(d, evidence_values(source))
+        if isinstance(record, dict) and "results" in record:
+            record["results"] = sweep_precision(record["results"])
         require(identical(record, dict(track=track.upper(), language=language, source=ref(root, source),
                                        script=ref(root, script), inputs=inputs, results=expected)),
                 f"{stem}: supply independent {language} inputs and nearest-change results matching the locked rule")
-        require(not rerun or identical(replay_sweep(root, script, inputs, d), expected), f"{stem}: {language} replay disagrees")
+        require(not rerun or identical(sweep_precision(replay_sweep(root, script, inputs, d)), expected),
+                f"{stem}: {language} replay disagrees")
         found.append(expected)
     split = disagreement(*found)
     if split:

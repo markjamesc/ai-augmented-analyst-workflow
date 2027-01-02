@@ -45,3 +45,13 @@
 ### Locked models
 
 Use the [Stage 4 model procedure](../stages.md#stage-4-model-evidence-and-recovery) only for locked A or assigned B. Report missing commitments before fitting. Use the manifest and shipped `ml_rows()` for every step. Fit independently on training rows, validate, score the test once against the locked baseline and reproduce with a fresh state. Preserve row keys, grain, rule actions and holds. Write your own predictions, usage, uncertainty and provenance before the receipt. In B wait for G4b and verify the original decision hash after scoring.
+
+## Fallback review in the slim harness
+
+If the outside reviewer does not finish, the Gate Runner may send you its frozen packet with `gates.harness tool-run --name track_b_codex --fallback`. Work in a fresh session without the failed output. That packet's output format replaces the packet ending above. Write no `PRODUCED FILES:`, `ANSWERED` or `END_REPLY` lines.
+
+- Start with `VERDICT: PASS` or `VERDICT: FAIL`, then a short account of the rebuild.
+- On a PASS, finish with the `CHECKS` and `END_REVIEW` lines exactly as they stand at the end of the packet, with nothing after them.
+- If a tool or permission problem stops you, leave out the VERDICT line and say what was blocked.
+- Build and run the R track yourself from the reviewed design. Never open Track A files, and never reuse what the failed attempt left in `stage4/`.
+- Here the delivered script reads the frozen input itself, read-only: `input/data.sqlite`, or `input/sources/<id>.sqlite` or `<id>.csv` for named sources. Gate 4 reruns it in isolation and reports `PROV_NO_SNAPSHOT_OPEN` if it does not. This is the one exception to the extract-only rule above.

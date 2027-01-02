@@ -615,6 +615,12 @@ class RecapTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.check(none, "Expansion " + n)
 
+    def test_leave_out_after_subject_requires_confirmed_exclusion(self):
+        decision = "Expansion at 8%. We will leave contract work out."
+        with self.assertRaisesRegex(ValueError, "decision scope exclusions differ"):
+            self.check(LOG.replace("exclude Canada", "none"), decision)
+        self.check(LOG.replace("exclude Canada", "contract work"), decision)
+
     def test_exclusion_phrases(self):
         for phrase in ("exclude", "excluding", "not", "no", "without", "drop", "instead of", "replacing", "except", "don’t use"):
             with self.subTest(phrase=phrase):

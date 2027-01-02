@@ -186,6 +186,9 @@ def plain_line(line):
 
 LABELS = ("Frame:", "Numbers:", "Exclusions:")
 PREFIX = re.compile(r"\b(?:out of scope:|do not include|exclusions?:?|exclud(?:e|es|ed|ing)|omit|skip|leave out|except(?: for)?|without|no|drop)\s+", re.I)
+# "Leave Canada out" excludes Canada. "The share cannot be worked out" excludes nothing.
+PHRASAL = re.compile(r"\b(?:work|worked|carry|carried|find|found|figure|figured|turn|turns|turned|send|sent|"
+                     r"roll|rolled|set|try|tried)\s+out$", re.I)
 SUFFIX = re.compile(r"\s+(?:(?:is|are) )?(?:excluded|out of scope|out)$", re.I)
 
 
@@ -235,7 +238,10 @@ def record_scopes(text, expected):
                 if verb == "excluding":
                     scope, _, rest = scope.partition(",")
                     prose.append(rest)
-            elif SUFFIX.search(clause):
+            elif SUFFIX.search(clause) and (match := re.search(r"\bleave\s+", clause, re.I)):
+                scope = clause[match.end():]
+                verb = "leave"
+            elif SUFFIX.search(clause) and not PHRASAL.search(clause):
                 scope = clause
                 verb = ""
             else:

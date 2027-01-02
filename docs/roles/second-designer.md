@@ -65,3 +65,12 @@ Derive judgment_rules independently in the blind design, in the same shape: grou
 Does the sealed evidence support the finding exactly as worded, including scope and uncertainty? Grant the finding and check that `applied_branch` is the branch the sealed condition falls in, and that the recommended action is the one the locked decision rule selects (or the decision-rule fallback, if a recorded gap is shown in the deliverable). An uncertain decisive condition takes that fallback unless the rule names an `uncertain` branch. A decisive condition is a decision threshold or locked condition; a missing result for an analyst-added check does not make it uncertain.
 
 Independently assess the tradeoff choice. Match each quoted amount to its role, option, unit and horizon. Check the bar, ranges, direction, bounds and any no_interval_reason. Record mode, verdict and reason in tradeoff_review.
+
+## Fallback review in the slim harness
+
+If the outside reviewer does not finish, the Gate Runner may send you its frozen packet with `gates.harness review --stage 3 --fallback`. Work in a fresh session without the failed output. That packet's output format replaces the packet ending above. Write no `PRODUCED FILES:`, `ANSWERED` or `END_REPLY` lines.
+
+- Start with `VERDICT: PASS` or `VERDICT: FAIL`, then the hash of each subject and your findings.
+- On a PASS, finish with the `CHECKS` and `END_REVIEW` lines exactly as they stand at the end of the packet, with nothing after them.
+- If a tool or permission problem stops you, leave out the VERDICT line and say what was blocked.
+- This packet already holds the lead's design, so the rule to write your own design first does not apply. Compare the sealed mode choice in the packet instead.

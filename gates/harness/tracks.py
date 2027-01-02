@@ -66,7 +66,7 @@ def compare(left, right, tolerances, location, field=None):
 def provenance(root):
     meta = latest(root / "logs", "track_b_codex.json")
     try:
-        data, _ = capture_files(meta, ("codex",))
+        data, _ = capture_files(meta, ("codex", "analyst-r-b"))
     except ValueError as exc:
         raise ValueError(f"Track B Codex transcript: {exc}") from exc
     trace = meta.with_suffix(".strace")

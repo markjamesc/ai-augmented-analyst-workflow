@@ -153,6 +153,7 @@ class HarnessModes(SyntheticRun, unittest.TestCase):
     def lock_root_cause_design(self, subjects):
         review = dict(root_cause_review=dict(mode="decompose", verdict="accepted", reason="Windows match launch"))
         body = "VERDICT: PASS\nMODE_REVIEW " + json.dumps(review) + "\n" + "\n".join(map(sha256_file, subjects))
+        body = self.packet_reply(3, body)
         time.sleep(.005)
         self.cli("review", "--stage", 3, "--tool", "claude", "--prompt", self.note,
                  "--model", "fake", "--effort", "high", "--", self.home / "claude", body)
@@ -215,7 +216,7 @@ class HarnessModes(SyntheticRun, unittest.TestCase):
             self.put(f"stage4/track_{track}_result.json", live)
         review = dict(root_cause_review=dict(definitions_stable=True, verdict="accepted", reason="Same session definition"))
         self.cli("tool-run", "--name", "track_b_codex", "--prompt", self.note, "--model", "fake",
-                 "--effort", "high", "--strace", "--", self.home / "codex", "VERDICT: PASS\nMODE_REVIEW " + json.dumps(review))
+                 "--effort", "high", "--strace", "--", self.home / "codex", self.packet_reply(4, "VERDICT: PASS\nMODE_REVIEW " + json.dumps(review)))
         self.close(4)
         self.assertEqual(modes.outcome(self.root)["state"], "mobile")
         self.cli("fragility")
@@ -483,7 +484,7 @@ class WithinChance(SyntheticRun, unittest.TestCase):
             self.put(f"stage4/track_{track}_result.json", live_tables(db))
         review = dict(root_cause_review=dict(definitions_stable=True, verdict="accepted", reason="Same session definition"))
         self.cli("tool-run", "--name", "track_b_codex", "--prompt", self.note, "--model", "fake",
-                 "--effort", "high", "--strace", "--", self.home / "codex", "VERDICT: PASS\nMODE_REVIEW " + json.dumps(review))
+                 "--effort", "high", "--strace", "--", self.home / "codex", self.packet_reply(4, "VERDICT: PASS\nMODE_REVIEW " + json.dumps(review)))
         self.close(4)
         state = modes.outcome(self.root)
         watch = rc.WATCH

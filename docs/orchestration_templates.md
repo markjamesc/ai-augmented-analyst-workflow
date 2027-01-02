@@ -6,7 +6,7 @@ For runs with lineage, follow the [multi-source lineage role duties](multi_sourc
 
 For V3, complete the [identity command](hardened_harness.md#independent-review-and-tool-capture) after the full review or Track B capture and before the gate. Keep the first response blind. After the Stage 2 lock, run `harness feasibility "$run"` and route only term and failure type to a [new round](reentry.md).
 
-Use these templates on every V3 run for the blind Stage 3 design review, the blind Stage 5 critique and the blind Stage 4 Track B Codex run. They encode the mechanical contract the harness enforces and the operational fixes learned on the BTS airline V2 showcase. The Gate Runner runs every harness command; the Parent drafts the prompt files and checks the captured output. The evidence rules in [hardened_harness.md](hardened_harness.md#independent-review-and-tool-capture) still govern.
+Use these templates on every V3 run for the blind Stage 3 design review, the blind Stage 5 critique and the blind Stage 4 Track B Codex run. They encode the mechanical contract the harness enforces and the operational fixes learned on the BTS airline V2 showcase. The Gate Runner runs every harness command except `lock` and `signoff`, which the Parent runs. The Parent also drafts the prompt files and checks the captured output. The evidence rules in [hardened_harness.md](hardened_harness.md#independent-review-and-tool-capture) still govern.
 
 Set up once per shell, from the workflow checkout:
 
@@ -48,6 +48,8 @@ These prompts apply only to the harness. In the project layout, use the existing
 Capture the prompt and immediate reply together as described in the [harness instructions](hardened_harness.md). If the Stakeholder changes anything, update the record and ask again.
 
 After Stage 5 passes, post the Analyst sign-off request in the owner's approval channel. Accept the owner's exact reply `signed off` there and record it against that PASS before requesting the separate Stakeholder lock.
+
+For the three full reviews follow the [review failure and completion rules](hardened_harness.md#review-failures). The final two lines supplied by the harness take precedence over template ending instructions. They are for a PASS only. A reviewer stopped by a tool or permission problem leaves out the VERDICT line and says what was blocked, because `VERDICT: FAIL` means that it found a defect.
 
 ## Template 1: Stage 3 blind Claude design review
 

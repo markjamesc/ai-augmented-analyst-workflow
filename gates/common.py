@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import tempfile
 
 PASS, FAIL, TOOL_ERROR = "PASS", "FAIL", "TOOL_ERROR"
@@ -187,13 +188,26 @@ def write_json_atomic(obj, path):
     with os.fdopen(fd, "w", encoding="utf-8") as fh:
         json.dump(obj, fh, indent=2, ensure_ascii=False)
         fh.write("\n")
+        fh.flush()
+        os.fsync(fh.fileno())
     os.replace(tmp, path)
 
 
-def write_once(path, data: bytes):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "xb") as fh:
-        fh.write(data)
+def write_once(path, data: bytes, *, mode=None):
+    """Publish complete bytes without replacing a competing writer's file."""
+    directory = os.path.dirname(path)
+    os.makedirs(directory, exist_ok=True)
+    tmp = os.path.join(directory, f".publish-{secrets.token_hex(8)}.tmp")
+    with open(tmp, "xb") as fh:  # Unlike mkstemp, this keeps the permissions that other readers of the run rely on.
+        try:
+            fh.write(data)
+            fh.flush()
+            if mode is not None:
+                os.fchmod(fh.fileno(), mode)
+            os.fsync(fh.fileno())
+            os.link(tmp, path)
+        finally:
+            os.unlink(tmp)
 
 
 def record_gate(root, rec):
@@ -287,8 +301,9 @@ def review_cost_checks(g, stage, roles=("second_designer", "risk_reviewer")):
                 if not isinstance(row, dict):
                     valid = False
                     continue
-                role = row.get("role")
-                if row.get("stage") != stage or role not in roles:
+                # Accept "stage": 2 and "Risk Reviewer" too. Skipping them left the gate failing for no visible reason.
+                role = re.sub(r"[\s-]+", "_", str(row.get("role")).strip().lower())
+                if str(row.get("stage")).upper() != stage or role not in roles:
                     continue
                 n, elapsed = row.get("round"), row.get("elapsed_minutes")
                 if type(n) is not int or n < 1 or type(elapsed) not in (int, float) or not math.isfinite(elapsed) or elapsed < 0:

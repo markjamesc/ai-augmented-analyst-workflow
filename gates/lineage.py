@@ -496,9 +496,15 @@ def validate_prelock(root, schema=None):
         for term in terms.values():
             refs = term["node_refs"]
             require(isinstance(refs, list) and refs and all(n in nodes for n in refs), "unknown term node")
-            if len({relations[key] for key in refs}) == 1:
-                continue
-            require(set(refs) <= _reachable(neighbors, [refs[0]]), "disconnected term nodes")
+            # Fields on the same rows need no extra join. Link only this term's
+            # explicit references, so its post-lock traversal sees every edge used.
+            connected = set()
+            pending = {relations[refs[0]]}
+            while pending:
+                connected.update(pending)
+                seeds = [key for key in refs if relations[key] in pending]
+                pending = {relations[key] for key in _reachable(neighbors, seeds).intersection(refs)} - connected
+            require(all(relations[key] in connected for key in refs), "disconnected term nodes")
     return data
 
 
@@ -697,6 +703,7 @@ def _populations(root, schema):
     return covering
 
 
+COMPACT_DAY = re.compile(r"((?:1[6-9]|2[01])\d{6})(?:\.0)?")
 DAY = re.compile(r"(\d{4}-\d\d-\d\d)(?:[ T].*)?", re.S)
 # A bare year, a month such as 2026-06 or 202606, or a quarter such as 2026-Q2.
 PART = re.compile(r"((?:1[6-9]|2[01])\d\d)(?:-?(0[1-9]|1[0-2])|[ _-]?[Qq]([1-4]))?(?:\.0)?")
@@ -717,6 +724,9 @@ def calendar_days(value):
     A timestamp counts on the date as written. Moving its offset to UTC would push evening readings into the next day."""
     text = str(value).strip()
     try:
+        if match := COMPACT_DAY.fullmatch(text):
+            digits = match[1]
+            return (date(int(digits[:4]), int(digits[4:6]), int(digits[6:])),) * 2
         if match := DAY.fullmatch(text):
             return (date.fromisoformat(match[1]),) * 2
     except ValueError:
@@ -757,6 +767,8 @@ def _position(value, calendar):
         return days[0].toordinal() if days else None
     if calendar and value not in calendar:
         return None
+    if calendar and COMPACT_DAY.fullmatch(str(value).strip()):
+        return calendar_days(value)[0].toordinal()
     month = PART.fullmatch(str(value).strip()) if calendar else None
     return int(month[1]) * 12 + int(month[2]) if month and month[2] else number
 
@@ -774,7 +786,7 @@ def _span(db, table, clock, where=""):
     if days:
         return (min(end for _, end in days), max(start for start, _ in days), max(end for _, end in days)), True
     # Season labels, month numbers and hours carry no calendar date, so they show nothing about freshness.
-    # Larger numbers, such as Unix seconds or 20260601, are dates that this check cannot read.
+    # Larger numbers, such as Unix seconds, are dates that this check cannot read.
     counts = len(numbers) == len(values) and all(0 <= _number(str(v)) < 5373485 for v in numbers)
     return None, bool(values) and (names_period(clock) or counts)
 

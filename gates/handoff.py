@@ -20,7 +20,9 @@ Commands (exit 0 done, 1 refused or stopped, 2 usage):
   python3 -m gates.handoff close <root> --gate GID --expect-ledger LINES:SHA256
       close_check + record_close (refused on FAIL).
   python3 -m gates.handoff resume <root>
-      completes any interrupted transaction from its journal (every step is idempotent).
+      completes any interrupted transaction from its journal (every step is idempotent). It exits 1 while one is open.
+      A refused or replaced request is listed as already answered and needs no recovery. If a ledger line was added
+      after the interruption, send the same operation again as a new request, which names that line.
   python3 -m gates.handoff pin-fix <root> --commit SHA --expect-ledger LINES:SHA256
       rc3: writes the write-once END_REPLY fix pin and its ledger line; only packets named in the ledger before that
       line may be marked pre_fix_history (G0 checks the proof).
@@ -49,7 +51,7 @@ import re
 import sys
 
 from gates import reply_binding as RB
-from gates.common import FAIL, PASS, load_json_strict, ref_of, safe_rel, sha256_bytes, sha256_file, text, write_json_atomic
+from gates.common import FAIL, PASS, load_json_strict, ref_of, safe_rel, sha256_bytes, sha256_file, text, write_json_atomic, write_once
 
 INDEX = "artifacts/packets/index.json"
 TX_DIR = "artifacts/handoff/tx"
@@ -109,7 +111,7 @@ def parent_lines(path):
         try:
             d = json.loads(raw)
         except ValueError:
-            raise Stop(f"ledger line {i} is not JSON; stop and report") from None
+            raise Stop(f"ledger line {i} is not JSON; stop and report. Every line is one JSON object (docs/handoff.md)") from None
         if isinstance(d, dict) and d.get("actor") == RUNNER_ACTOR:
             last = i
     out = []
@@ -140,7 +142,8 @@ def append_ledger(path, obj):
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
     try:
-        os.write(fd, line)
+        if os.write(fd, line) != len(line):
+            raise Stop("short ledger write, retain evidence and restore the verified ledger")
         os.fsync(fd)
     finally:
         os.close(fd)
@@ -207,14 +210,7 @@ def _write_once_bytes(full, data, mode=0o444):
             if fh.read() == data:
                 return False
         raise Stop(f"{os.path.basename(full)} already exists with other bytes; the original is kept")
-    os.makedirs(os.path.dirname(full), exist_ok=True)
-    fd = os.open(full, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    try:
-        os.write(fd, data)
-        os.fsync(fd)
-    finally:
-        os.close(fd)
-    os.chmod(full, mode)
+    write_once(full, data, mode=mode)
     return True
 
 
@@ -277,6 +273,28 @@ def serialized(fn):
     return wrap
 
 
+_ACTIVE = []     # the transaction that the running operation opened
+
+
+def operation(fn):
+    """Record a refusal in the journal. Only an interruption stays open, so `resume` never waits on an answered request."""
+    @serialized
+    @functools.wraps(fn)
+    def wrap(root, *a, **k):
+        _ACTIVE.clear()
+        try:
+            return fn(root, *a, **k)
+        except Stop as e:
+            for tx in _ACTIVE:
+                if not (tx.get("done") or tx.get("failed")):
+                    tx["refused"] = str(e)
+                    _tx_save(root, tx)
+            raise
+        finally:
+            _ACTIVE.clear()
+    return wrap
+
+
 def _run_id(root):
     st, err = load_json_strict(os.path.join(root, STATE))
     return st.get("run") if isinstance(st, dict) and text(st.get("run")) else os.path.basename(os.path.realpath(root))
@@ -292,15 +310,33 @@ def _begin(root, ledger, op, pid, inputs, expect, resume_args=None):
             # rc2 review M4: a failed transaction stays failed; an identical retry stops again (never reported as done)
             raise Stop(f"{op} {pid} failed earlier and stays failed: {tx['failed']}")
         if not tx.get("done"):
+            if expect != tx.get("expect_ledger"):
+                _rebase(root, ledger, tx, expect)
             _recheck_ledger(ledger, tx)
             tx["_resumed"] = True
+            if tx.pop("refused", None):
+                _tx_save(root, tx)
+            _ACTIVE[:] = [tx]
         return tx, False
     check_prefix(ledger, expect)
     tx = {"op": op, "packet": pid, "key": key, "inputs": inputs, "run": _run_id(root), "started_at": now_local(),
           "expect_ledger": expect, "parent_lines": parent_lines(ledger), "steps": {}, "done": False,
           "resume_args": resume_args or {}}
     _tx_save(root, tx)
+    _ACTIVE[:] = [tx]
     return tx, True
+
+
+def _rebase(root, ledger, tx, expect):
+    """Continue on a new request. Its prefix proves that the lines added since were read, so this transaction names them."""
+    began = tx.get("expect_ledger") or {}
+    if not isinstance(began.get("lines"), int) or ledger_prefix(ledger, began["lines"])["sha256"] != str(began.get("sha256", "")).lower():
+        raise Stop(f"earlier ledger lines changed since {tx['op']} {tx['packet']} began; resume refused")
+    check_prefix(ledger, expect)
+    if not _ledger_has_tx(ledger, tx["key"]):
+        tx["parent_lines"] = tx["parent_lines"] + [p for p in parent_lines(ledger) if p not in tx["parent_lines"]]
+    tx["expect_ledger"] = expect
+    _tx_save(root, tx)
 
 
 def _recheck_ledger(ledger, tx):
@@ -330,6 +366,11 @@ PREDICATE_STEPS = {"preflight", "g0_presend", "preflight_send", "g0", "readiness
 
 def _step(root, tx, name, fn):
     if name in tx["steps"] and not (name in PREDICATE_STEPS and tx.get("_resumed") and not tx.get("done")):
+        if name in ("write_packet", "save_reply", "capture"):
+            saved = tx["steps"][name]
+            full = safe_rel(root, saved["path"])
+            if not full or os.path.islink(full) or not os.path.isfile(full) or sha256_file(full) != saved["sha256"]:
+                raise Stop(f"missing or changed {name} evidence")
         return tx["steps"][name]
     _crash(name)
     out = fn()
@@ -377,12 +418,16 @@ def _pending_conflict(root, op, pid, key):
         return None
     for n in sorted(os.listdir(d)):
         if n.startswith(f"{op}-{pid}-") and not n.endswith(f"{key[:16]}.json"):
+            other, _ = load_json_strict(os.path.join(d, n))
+            if (op == "prepare" and isinstance(other, dict) and other.get("packet") == pid and other.get("refused")
+                    and "write_packet" not in other.get("steps", {"write_packet": 1})):
+                continue    # refused before anything was written, so the id is still free for the corrected packet
             return n
     return None
 
 
 # ------------------------------------------------------------------------------------------------ operations
-@serialized
+@operation
 def prepare(root, pid, body, expect, supersedes=None, reason=None, ledger=None):
     """Render (write-once) and index the packet as draft; only then mark the packet it replaces superseded."""
     from gates.packet import parse_packet
@@ -393,6 +438,8 @@ def prepare(root, pid, body, expect, supersedes=None, reason=None, ledger=None):
     fields = parse_packet(data.decode("utf-8"))
     if (fields.get("PACKET_ID") or [""])[0].strip() != pid:
         raise Stop(f"PACKET_ID in the body must equal {pid}")
+    if supersedes and _row(_index(root), supersedes) is None:
+        raise Stop(f"{supersedes} is not in the index. A packet that was refused before it was written keeps its id, so correct it under that id")
     stage = _stage_of(fields)
     rel = f"packets/stage{stage.lower()}/{pid}.md"
     inputs = {"body": sha256_bytes(data), "supersedes": supersedes or ""}
@@ -657,7 +704,7 @@ def preflight(root, pid, data, fields, supersedes=None):
     return {"result": PASS if not failing else FAIL, "checks": checks, "failing": failing}
 
 
-@serialized
+@operation
 def send_record(root, pid, ack, expect, ai=None, ops_role=None, ledger=None):
     """Record a send after the Parent's delivery acknowledgement: G0 PASS, seal, operations entry. `ai` is the provider
     label the operations ledger records for the send (required; the R send-identity check needs it)."""
@@ -763,7 +810,7 @@ def nonce_of(fields):
     return RB.packet_binding(fields)[1]
 
 
-@serialized
+@operation
 def intake(root, pid, reply_bytes, expect, ledger=None, phase=None):
     """Save the reply verbatim, capture, G0 (+attempt), promote on PASS, readiness precheck, ledger line."""
     from gates import attempt as A
@@ -807,7 +854,13 @@ def intake(root, pid, reply_bytes, expect, ledger=None, phase=None):
             rec["nonce"] = n
         data = (json.dumps(rec, indent=2) + "\n").encode("utf-8")
         cfull = os.path.join(root, crel)
-        if not os.path.exists(cfull):
+        if os.path.lexists(cfull):
+            existing, error = load_json_strict(cfull)
+            if (error or os.path.islink(cfull) or not isinstance(existing, dict)
+                    or not text(existing.get("captured_at"))
+                    or existing != dict(rec, captured_at=existing["captured_at"])):
+                raise Stop(f"conflicting capture for {pid}")
+        else:
             _write_once_bytes(cfull, data)
         return ref_of(root, crel)
     cap = _step(root, tx, "capture", capture)
@@ -892,7 +945,7 @@ def reply_binding(root, pid, fields, reply_bytes):
     return {"bound": True, "send_id": sid}
 
 
-@serialized
+@operation
 def close(root, gate_id, expect, ledger=None, key_inputs=None):
     from gates import close as CL
     from gates.common import gate_record_read
@@ -901,6 +954,8 @@ def close(root, gate_id, expect, ledger=None, key_inputs=None):
     for gid in CL.required_gates(gate_id):
         ok, det, ref, rec = gate_record_read(root, gid)
         recs[gid] = (rec or {}).get("attempt_id") or ""
+    if key_inputs is not None and key_inputs != {"gate": gate_id, **recs}:
+        raise Stop(f"close {gate_id} refused: attempts changed since interruption")
     tx, fresh = _begin(root, ledger, "close", gate_id, key_inputs or {"gate": gate_id, **recs}, expect)
     if tx["done"]:
         return dict(tx, idempotent=True)
@@ -909,9 +964,39 @@ def close(root, gate_id, expect, ledger=None, key_inputs=None):
         rec = CL.close_check(root, gate_id)
         if rec["result"] != PASS:
             raise Stop(f"close {gate_id} refused: {[c['check'] for c in rec['checks'] if c['result'] != PASS]}")
-        return {"result": rec["result"], "record": CL.record_close(root, rec)}
+        previous = tx["steps"].get("close")
+        if previous:
+            full = safe_rel(root, previous["record"])
+            if not full or not os.path.isfile(full) or sha256_file(full) != previous.get("sha256"):
+                raise Stop(f"close {gate_id} record changed")
+            return previous
+        rel = CL.record_close(root, rec)
+        return {"result": rec["result"], "record": rel, "sha256": sha256_file(os.path.join(root, rel))}
     c = _step(root, tx, "close", chk)
     return _finish(root, ledger, tx, f"stage close recorded (runner): {gate_id}", {"close": c})
+
+
+ANSWERED = "already answered"
+
+
+def _answered(root, tx):
+    """Say why an open journal needs no recovery: it was refused, or a later request or packet took its place."""
+    op, pid = tx["op"], tx["packet"]
+    if tx.get("failed"):
+        return f"{op} {pid} failed earlier and stays failed: {tx['failed']}"
+    if tx.get("refused"):
+        return f"{op} {pid} was refused: {tx['refused']}"
+    d = os.path.join(root, TX_DIR)
+    for n in sorted(os.listdir(d)):
+        later, _ = load_json_strict(os.path.join(d, n)) if n.startswith(f"{op}-{pid}-") else (None, None)
+        if (isinstance(later, dict) and later.get("op") == op and later.get("packet") == pid and later.get("done") is True
+                and later.get("key") != tx["key"]
+                and (later.get("expect_ledger") or {}).get("lines", -1) >= (tx.get("expect_ledger") or {}).get("lines", 0)):
+            return f"a later {op} {pid} request completed"
+    row = _row(_index(root), pid) if op != "close" else None
+    if row and row.get("superseded_by"):
+        return f"{pid} was superseded by {row['superseded_by']}"
+    return None
 
 
 @serialized
@@ -920,11 +1005,27 @@ def resume(root, ledger=None):
     d = os.path.join(root, TX_DIR)
     out = []
     for n in sorted(os.listdir(d)) if os.path.isdir(d) else []:
-        tx, err = load_json_strict(os.path.join(d, n))
-        if err or not isinstance(tx, dict) or tx.get("done"):
+        if n.startswith(".tmp-"):
+            continue
+        path = os.path.join(d, n)
+        tx, err = load_json_strict(path)
+        if (err or os.path.islink(path) or not isinstance(tx, dict)
+                or tx.get("op") not in ("prepare", "send-record", "intake", "close")
+                or not isinstance(tx.get("inputs"), dict) or type(tx.get("done")) is not bool
+                or not text(tx.get("packet")) or not isinstance(tx.get("steps"), dict)
+                or tx.get("key") != tx_key(tx.get("run"), tx["packet"], tx["op"], tx["inputs"])
+                or path != _tx_path(root, tx["op"], tx["packet"], tx["key"])):
+            raise Stop(f"invalid handoff journal: {n}")
+        if tx["done"]:
+            continue
+        answered = _answered(root, tx)
+        if answered:
+            out.append((tx["op"], tx["packet"], f"STOP {ANSWERED}: {answered}"))
             continue
         a = tx.get("resume_args") or {}
         try:
+            if tx["run"] != _run_id(root):
+                raise Stop(f"run identity changed since {tx['op']} {tx['packet']} began; make a new request")
             if tx["op"] == "prepare":
                 prepare(root, tx["packet"], base64.b64decode(a["body_b64"]), tx["expect_ledger"], a.get("supersedes"), a.get("reason"), ledger)
             elif tx["op"] == "send-record":
@@ -1032,6 +1133,10 @@ def main(argv=None):
             res = child_stopped(root, opt("--packet-id"), exp, opt("--reason"), led)
         else:
             res = {"resumed": resume(root, led)}
+            still_open = [status for _, _, status in res["resumed"]
+                          if status != "completed" and not status.startswith(f"STOP {ANSWERED}")]
+            if still_open:
+                raise Stop("; ".join(still_open))
     except Stop as e:
         print(json.dumps({"result": "STOP", "error": str(e)}))
         return 1

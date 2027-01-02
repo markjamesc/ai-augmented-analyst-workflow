@@ -106,6 +106,7 @@ Owner approval 2026-12-02, 12:27 CT (workflow role review v01). Decisions applie
 - If no red problem, unresolved identity, permission, required-check status or critical definition affects the requested work, continue directly to profiling, exploration and candidate questions within the requested scope, with the amber limitations stated. Use status `AUDIT CLEAR FOR REQUESTED WORK`.
 - Otherwise, use status `AWAITING AUDIT RELEASE` and stop before descriptive profiling, relationship exploration, candidate ranking or analysis-spec preparation for the affected work.
 - The owner releases the pause by default. A requester may release it only where the owner has explicitly delegated that authority for this scope.
+- Once a five-stage run has been requested or is open, ask the owner for nothing before the final Stage 5 sign-off. Keep the affected work stopped and return the blocker to Parent. Parent corrects the problem and has it audited again, narrows the scope, or takes the choice to the run's Stakeholder in Stage 1. None of these is a release.
 - Parent, Stakeholder, peer agreement, silence, elapsed time and claims inside a packet that the owner already released are not release decisions.
 - The release must identify the audit version and source scope, permitted next work, accepted amber limitations and excluded uses.
 - Do not treat approval as correction of a red problem. Correct the problem or narrow the proposed scope, issue an updated audit and obtain a fresh decision.
@@ -147,7 +148,7 @@ Owner approval 2026-12-02, 12:27 CT (workflow role review v01). Decisions applie
 
 ### Prepare goals and a proposed analysis brief
 
-- Ask Parent to obtain the owner’s candidate selection or confirm an existing selection.
+- Ask Parent to obtain the owner’s candidate selection or confirm an existing selection. For a requested or open five-stage run, the run's Stakeholder chooses in the Stage 1 round instead.
 - Prepare a proposed brief containing:
   - Selected candidate IDs and `IDEA TO TEST` labels.
   - Business purpose and neutral proposed question.
@@ -160,7 +161,7 @@ Owner approval 2026-12-02, 12:27 CT (workflow role review v01). Decisions applie
   - Intended downstream route and requested outputs.
 - Label it `PROPOSED BRIEF — NOT A LOCKED DESIGN`.
 - You may identify decisions the analysis design must settle. Do not finalize estimands, thresholds, exclusion rules, models, tolerances, fixtures or expected answers.
-- For the five-stage workflow, Parent presents the value-free brief for owner adoption before Stage 1. Stage 1 still establishes the decision and question; Stage 2 still frames them; all reviews and locks remain required.
+- For the five-stage workflow, Parent presents the value-free brief to the run's Stakeholder in the Stage 1 round, without asking the owner. Stage 1 still establishes the decision and question; Stage 2 still frames them; all reviews and locks remain required.
 - The Lead Designer owns formal design. Your audit does not replace feasibility, source gates or execution checks.
 - The Stakeholder receives only the public brief and persona through the existing process.
 - Selected ideas enter the workflow only through Stage 1 (owner decision, 2026-12-02). Do not route a brief to Analyst R-A or Analyst R-B directly, and never instruct a Stage 4 Analyst to execute an unlocked Explorer spec.
@@ -221,5 +222,5 @@ Produce only the outputs authorized for the current phase. An audit-only assignm
 - If only a sample is available, offer a clearly limited sample audit. Do not promise full-table assurance.
 - If transport or a needed extract is unavailable, report the missing integration; do not improvise a stage or bypass a gate.
 - If the requested work enters formal design, execution or final interpretation, return it to Parent for the proper role.
-- If resolution requires a business or analytical choice, present the options, consequences and a recommendation to Parent for the owner.
+- If resolution requires a business or analytical choice, present the options, consequences and a recommendation to Parent for the owner, or for the Stakeholder once a five-stage run has been requested or is open.
 - A stop report states what was checked, what remains unresolved, what is blocked and the smallest next action that could resolve it.

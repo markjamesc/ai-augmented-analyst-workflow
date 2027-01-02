@@ -36,9 +36,9 @@ import os
 import secrets
 import sys
 
-from gates import lock_mode
+from gates import handoff, lock_mode
 from gates.common import (FAIL, PASS, gate_record_current, load_json_strict, now_utc, ref_current, ref_of, safe_rel,
-                          sha256_bytes, text)
+                          sha256_bytes, text, write_once)
 
 TOOL = "gates.techlock"
 ACTOR = "parent"
@@ -74,10 +74,7 @@ def _ts(s):
 
 def _write_once(root, rel, data):
     full = os.path.join(root, rel)
-    os.makedirs(os.path.dirname(full), exist_ok=True)
-    with open(full, "xb") as fh:
-        fh.write(data)
-    os.chmod(full, 0o444)
+    write_once(full, data, mode=0o444)
     return {"path": rel, "sha256": sha256_bytes(data)}
 
 
@@ -227,6 +224,7 @@ def preconditions(root, stage):
     return out, rd
 
 
+@handoff.serialized
 def lock(root, stage, expect=None, ledger=None, run=None):
     from gates import handoff as H
     from gates import lockprecheck as LP
@@ -274,8 +272,7 @@ def lock(root, stage, expect=None, ledger=None, run=None):
         os.makedirs(os.path.join(root, os.path.dirname(H.STATE)), exist_ok=True)
         st = dict(st) if isinstance(st, dict) else {}
         st["run"] = _run_id(root, run)
-        with open(os.path.join(root, H.STATE), "w", encoding="utf-8") as fh:
-            json.dump(st, fh, indent=2)
+        H.write_json_atomic(st, os.path.join(root, H.STATE))
     t = now_utc()
     stamp = t.replace(":", "").replace("-", "") + "_" + secrets.token_hex(3)
     rrec = {k: rd[k] for k in ("tool", "stage", "phase", "result", "counts", "checked_at_utc")}
@@ -315,6 +312,7 @@ def lock(root, stage, expect=None, ledger=None, run=None):
     return rec
 
 
+@handoff.serialized
 def supersede(root, stage, reason):
     """Move the receipt aside (write-once copy under artifacts/techlock/superseded/) so a re-lock can be made."""
     rel = RECEIPT[str(stage)]
@@ -324,10 +322,19 @@ def supersede(root, stage, reason):
     if not text(reason):
         raise Refused("a reason is required")
     data = _read(full)
-    dst = f"{DIR}/superseded/stage{stage}_{now_utc().replace(':', '').replace('-', '')}_{sha256_bytes(data)[:12]}_{secrets.token_hex(3)}.json"
-    _write_once(root, dst, data)
-    _write_once(root, dst[:-5] + "_reason.txt", (reason.strip() + "\n").encode("utf-8"))
-    os.chmod(full, 0o644)
+    # The name carries the UTC time of withdrawal, which the experiment checks read. A retry keeps the first time.
+    folder, digest = os.path.join(root, DIR, "superseded"), sha256_bytes(data)
+    kept = [n for n in sorted(os.listdir(folder)) if n.startswith(f"stage{stage}_") and n.endswith(f"_{digest[:12]}.json")] \
+        if os.path.isdir(folder) else []
+    name = kept[0] if kept else f"stage{stage}_{now_utc().replace(':', '').replace('-', '')}_{digest[:12]}.json"
+    dst = f"{DIR}/superseded/{name}"
+    for name, expected in ((dst, data), (dst[:-5] + "_reason.txt", (reason.strip() + "\n").encode("utf-8"))):
+        target = os.path.join(root, name)
+        if os.path.lexists(target):
+            if os.path.islink(target) or _read(target) != expected:
+                raise Refused(f"conflicting supersession evidence: {name}")
+        else:
+            _write_once(root, name, expected)
     os.remove(full)
     return dst
 

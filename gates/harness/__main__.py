@@ -1,11 +1,13 @@
 """Command line for the slim workflow harness."""
 import argparse
+import contextlib
 import csv
 import fcntl
 import json
 import os
 import re
 import shutil
+import signal
 import sqlite3
 import subprocess
 import sys
@@ -17,7 +19,7 @@ from gates.common import ToolError, sha256_bytes, sha256_file
 from . import catalog, evidence
 from .checks import record_stage2_no_surprise_skip
 from .files import (capture_metadata, complexity_mode, latest, next_path, read, require, runner_files,
-                    save, stamp, timing, validate_command, workflow)
+                    save, stamp, timing, validate_command, versions, workflow)
 
 
 def init(root, args):
@@ -34,7 +36,7 @@ def init(root, args):
         (root / name).mkdir(parents=True)
     timing(root, "run_start")
     timing(root, "version_check")
-    extra = {}
+    extra = {"review_protocol": 1} if report["workflow_version"] != "v3.0.0" else {}
     primary = args.db
     if specs:
         extra["snapshots"] = lineage.freeze_sources(root, specs)
@@ -62,6 +64,69 @@ def init(root, args):
     return start
 
 
+def stop_tree(pid):
+    """Kill a process and everything it started. A killed CLI wrapper alone leaves its workers writing."""
+    children = {}
+    for stat in Path("/proc").glob("[0-9]*/stat"):
+        with contextlib.suppress(OSError):
+            parent = int(stat.read_text(errors="replace").rpartition(")")[2].split()[1])
+            children.setdefault(parent, []).append(int(stat.parent.name))
+    found = [pid]
+    for parent in found:
+        found.extend(children.get(parent, ()))
+    # A short-lived wrapper may already have exited, leaving reparented workers holding the pipes.
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(pid, signal.SIGKILL)
+    for item in found:
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(item, signal.SIGKILL)
+
+
+@contextlib.contextmanager
+def guard():
+    """Yield a function that names the process to stop if the harness itself is killed.
+
+    A killed harness cannot clean up, and its caller cannot reach a worker outside its process group. The watcher
+    has its own session and sees the pipe close. It also holds the run lock until the worker has stopped."""
+    reader, writer = os.pipe()
+    watcher = os.fork()
+    if not watcher:
+        try:
+            os.setsid()
+            os.close(writer)
+            with open(reader) as pipe:
+                pid = pipe.read()
+            if pid:
+                stop_tree(int(pid))
+        finally:
+            os._exit(0)
+    os.close(reader)
+    try:
+        yield lambda pid: os.write(writer, str(pid).encode())
+    finally:
+        os.kill(watcher, signal.SIGKILL)
+        os.waitpid(watcher, 0)
+        os.close(writer)
+
+
+def run_tool(cmd, root, prompt, timeout):
+    """Give each capture a process group so a timeout also stops orphaned workers."""
+    with guard() as watch:
+        proc = subprocess.Popen(cmd, cwd=root, stdin=None if prompt is None else subprocess.PIPE,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+        try:
+            watch(proc.pid)
+            out, err = proc.communicate(prompt, timeout=timeout)
+        except BaseException as exc:
+            stop_tree(proc.pid)
+            if isinstance(exc, subprocess.TimeoutExpired):
+                with contextlib.suppress(subprocess.TimeoutExpired):  # Keep what it wrote before the limit.
+                    exc.stdout, exc.stderr = proc.communicate(timeout=5)
+            proc.wait()
+            raise
+    return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
+
+
 def capture(root, args, cmd):
     require(cmd, "supply a command after --")
     directory = root / "logs"
@@ -75,21 +140,54 @@ def capture(root, args, cmd):
     if name == "track_b_codex":
         require(tool in (None, "codex"), "Track B requires codex")
         tool = "codex"
+    if args.fallback:
+        stage = args.stage if args.action == "review" else 4
+        require(args.action == "review" or name == "track_b_codex", "invalid fallback family")
+        tool = review_identity.ROLES[stage]
+        require((directory / (name + ".json")).exists(), "capture outside attempt first")
     if tool or name in ("claude", "codex"):
         validate_command(tool or name, cmd)
     meta = next_path(directory / (name + ".json"))
     require(not any(directory.glob(meta.stem + ".*")), "incomplete transcript already exists")
     prompt = args.prompt.read_bytes() if args.prompt else None
+    review_stage = args.stage if args.action == "review" else 4 if name == "track_b_codex" else None
+    protocol = review_stage and read(root / "run_start.json").get("review_protocol")
+    family = directory / (name + ".json")
+    if protocol and prompt:
+        digest = sha256_bytes(prompt)
+        for path in versions(family):
+            earlier = read(path)
+            require(earlier["prompt_sha256"] != digest
+                    or not review_identity.rejected(earlier, path.with_suffix(".stdout")), review_identity.REJECTED)
+    if args.fallback:
+        original = next((p for p in reversed(versions(family)) if read(p)["tool"] != tool), None)
+        require(original and prompt and prompt.strip(), "missing outside packet")
+        prior = read(original)
+        require(prior["prompt_sha256"] == sha256_bytes(prompt), "fallback packet changed")
+        require(prior["exit_code"] != 0 or not review_identity.complete_reply(stage, prior, original.with_suffix(".stdout")),
+                "no failed outside attempt")
+    start = time.time_ns()
+    info = dict(tool=tool or name, model=args.model, effort=args.effort,
+                prompt_sha256=sha256_bytes(prompt) if prompt is not None else None,
+                start=stamp(start), start_epoch_ns=start, cmd=cmd,
+                stdout=meta.with_suffix(".stdout").name, stderr=meta.with_suffix(".stderr").name)
+    marker = evidence.journal(root, kind="capture", meta=str(meta.relative_to(root)), info=info)
     if prompt is not None:
         save(meta.with_suffix(".prompt"), prompt)
+    if protocol and prompt:
+        prompt += (f"\nIf a tool or permission problem stops the work, leave out the VERDICT line and say what was blocked.\n"
+                   f"On PASS finish with these two exact lines after doing all listed checks:\n"
+                   f"CHECKS {review_identity.CHECKS[review_stage]}\n"
+                   f"END_REVIEW {info['prompt_sha256']}\n").encode()
     trace = meta.with_suffix(".strace")
     invocation = cmd
     if args.strace:
         require(not trace.exists(), "trace already exists")
         invocation = ["strace", "-f", "-tt", "-e", "trace=%file,%process,%network", "-o", str(trace), *cmd]
-    start = time.time_ns()
     try:
-        proc = subprocess.run(invocation, cwd=root, input=prompt, capture_output=True)
+        proc = run_tool(invocation, root, prompt, args.timeout)
+    except subprocess.TimeoutExpired as exc:
+        proc = subprocess.CompletedProcess(cmd, 124, exc.stdout or b"", (exc.stderr or b"") + b"\nTimed out")
     except OSError as exc:
         proc = subprocess.CompletedProcess(cmd, 127, b"", str(exc).encode())
     end = time.time_ns()
@@ -97,14 +195,46 @@ def capture(root, args, cmd):
         trace.chmod(0o444)
     save(meta.with_suffix(".stdout"), proc.stdout)
     save(meta.with_suffix(".stderr"), proc.stderr)
-    save(meta, dict(tool=tool or name, model=args.model, effort=args.effort,
-                    prompt_sha256=sha256_bytes(prompt) if prompt is not None else None,
-                    start=stamp(start), start_epoch_ns=start, end=stamp(end), exit_code=proc.returncode, cmd=cmd,
-                    stdout_sha256=sha256_bytes(proc.stdout),
-                    stdout=meta.with_suffix(".stdout").name, stderr=meta.with_suffix(".stderr").name,
+    save(meta, dict(**info, end=stamp(end), exit_code=proc.returncode, stdout_sha256=sha256_bytes(proc.stdout),
+                    stderr_sha256=sha256_bytes(proc.stderr),
                     strace=trace.name if trace.exists() else None))
+    marker.unlink()
+    if protocol and (proc.returncode or not review_identity.complete_reply(review_stage, read(meta), meta.with_suffix(".stdout"))):
+        if review_identity.rejected(read(meta), meta.with_suffix(".stdout")):
+            print("The review found defects. Resolve them and send the changed packet to the outside reviewer.", file=sys.stderr)
+        else:
+            print(f"Review incomplete. Send the same packet to {review_identity.ROLES[review_stage]} with --fallback.", file=sys.stderr)
+        return proc.returncode or 1
     print(meta)
     return proc.returncode
+
+
+def resume_capture(root, entry):
+    from .files import capture_evidence
+    meta = root / entry["meta"]
+    info = entry["info"]
+    require(meta.parent in (root / "logs", root / "logs/reviews") and meta.suffix == ".json",
+            "invalid pending capture")
+    prompt = meta.with_suffix(".prompt")
+    if info["prompt_sha256"] and not prompt.exists() and not any(meta.parent.glob(meta.stem + ".*")):
+        return  # The reviewer could not have started yet.
+    if not meta.exists():
+        for suffix in (".stdout", ".stderr"):
+            path = meta.with_suffix(suffix)
+            if not path.exists():
+                save(path, b"")
+        trace = meta.with_suffix(".strace")
+        require(not trace.is_symlink(), "invalid trace")
+        if trace.exists():
+            trace.chmod(0o444)
+        save(meta, dict(**info, end=stamp(time.time_ns()), exit_code=130,
+                        stdout_sha256=sha256_file(meta.with_suffix(".stdout")),
+                        stderr_sha256=sha256_file(meta.with_suffix(".stderr")),
+                        strace=trace.name if trace.exists() else None))
+    data = evidence.frozen(meta)
+    require(all(data[k] == v for k, v in info.items()), "changed capture metadata")
+    if info["tool"] in ("claude", "codex", *review_identity.ROLES.values()):
+        capture_evidence(meta, (info["tool"],))
 
 
 def status(root):
@@ -151,7 +281,7 @@ def parser():
     commands = cli.add_subparsers(dest="action", required=True)
     commands.add_parser("plumbing")
     commands.add_parser("replay").add_argument("root", type=Path)
-    for name in ("supersede", "dry-run", "outcomes", "mode-check", "commitments", "sensitivity", "fragility", "holds", "register-holds", "identity", "feasibility", "exec-brief", "signoff-brief", "stage2-skip",
+    for name in ("resume", "supersede", "dry-run", "outcomes", "mode-check", "commitments", "sensitivity", "fragility", "holds", "register-holds", "identity", "feasibility", "exec-brief", "signoff-brief", "stage2-skip",
                  "init", "signoff", "lineage", "catalog", "gate", "verify", "lock", "stakeholder", "review", "tool-run", "timing", "status"):
         p = commands.add_parser(name)
         p.add_argument("root", type=Path)
@@ -216,12 +346,19 @@ def parser():
             p.add_argument("--model")
             p.add_argument("--effort")
             p.add_argument("--strace", action="store_true")
+            p.add_argument("--timeout", type=int, default=1800)
+            p.add_argument("--fallback", action="store_true")
         if name == "timing":
             p.add_argument("event")
     return cli
 
 
 def dispatch(root, a, cmd):
+    if a.action == "resume":
+        evidence.resume(root)
+        print("Recovery complete. Verify the latest requested attempt before advancing.")
+        return 0
+    require(not evidence.pending(root), "interrupted operation: run harness resume")
     if a.action in ("gate", "verify", "lock"):
         start = read(root / "run_start.json")
         if str(start.get("workflow_version", "")).lower().startswith("v2") or "workflow_version" not in start:
@@ -328,7 +465,7 @@ def main(argv=None):
     if a.action == "plumbing":
         import unittest
         suite = unittest.defaultTestLoader.loadTestsFromNames([
-            "gates.tests.test_v31_plumbing", "gates.tests.test_v312_stress",
+            "gates.tests.test_chicago_lineage", "gates.tests.test_v31_plumbing", "gates.tests.test_v312_stress",
             "gates.tests.test_v312_procedure", "gates.tests.test_v312_review",
             "gates.tests.test_v312_rehearsal.Rehearsal.test_repair",
         ])
@@ -366,4 +503,11 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    def interrupted(signum, frame):
+        # Unwind run_tool so that a stopped harness cannot leave its capture writing.
+        raise SystemExit(128 + signum)
+
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        if signal.getsignal(sig) == signal.SIG_DFL:
+            signal.signal(sig, interrupted)
     sys.exit(main())

@@ -442,7 +442,7 @@ def builds(root, manifests):
 def prior_reviews(root, name):
     notices = []
     for meta in versions(root / "logs" / (name + ".json"))[:-1]:
-        body = meta.with_suffix(".stdout").read_text()
+        body = meta.with_suffix(".stdout").read_text(errors="replace")
         try:
             record = review(body, execution=True)
         except ValueError:

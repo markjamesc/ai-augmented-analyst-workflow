@@ -2,6 +2,15 @@
 
 All notable changes to this design draft are recorded here. Dates are America/Chicago.
 
+## v3.1.3 (2027-01-01)
+
+1. After an interruption, `harness resume` finishes paired gate and lock records, preserves incomplete captures and separates unfinished execution evidence. The handoff runner distinguishes refusals from interrupted work. A fresh request can acknowledge a pause line without accepting edits to earlier ledger entries. Superseded technical locks retain their withdrawal time.
+2. Independent reviewers confirm the packet and checks they completed. An incomplete outside review can go to the designated fallback role. A finished rejection requires a changed packet. Timeouts stop workers even when the launcher has exited. Killing the harness stops them too. The sign-off brief records fallback checks. Review captures bind stderr to its checksum so a lost usage-limit notice cannot turn a failed attempt into a pass.
+3. The procedure clarifies the ledger format, lock responsibilities, fallback commands, review costs and handling of partial Track B files. The Parent and Stakeholder handle blockers through Gate 5. The only owner request during a run is the final `signed off`.
+4. Stage 1 distinguishes phrases such as “worked out” from scope exclusions. Stage 2 recognizes compact calendar days and allows extra fields on explicitly joined rows. Stage 5 accepts trailing decimal zeros on numeric movement coordinates while preserving exact categories and numeric differences.
+5. The Chicago fixtures exercise local-day joins and a decision at an exact boundary. Earlier v3.1.2 evidence remains compatible. Use the original runner for a live run whose file hashes differ.
+6. Gate 1 rejects “We will leave contract work out” unless the confirmed recap excludes contract work.
+
 ## v3.1.2 (2027-01-01)
 
 1. Stages 1 and 2 take their locks from the Stakeholder round. Use a separate live Stakeholder or the simulated lock in simulation. The Parent handles repairs and locks Stages 3 and 4. Request the owner's `signed off` only after Gate 5 passes.
@@ -387,7 +396,7 @@ Process fixes from the second head-to-head case (no case content or answers). Le
 
 ## 0.1.0 — 2026-11-09
 
-- Initial local design of the Grok Bot team workflow: parent plus six child roles, five stages, gate list, handoff format, and comparison protocol.
+- Initial local design of the multi-agent team workflow: parent plus six child roles, five stages, gate list, handoff format, and comparison protocol.
 - Incorporates the approved post-benchmark changes as design requirements (Python gates with parity tests, analysis in R, data-feasibility gate, fewer clearer rules, greater autonomy, persistent lessons, large outputs in parts, early key/counting checks with a 3-round repair cap, and the explainer).
 - Gate code and parity tests are specified only and marked **NOT IMPLEMENTED**. No tests were run.
 - Public-scope rule added: method only; no keys, case data, evidence packets, account identifiers, or private paths.

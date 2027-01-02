@@ -472,6 +472,12 @@ def trace_status(meta, track):
 
 def repair_notes(root, receipts):
     notes = []
+    for stage in (3, 4, 5):
+        identities = versions(root / f"gates/reviews/stage{stage}.json")
+        if identities:
+            for fallback in read(identities[-1]).get("fallback_reviews", []):
+                checks = " ".join(fallback["checks_run_alone"])
+                notes.append(f"Stage {stage} outside review did not finish. {fallback['role']} ran these checks alone — {checks}.")
     designs = versions(root / "stage3/stage3_design.md")
     if len(designs) > 1:
         changed = designs[0].read_text() != designs[-1].read_text()
@@ -481,7 +487,7 @@ def repair_notes(root, receipts):
         if len(history) < 2:
             continue
         initial = history[0].with_suffix(".stdout")
-        prior = initial.read_text() if initial.is_file() else ""
+        prior = initial.read_text(errors="replace") if initial.is_file() else ""
         issues = section_items(prior, "Blocking defects")
         current = history[-1].with_suffix(".stdout")
         revised = current.read_text() if current.is_file() else ""

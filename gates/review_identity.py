@@ -1,8 +1,48 @@
 """Bind local, self-reported identities to immutable review captures."""
+import re
 import time
 
+from gates.common import sha256_bytes
 from gates.harness.files import (base, capture_evidence, capture_files, files, has_effort, next_path,
                                  numbered, read, ref, require, save, versions)
+
+
+ROLES = {3: "second-designer", 4: "analyst-r-b", 5: "risk-reviewer"}
+CHECKS = {3: "design fixtures ranges", 4: "blind-rebuild fixtures live-results",
+          5: "claims numbers action"}
+
+
+# A CLI that stops early ends with one of these. Codex also copies the packet and its tool output to stderr,
+# so a data line such as "Timed out requests" anywhere else says nothing about the review.
+STOPPED = re.compile(r"(?:error: )?(?:(?:claude ai )?usage limit|rate limit|quota exceeded|timed out|"
+                     r"you.ve (?:hit|reached) your (?:usage )?limit)", re.I)
+
+
+def complete_reply(stage, data, output):
+    """A verdict alone can survive a timeout or come from another packet."""
+    stderr = output.with_suffix(".stderr").read_bytes()
+    require(data.get("stderr_sha256") == sha256_bytes(stderr), f"invalid capture: {output.stem}.stderr")
+    try:
+        lines = output.read_text().strip().splitlines()
+    except UnicodeError:
+        return False
+    prompt = data["prompt_sha256"]
+    last = stderr.decode(errors="replace").strip().splitlines()[-1:]
+    if last and STOPPED.match(last[0].strip()):
+        return False
+    return bool(prompt and output.with_suffix(".prompt").read_bytes().strip()
+                and len(lines) >= 3 and lines[0] == "VERDICT: PASS"
+                and lines[-2:] == [f"CHECKS {CHECKS[stage]}", f"END_REVIEW {prompt}"]
+                and sum(line.startswith("VERDICT:") for line in lines) == 1
+                and sum(line.startswith("END_REVIEW") for line in lines) == 1)
+
+
+REJECTED = "a reviewer rejected this packet. Resolve its findings and send the changed packet to the outside reviewer"
+
+
+def rejected(data, output):
+    """A reviewer that finishes with FAIL has answered. No other reviewer may pass the same packet instead."""
+    return data["exit_code"] == 0 and output.read_text(errors="replace").strip().splitlines()[:1] == ["VERDICT: FAIL"]
 
 
 def valid_label(value):
@@ -89,15 +129,35 @@ def build(root, stage, tool, model, session, reviewed_at, builder_capture=None):
                     sorted({base(p) for p in (logs / "reviews").glob(f"stage{stage}_*.json")}))
         require(families, "missing independent review")
         verdicts = []
+        protocol = read(root / "run_start.json").get("review_protocol")
         for family in families:
             captures = versions(family)
             require(captures and captures[0] == family, "missing first response")
+            refused = set()
             reviewer = family.stem.split("_")[-1]
             for i, meta in enumerate(captures, 1):
                 require(meta == numbered(family, i), "missing review version")
                 historical = i < len(captures)
-                data, output, valid_model = captured(meta, reviewer, historical=historical,
-                                                     builder_model=model)
+                actual = read(meta)["tool"]
+                fallback = actual == ROLES[stage]
+                if fallback:
+                    require(protocol and i > 1, "fallback requires an earlier outside attempt")
+                data, output, valid_model = captured(meta, ROLES[stage] if fallback else reviewer,
+                                                     historical=historical, builder_model=model)
+                complete = not protocol or complete_reply(stage, data, output)
+                if protocol:
+                    require(data["prompt_sha256"] not in refused, REJECTED)
+                if fallback:
+                    require(outside_failed and data["prompt_sha256"] == outside_prompt, "fallback packet changed or no failed attempt")
+                    if complete and data["exit_code"] == 0:
+                        record.setdefault("fallback_reviews", []).append(dict(
+                            role=actual, checks_run_alone=CHECKS[stage].split(),
+                            failed_attempt=outside, capture=ref(root, meta)))
+                else:
+                    outside_prompt, outside = data["prompt_sha256"], ref(root, meta)
+                    outside_failed = not complete or data["exit_code"] != 0
+                if rejected(data, output):
+                    refused.add(data["prompt_sha256"])
                 paths.extend((meta, output, meta.with_suffix(".stderr")))
                 if data["prompt_sha256"] is not None:
                     paths.append(meta.with_suffix(".prompt"))
@@ -106,7 +166,9 @@ def build(root, stage, tool, model, session, reviewed_at, builder_capture=None):
                 line = output.read_text(errors="replace" if historical else "strict").strip().splitlines()[0:1]
                 if not historical:
                     require(line in (["VERDICT: PASS"], ["VERDICT: FAIL"]), "missing captured verdict")
-                if (data["exit_code"] != 0 or not valid_model or not has_effort(data)
+                    require(complete or line == ["VERDICT: FAIL"],
+                            f"incomplete or wrong packet review; use {ROLES[stage]} fallback")
+                if (not complete or data["exit_code"] != 0 or not valid_model or not has_effort(data)
                         or data["prompt_sha256"] is None or line != ["VERDICT: PASS"]):
                     record["findings"].append(ref(root, output))
             verdicts.append(line == ["VERDICT: PASS"])
@@ -115,7 +177,7 @@ def build(root, stage, tool, model, session, reviewed_at, builder_capture=None):
             # The primary review is the first tool family. All supplemental
             # reviews also undergo the harness transcript and verdict checks.
             if family == families[0]:
-                record.update(reviewer_tool=reviewer, reviewer_model=data["model"], reviewer_session=sid,
+                record.update(reviewer_tool=actual, reviewer_model=data["model"], reviewer_session=sid,
                               review_capture_ref=ref(root, meta), blind_packet_sha256=data["prompt_sha256"],
                               first_response_sha256=first)
         record["verdict"] = "PASS" if all(verdicts) else "FAIL"

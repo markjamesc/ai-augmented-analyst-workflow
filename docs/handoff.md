@@ -54,6 +54,31 @@ Gate runs (G0 included), captures, promotes, seals and closes are done by the Ga
 - List the public schema, brief and bundle files as inputs in every packet that might need them, so a child can derive a value meaning or a mapping instead of stopping.
 - Never attach a template JSON (`*.example.json`) or any JSON with placeholder references as an input. Attach the adapted, real file or a prose summary (G0).
 
+## Runner commands
+
+The Gate Runner takes a fresh prefix from `request` before each operation and passes it as `LINES:SHA256`. Add `--ledger PATH` to every command if the ledger is not `control/run_ledger.jsonl`.
+
+```text
+python3 -m gates.handoff request <root> --op prepare --packet-id <id>
+python3 -m gates.handoff prepare <root> --packet-id <id> --body <file> --expect-ledger <LINES:SHA256> [--supersedes <old id> --reason <why>]
+python3 -m gates.handoff send-record <root> --packet-id <id> --ack <delivery acknowledgement> --ai <provider label> --expect-ledger <LINES:SHA256>
+python3 -m gates.handoff intake <root> --packet-id <id> --reply <file> --expect-ledger <LINES:SHA256>
+python3 -m gates.handoff close <root> --gate <GATE> --expect-ledger <LINES:SHA256>
+```
+
+- If preflight refuses a packet, nothing was written. Correct the text and run `prepare` again under the same id. Once a packet is written, a correction is a new `-vN`.
+- After any other STOP, fix the cause, take a new `request` and run the same operation again.
+
+## Run ledger lines
+
+The Parent and the Coordinator append their decisions, pauses and advances to the run ledger. Each entry is one JSON object on one line that ends with a newline. Put the words in `event`. Plain text makes every later runner command stop.
+
+```json
+{"at": "2027-01-01T09:30:00-06:00", "actor": "parent", "event": "paused, waiting on Gate Runner", "open_actions": ["intake CASE-3-01"]}
+```
+
+Use `parent` or `coordinator` as the actor. `gate_runner` belongs to the runner. Never change an earlier line. If the last line is malformed and no runner line follows it, rewrite that one line.
+
 ## Live Stakeholder chat (Stages 1 and 2)
 
 For a live run, use a Stakeholder other than the owner. If none is available, stop before intake. Only contact the owner for `signed off` after Gate 5 passes.

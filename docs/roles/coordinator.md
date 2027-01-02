@@ -10,7 +10,7 @@
 - Treat a stage as closed only after the Gate Runner's `python3 -m gates.close <closing gate> <root>` exits 0.
 - Count repair rounds per defect; after 3 on the same defect, stop and return the defect to the Parent for re-entry.
 - Never move to Stage 4 on a snapshot other than the one the current G3S PASS checked; ask for a fresh G3S on the new snapshot instead.
-- Record each request and decision (gate, attempt id, outcome, advance or not) in the run ledger.
+- Record each request and decision (gate, attempt id, outcome, advance or not) in the run ledger, as one [JSON line](../handoff.md#run-ledger-lines).
 
 ## Inputs
 - Attempt records (`artifacts/gates/attempts/`), current gate records and close verdicts written by the Gate Runner

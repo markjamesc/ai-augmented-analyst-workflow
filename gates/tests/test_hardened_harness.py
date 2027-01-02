@@ -16,7 +16,7 @@ from gates import sensitivity, fragility, lock_mode, review_identity
 from gates.common import sha256_file
 from gates.harness import catalog, evidence
 from gates.harness.__main__ import main
-from gates.harness.files import read
+from gates.harness.files import next_path, read
 
 PYTHON = """
 import json, os, sys
@@ -86,12 +86,17 @@ class SyntheticRun:
                 pin.start()
                 self.addCleanup(pin.stop)
             self._version_pinned = True
+        # A failed review prints recovery instructions, so locate this attempt before it starts.
+        trace_error = None
+        if action == "tool-run" and "--strace" in args and "--name" in args:
+            name = args[args.index("--name") + 1]
+            trace_error = next_path(self.root / "logs" / (name + ".json")).with_suffix(".stderr")
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
             result = main([action, str(self.root), *map(str, args)])
-        if (action == "tool-run" and "--strace" in args and result != code
+        if (trace_error and result != code and trace_error.is_file()
                 and os.environ.get("GATES_REQUIRE_SANDBOX") != "1"
-                and "PTRACE_TRACEME: Operation not permitted" in Path(out.getvalue().strip()).with_suffix(".stderr").read_text()):
+                and "PTRACE_TRACEME: Operation not permitted" in trace_error.read_text(errors="replace")):
             self.skipTest("Track capture unavailable: kernel denied ptrace")
         if (action == "gate" and args[0] == 4 and result == 2
                 and "PTRACE_TRACEME: Operation not permitted" in out.getvalue()
@@ -158,11 +163,17 @@ class SyntheticRun:
                 self.put("stage3/adversarial.json", sensitivity.DEFAULT),
                 self.put("stage3/plausible_ranges.json", fragility.DEFAULT)]
 
+    def packet_reply(self, stage, body):
+        if read(self.root / "run_start.json").get("review_protocol"):
+            body += f"\nCHECKS {review_identity.CHECKS[stage]}\nEND_REVIEW {sha256_file(self.note)}"
+        return body
+
     def review(self, subjects, n=1, verdict="PASS", stage=3, tool=None, capture=True, detail=""):
         tool = tool or self.design_tool
         label = "review" if stage == 3 else "critique"
         suffix = "" if n == 1 else f"_v{n}"
         body = f"VERDICT: {verdict}\n" + detail + "\n".join(map(sha256_file, subjects))
+        body = self.packet_reply(stage, body)
         time.sleep(.005)
         if capture:
             self.cli("review", "--stage", stage, "--tool", tool, "--prompt", self.note,
@@ -196,7 +207,7 @@ class SyntheticRun:
             tracer.chmod(0o755)
         with patch.dict(os.environ, PATH=str(self.home) + os.pathsep + os.environ["PATH"]):
             self.cli("tool-run", "--name", "track_b_codex", "--prompt", self.note, "--model", "fake",
-                     "--effort", "high", "--strace", "--", self.home / self.track_tool, body)
+                     "--effort", "high", "--strace", "--", self.home / self.track_tool, self.packet_reply(4, body))
 
     @contextlib.contextmanager
     def fork_run(self):

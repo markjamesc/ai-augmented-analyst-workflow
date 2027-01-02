@@ -27,8 +27,7 @@ def read(path):
 
 def save(path, value):
     data = value if isinstance(value, bytes) else (json.dumps(value, indent=2, allow_nan=False) + "\n").encode()
-    write_once(path, data)
-    path.chmod(0o444)
+    write_once(path, data, mode=0o444)
     return path
 
 
@@ -146,7 +145,7 @@ def complexity_mode(default="standard"):
 
 
 def validate_command(tool, cmd):
-    require(tool in ("claude", "codex") and isinstance(cmd, list) and cmd
+    require(tool in ("claude", "codex", "second-designer", "analyst-r-b", "risk-reviewer") and isinstance(cmd, list) and cmd
             and all(isinstance(arg, str) for arg in cmd) and Path(cmd[0]).name == tool,
             f"expected {tool} executable")
 
@@ -159,7 +158,8 @@ def capture_metadata(logs, path, data):
     # Identify metadata independently of sibling integrity. The review and
     # provenance checks must diagnose missing or altered transcript files.
     return (path.parent in (logs, logs / "reviews") and isinstance(data, dict)
-            and set(data) == CAPTURE_KEYS and data["stdout"] == path.with_suffix(".stdout").name
+            and set(data) in (CAPTURE_KEYS, CAPTURE_KEYS | {"stderr_sha256"})
+            and data["stdout"] == path.with_suffix(".stdout").name
             and data["stderr"] == path.with_suffix(".stderr").name
             and path.stat().st_mode & 0o7777 == 0o444)
 
